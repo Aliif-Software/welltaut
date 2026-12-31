@@ -1,6 +1,8 @@
 # welltaut
 
-Unscoped convenience package that re-exports [`@welltaut/core`](https://www.npmjs.com/package/@welltaut/core).
+WellTaut is a deterministic calculation and rules engine for forms, quotes, pricing tools, and APIs. Define formulas, validation, and visibility once, and the engine tracks dependencies, recalculates only affected fields, preserves exact decimal arithmetic, and supports previews, undo/redo, and atomic rollback without `eval`.
+
+This unscoped package re-exports [`@welltaut/core`](https://www.npmjs.com/package/@welltaut/core) with zero runtime dependencies. Use it when you want the Core runtime in browsers, Node.js, or edge workers without the `@welltaut/*` scope prefix.
 
 [API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.3.1/API.md) | [Design Contract](https://github.com/Aliif-Software/welltaut/blob/v0.3.1/DESIGN.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.3.1/docs/LIMITATIONS.md)
 

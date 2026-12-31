@@ -1,6 +1,8 @@
 # WellTaut SDK
 
-Start in the extracted SDK directory. Run `shasum -a 256 -c SHA256SUMS` or `sha256sum -c SHA256SUMS` to check the files.
+WellTaut is a deterministic calculation and rules engine for forms, quotes, and APIs. Define calculations, validation, and field visibility once, then run them in a browser, server, or native process without `eval`. The engine tracks dependencies between fields, recalculates only affected rules on each edit, supports exact decimal strings, and handles previews, undo/redo, and atomic rollback.
+
+This SDK packages the same WellTaut 0.3.1 engine built in Blood for WebAssembly and native hosts, with bindings for TypeScript, Python, .NET, and C. Start in the extracted SDK directory and run `shasum -a 256 -c SHA256SUMS` or `sha256sum -c SHA256SUMS` to verify the files.
 
 ## Calculate an invoice
 

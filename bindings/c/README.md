@@ -1,6 +1,8 @@
 # WellTaut for C
 
-Use `welltaut_extensions.h` to add functions, validators, plugins and listeners to a native engine. The C11 header uses opaque `wt_json *` values and requires only standard headers. The implementation links json-c and the versioned `welltaut.h` interface. Include `<json-c/json.h>` if you want direct access to the backend's constructors and accessors. Programs using the raw ABI can continue to link only `welltaut.native`.
+WellTaut is a deterministic calculation and rules engine for forms, quotes, and APIs. Define calculations, validation, and field visibility once, and the engine tracks dependencies, recalculates only affected rules, preserves exact decimal arithmetic, and supports previews, undo/redo, and atomic rollback without `eval`.
+
+This binding exposes the native WellTaut library to C11 applications and other FFI hosts. Use `welltaut_extensions.h` to add functions, validators, plugins and listeners to a native engine. The C11 header uses opaque `wt_json *` values and requires only standard headers. The implementation links json-c and the versioned `welltaut.h` interface. Include `<json-c/json.h>` if you want direct access to the backend's constructors and accessors. Programs using the raw ABI can continue to link only `welltaut.native`.
 
 ## Calculate an invoice
 

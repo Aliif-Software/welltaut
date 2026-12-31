@@ -1,6 +1,8 @@
 # @welltaut/angular
 
-Angular 22 Signal Forms (`@angular/forms/signals`) adapter, recursive schema renderer, and extensible field registry for `@welltaut/core`.
+WellTaut is a deterministic calculation and rules engine for forms, quotes, pricing tools, and APIs. Define formulas, validation, and visibility once, and the engine tracks dependencies, recalculates only affected fields, preserves exact decimal arithmetic, and supports previews, undo/redo, and atomic rollback without `eval`.
+
+`@welltaut/angular` connects `@welltaut/core` to Angular 22 Signal Forms (`@angular/forms/signals`) with SSR-safe form-scoped DI, a recursive schema renderer, and an extensible field registry. Core owns all calculations, visibility, and validation rules; components render Core state directly.
 
 [API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.3.1/API.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.3.1/docs/LIMITATIONS.md) | [Invoice Demo](https://github.com/Aliif-Software/welltaut/tree/v0.3.1/apps/angular/invoice-demo)
 

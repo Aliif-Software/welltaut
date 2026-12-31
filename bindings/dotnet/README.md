@@ -1,6 +1,8 @@
 # WellTaut for .NET
 
-Use `new WtEngine()` to keep a document open across edits. For a single request, use `WtEngine.Calculate(request)`. Both load the packaged library on first use. An explicit `WtRuntime` lets you choose a native build, manage its lifetime or issue raw commands.
+WellTaut is a deterministic calculation and rules engine for forms, quotes, and APIs. Define calculations, validation, and field visibility once, and the engine tracks dependencies, recalculates only affected rules, preserves exact decimal arithmetic, and supports previews, undo/redo, and atomic rollback without `eval`.
+
+This package wraps the packaged native WellTaut library for .NET services, with trimming and NativeAOT support, so servers can evaluate and verify the same rules as TypeScript, Python, and C clients in-process. Use `new WtEngine()` to keep a document open across edits. For a single request, use `WtEngine.Calculate(request)`. Both load the packaged library on first use. An explicit `WtRuntime` lets you choose a native build, manage its lifetime or issue raw commands.
 
 ## Install from the SDK
 

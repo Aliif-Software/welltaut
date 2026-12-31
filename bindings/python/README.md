@@ -1,6 +1,8 @@
 # WellTaut for Python
 
-Open a `WtEngine` in a `with` block to edit one document. The `welltaut` wheel includes the WebAssembly engine. Python 3.11 or newer and `wasmtime>=49,<52` are supported.
+WellTaut is a deterministic calculation and rules engine for forms, quotes, and APIs. Define calculations, validation, and field visibility once, and the engine tracks dependencies, recalculates only affected rules, preserves exact decimal arithmetic, and supports previews, undo/redo, and atomic rollback without `eval`.
+
+This package embeds the Blood WebAssembly engine through Wasmtime so Python services can run the same rules as browser and .NET apps without a separate JavaScript runtime or server API. Open a `WtEngine` in a `with` block to edit one document. The `welltaut` wheel includes the WebAssembly engine. Python 3.11 or newer and `wasmtime>=49,<52` are supported.
 
 ## Install from the SDK
 

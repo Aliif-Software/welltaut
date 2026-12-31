@@ -1,6 +1,8 @@
 # WellTaut for TypeScript
 
-Use one `WtEngine` per document. Compile the field declarations once, dispatch edits and read the fields that changed. The same program runs as JavaScript.
+WellTaut is a deterministic calculation and rules engine for forms, quotes, and APIs. Define calculations, validation, and field visibility once, and the engine tracks dependencies, recalculates only affected rules, preserves exact decimal arithmetic, and supports previews, undo/redo, and atomic rollback without `eval`.
+
+This package runs the WellTaut engine in Node.js, browsers, and edge workers using WebAssembly, with the same public API as `@welltaut/core` 0.3.1. Use one `WtEngine` per document. Compile the field declarations once, dispatch edits, and read the fields that changed. The same program runs as JavaScript.
 
 ## Install from the SDK
 
