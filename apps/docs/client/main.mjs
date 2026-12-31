@@ -17,14 +17,22 @@ function enableTheme() {
   const button = find('.theme');
   const preference = window.matchMedia('(prefers-color-scheme: dark)');
   function sync() {
-    const mode = root.dataset.theme || (preference.matches ? 'dark' : 'light');
+    const mode = root.classList.contains('dark')
+      ? 'dark'
+      : root.dataset.theme || (preference.matches ? 'dark' : 'light');
     button.dataset.next = mode === 'dark' ? 'light' : 'dark';
     button.setAttribute('aria-label', 'Switch to ' + button.dataset.next + ' mode');
   }
   button.hidden = false;
   button.addEventListener('click', () => {
-    root.dataset.theme = button.dataset.next;
-    save('theme', root.dataset.theme);
+    const next = button.dataset.next;
+    root.dataset.theme = next;
+    root.classList.toggle('dark', next === 'dark');
+    try {
+      localStorage.setItem('theme', next);
+    } catch {
+      /* The controls still work without storage. */
+    }
     sync();
   });
   preference.addEventListener('change', sync);

@@ -1,7 +1,8 @@
 @theme {
   --font-sans:
-    'Inter', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial,
-    sans-serif;
+    'Source Sans 3', 'Inter', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+    'Helvetica Neue', Arial, sans-serif;
+  --font-mono: 'Source Code Pro', ui-monospace, 'SFMono-Regular', Menlo, Monaco, Consolas, monospace;
 
   /* Type scale: nudged above Tailwind's defaults so dense forms stay readable */
   --text-xs: 0.8125rem;
@@ -12,37 +13,42 @@
   --text-base--line-height: calc(1.625 / 1.0625);
 
   /* Semantic palette: overridden by .dark below */
-  --color-page: #f4f5f7;
+  --color-page: #f7faf9;
   --color-surface: #ffffff;
-  --color-inset: #f4f5f7;
-  --color-surface-hover: #f3f4f6;
-  --color-line: #d5d9e0;
-  --color-line-hover: #b3b9c4;
-  --color-foreground: #111827;
-  --color-dim: #374151;
-  --color-muted: #5f6673;
-  --color-logo: #166534;
-  --color-brand: #166534;
-  --color-brand-hover: #14532d;
-  --color-brand-soft: #f0fdf4;
-  --color-brand-text: #166534;
-  --color-brand-text-hover: #14532d;
+  --color-inset: #f1f6f4;
+  --color-surface-hover: #e9f2ee;
+  --color-line: #d4e0dc;
+  --color-line-hover: #9fb5ad;
+  --color-foreground: #14262c;
+  --color-dim: #2f464e;
+  --color-muted: #50656d;
+  --color-logo: #106045;
+  --color-brand: #106045;
+  --color-brand-hover: #0a4d36;
+  --color-brand-soft: #e6f4ee;
+  --color-brand-text: #0c583e;
+  --color-brand-text-hover: #083d2b;
   --color-on-brand: #ffffff;
-  --color-danger: #b91c1c;
-  --color-danger-soft: #fef2f2;
-  --color-ok: #047857;
-  --color-ok-soft: #ecfdf5;
+  --color-danger: #a63222;
+  --color-danger-soft: #fdf0ed;
+  --color-ok: #0a6849;
+  --color-ok-soft: #e6f4ee;
 }
 
 :root {
   color-scheme: light;
   --color-input-bg: var(--color-surface);
   --color-code-key: #1d4b89;
-  --color-code-string: #166534;
-  --color-code-number: #81451f;
-  --color-code-literal: #692c8c;
-  --color-code-punctuation: #5f6673;
-  --color-code-selection: #dcecfb;
+  --color-code-string: #11604a;
+  --color-code-number: #a54524;
+  --color-code-literal: #814197;
+  --color-code-punctuation: #50656d;
+  --color-code-selection: #d7eee4;
+  --docs-soft: #e3ece9;
+  --docs-paper: #eff7f4;
+  --docs-dot: #bfd8ce;
+  --docs-wire: #3c9874;
+  --docs-focus: #067a63;
   --wt-color-page: var(--color-page);
   --wt-color-surface: var(--color-surface);
   --wt-color-surface-hover: var(--color-surface-hover);
@@ -60,58 +66,42 @@
 
 .dark {
   color-scheme: dark;
-  --color-input-bg: #121a26;
-  --color-code-key: #9ecbff;
-  --color-code-string: #9ed7a0;
-  --color-code-number: #f3b480;
-  --color-code-literal: #dfb1f0;
-  --color-code-punctuation: #b8b8b8;
-  --color-code-selection: #323944;
-  --color-page: #0a0a0a;
-  --color-surface: #101318;
-  --color-inset: #0d1014;
-  --color-surface-hover: #1a1e24;
-  --color-line: #353a43;
-  --color-line-hover: #707681;
-  --color-foreground: #f5f5f5;
-  --color-dim: #cccccc;
-  --color-muted: #a3a3a3;
-  --color-brand: #6d6d6d;
-  --color-brand-hover: #747474;
-  --color-brand-soft: #262626;
-  --color-brand-text: #d4d4d4;
-  --color-brand-text-hover: #ffffff;
+  --color-input-bg: #111f23;
+  --color-code-key: #9acaf5;
+  --color-code-string: #9ce4c2;
+  --color-code-number: #f8b68e;
+  --color-code-literal: #d9b0f9;
+  --color-code-punctuation: #9ab3ba;
+  --color-code-selection: #284843;
+  --color-page: #0f1b1e;
+  --color-surface: #152327;
+  --color-inset: #1b2c31;
+  --color-surface-hover: #21363c;
+  --color-line: #2f474e;
+  --color-line-hover: #4e6e78;
+  --color-foreground: #eff7f6;
+  --color-dim: #cfe0e2;
+  --color-muted: #9ab3ba;
+  --color-logo: #147855;
+  --color-brand: #0f6b4b;
+  --color-brand-hover: #147e59;
+  --color-brand-soft: #1b3b32;
+  --color-brand-text: #86e3b9;
+  --color-brand-text-hover: #b3f1d5;
   --color-on-brand: #ffffff;
-  --color-danger: #ffa0ac;
-  --color-danger-soft: #27191d;
-  --color-ok: #70dbc2;
-  --color-ok-soft: #142420;
-}
-
-.dark button {
-  --color-surface: #050505;
-  --color-inset: #050505;
-  --color-surface-hover: #0d0d0d;
-  --color-line: #6a6a6a;
-  --color-line-hover: #737373;
-  --color-brand: #050505;
-  --color-brand-hover: #0d0d0d;
-  --color-brand-soft: #080808;
-}
-
-.dark button:is(.bg-brand, .bg-brand-hover, .bg-brand-soft) {
-  box-shadow: inset 0 0 0 1px var(--color-line-hover);
-}
-
-.dark button:is([aria-pressed='true'], :active:not(:disabled)),
-.dark [aria-selected='true'] > button {
-  --color-active-line: #a3a3a3;
-  border-color: var(--color-active-line);
-  box-shadow: inset 0 0 0 1px var(--color-active-line);
+  --color-danger: #ffb4a6;
+  --color-danger-soft: #311d1c;
+  --color-ok: #86e3b9;
+  --color-ok-soft: #1a352f;
+  --docs-soft: #253a40;
+  --docs-paper: #172b2c;
+  --docs-dot: #2e524a;
+  --docs-wire: #5cad8f;
+  --docs-focus: #86e3b9;
 }
 
 .dark button:focus-visible {
-  outline: 2px solid var(--color-foreground);
+  outline: 2px solid var(--docs-focus);
   outline-offset: 2px;
 }
 
@@ -151,7 +141,7 @@ select:focus {
 }
 
 :is(input:not([type='checkbox']), textarea):not(:disabled):not(:read-only):hover {
-  border-color: var(--color-foreground);
+  border-color: var(--color-brand);
 }
 
 :is(input:not([type='checkbox']), textarea):not(:disabled):not(:read-only):focus {

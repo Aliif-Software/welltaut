@@ -2,19 +2,77 @@ import { basePath, current, pagePath, previous, repository, site } from './catal
 import { escape, icon } from './html.mjs';
 import { renderMarkdown } from './markdown.mjs';
 
-function editions({ edition, page, alternate }) {
+export function dataPath(base, slug) {
+  return base.replace(/^\/docs/, '/docs/data') + '/' + slug + '.json';
+}
+
+function buildVersions({ edition, page, alternate }) {
   const active = edition || current;
   const otherSlug = alternate.has(page.slug) ? page.slug : 'overview';
-  const entries = [
+  return [
     [current, 'SDK preview'],
     [previous, 'npm release'],
   ].map(([version, label]) => {
     const same = active === version;
-    const href = pagePath(basePath(version), same ? page.slug : otherSlug);
-    return `<a href="${href}" ${same ? 'aria-current="true"' : ''}>
-      <span>${version} <small>${label}</small></span>${same ? icon('check', 16) : ''}
-    </a>`;
+    return {
+      version,
+      label,
+      href: pagePath(basePath(version), same ? page.slug : otherSlug),
+      active: same,
+    };
   });
+}
+
+function buildGroups({ pages, base }) {
+  const grouped = Object.groupBy(pages, (item) => item.group);
+  return Object.entries(grouped).map(([name, items]) => ({
+    name,
+    items: items.map((item) => ({
+      slug: item.slug,
+      label: item.label,
+      href: pagePath(base, item.slug),
+    })),
+  }));
+}
+
+export function buildPagePayload(ctx) {
+  const { base, page, pages, edition, scripts } = ctx;
+  const activeEdition = edition || current;
+  const archive = edition === previous;
+  const index = pages.indexOf(page);
+  const prevPage = pages[index - 1];
+  const nextPage = pages[index + 1];
+  return {
+    slug: page.slug,
+    edition,
+    activeEdition,
+    previousEdition: previous,
+    base,
+    archive,
+    title: page.title,
+    pageTitle: page.title + ' | WellTaut ' + activeEdition,
+    description: page.description,
+    canonical: site + pagePath(archive ? base : '/docs', page.slug),
+    label: page.label,
+    headings: page.headings.filter((item) => item.level === 2).map(({ id, text }) => ({ id, text })),
+    groups: buildGroups(ctx),
+    versions: buildVersions(ctx),
+    prev: prevPage ? { label: prevPage.label, href: pagePath(base, prevPage.slug) } : null,
+    next: nextPage ? { label: nextPage.label, href: pagePath(base, nextPage.slug) } : null,
+    markdownHref: `${base}/markdown/${page.slug}.md`,
+    permalink: pagePath(basePath(activeEdition), page.slug),
+    indexUrl: scripts.index,
+    articleHtml: renderMarkdown(ctx),
+  };
+}
+
+function editions(ctx) {
+  const active = ctx.edition || current;
+  const entries = buildVersions(ctx).map(
+    (item) => `<a href="${item.href}" ${item.active ? 'aria-current="true"' : ''}>
+      <span>${item.version} <small>${item.label}</small></span>${item.active ? icon('check', 16) : ''}
+    </a>`,
+  );
   return `<details class="versions">
     <summary aria-label="Documentation version ${active}">${active}${icon('expand', 14)}</summary>
     <div>${entries.join('')}</div>
@@ -32,8 +90,9 @@ function header(ctx) {
       ${icon('search')}<span>Search documentation</span> <kbd>Ctrl K</kbd>
     </button>
     <nav class="utilities" aria-label="WellTaut">
+      <a href="/">Home</a>
+      <a href="/demo" data-cy="view-demo">Demo</a>
       <a href="/playground">Playground</a>
-      <a href="/demo" data-cy="view-demo">Invoice demo</a>
       <a href="${repository}">GitHub ${icon('open', 14)}</a>
       <button type="button" class="tool theme" aria-label="Switch theme" hidden>${icon('dark', 19)}${icon('light', 19)}</button>
     </nav>
@@ -60,7 +119,7 @@ function chapters({ pages, base, page }) {
       <div class="mobile-bar"><strong>Documentation</strong><button class="tool close-menu" hidden aria-label="Close navigation">${icon('close')}</button></div>
       ${menus}
       <div class="group more"><strong>More</strong>
-        <a href="/playground">Playground</a><a href="/demo">Invoice demo</a><a href="${repository}">GitHub</a>
+        <a href="/">Home</a><a href="/demo">Demo</a><a href="/playground">Playground</a><a href="${repository}">GitHub</a>
       </div>
     </nav>`;
 }
@@ -107,12 +166,26 @@ function search(edition) {
   </dialog>`;
 }
 
-export function renderPage(ctx) {
+export function renderFallbackBody(payload, ctx) {
+  return `<div class="wt-docs">
+    <div class="layout">
+      ${chapters(ctx)}
+      <main id="content" tabindex="-1">
+        ${payload.archive ? `<p class="archive">You’re reading the ${previous} npm guide. <a href="/docs">Open the SDK preview</a></p>` : ''}
+        <article>${payload.articleHtml}</article>
+        ${adjacent(ctx)}
+      </main>
+      ${outline(ctx)}
+    </div>
+  </div>`;
+}
+
+export function renderPage(ctx, payload = buildPagePayload(ctx)) {
   const { base, page, edition, scripts } = ctx;
-  const title = escape(page.title) + ' | WellTaut ' + (edition || current);
-  const description = escape(page.description);
-  const canonical = site + pagePath(edition === previous ? base : '/docs', page.slug);
-  const archive = edition === previous;
+  const title = escape(payload.pageTitle);
+  const description = escape(payload.description);
+  const canonical = escape(payload.canonical);
+  const archive = payload.archive;
   return `<!doctype html>
 <html lang="en" data-base="${base}" data-index="${scripts.index}">
 <head>
@@ -150,7 +223,7 @@ export function renderPage(ctx) {
           : ''
       }
       ${archive ? `<p class="archive">You’re reading the ${previous} npm guide. <a href="/docs">Open the SDK preview</a></p>` : ''}
-      <article>${renderMarkdown(ctx)}</article>
+      <article>${payload.articleHtml}</article>
       ${adjacent(ctx)}
       <footer><span>WellTaut ${edition || current}${archive ? '' : ' SDK preview'}</span>
         <a href="${base}/markdown/${page.slug}.md">Markdown</a>

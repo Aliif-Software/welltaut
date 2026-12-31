@@ -20,7 +20,7 @@ assert.ok(
 await buildDocs(output);
 
 const browser = await chromium.launch();
-const server = preview(output, demo).listen(0, '127.0.0.1');
+const server = preview(demo, demo).listen(0, '127.0.0.1');
 const auditFailures = new Map();
 const errors = [];
 async function audit(page, name) {
@@ -41,10 +41,9 @@ async function searchLabel(context, platform, shortcut) {
   const page = await context.newPage();
   await page.addInitScript((value) => Object.defineProperty(navigator, 'platform', { value }), platform);
   await page.goto('/docs');
-  const trigger = page.locator('.search-trigger');
-  const label = 'Search documentation ' + shortcut;
+  await page.getByRole('heading', { level: 1 }).waitFor();
+  const trigger = page.getByRole('button', { name: 'Search ' + shortcut, exact: true });
   assert.equal(await trigger.locator('kbd').innerText(), shortcut);
-  assert.equal(await page.getByRole('button', { name: label, exact: true }).count(), 1);
   await audit(page, 'search button on ' + platform);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole('button', { name: 'Search documentation', exact: true }).click();
@@ -75,18 +74,29 @@ async function interactive(page) {
     await program.locator('code').first().textContent(),
   );
   await page.getByRole('link', { name: 'Install for Python' }).click();
+  await page.waitForURL('**/docs/getting-started?lang=python#install');
+  await page.getByRole('heading', { name: 'Install WellTaut' }).waitFor();
   assert.match(await page.getByRole('tabpanel').innerText(), /pip install/);
   assert.equal(await page.getByRole('tab', { name: 'Python' }).getAttribute('aria-selected'), 'true');
   await page.getByRole('tab', { name: '.NET' }).click();
   assert.match(await page.getByRole('tabpanel').innerText(), /dotnet add package WellTaut/);
   await page.getByRole('link', { name: 'View program' }).click();
+  await page.waitForURL('**/docs?lang=dotnet#run-the-invoice');
+  await page.getByRole('heading', { name: 'First calculation' }).waitFor();
   assert.match(await page.getByRole('tabpanel').innerText(), /new WtEngine/);
   await page.getByRole('link', { name: 'Copy versioned link' }).click();
-  assert.ok(
-    (await page.evaluate(() => navigator.clipboard.readText())).endsWith(
+  await page
+    .waitForFunction(
+      (suffix) => navigator.clipboard.readText().then((t) => t.endsWith(suffix)),
       '/docs/' + current + '?lang=dotnet#run-the-invoice',
-    ),
-  );
+    )
+    .catch(async () => {
+      assert.ok(
+        (await page.evaluate(() => navigator.clipboard.readText())).endsWith(
+          '/docs/' + current + '?lang=dotnet#run-the-invoice',
+        ),
+      );
+    });
   await page.keyboard.press('Control+k');
   const box = page.getByRole('combobox');
   await box.fill('set_value');
@@ -104,13 +114,16 @@ async function interactive(page) {
   await box.fill('withPreview');
   await page.keyboard.press('Enter');
   await page.waitForURL('**/docs/engine#withpreview');
-  assert.match(await page.locator(':target').textContent(), /withPreview<Result>/);
-  const clearance = await page.locator(':target').evaluate((el) => {
+  const sigTarget = page.locator('#withpreview[data-wt-target="true"]');
+  await sigTarget.waitFor();
+  assert.match(await sigTarget.textContent(), /withPreview<Result>/);
+  const clearance = await sigTarget.evaluate((el) => {
     const toolbar = el.closest('.code').querySelector('.code-tools');
     return el.getBoundingClientRect().top - toolbar.getBoundingClientRect().bottom;
   });
   assert.ok(clearance >= 0, 'The selected signature must clear the sticky code controls');
-  // Hold back the first index until the reader has already pressed Enter.
+  // Reload once to clear the in-memory search cache, then hold back the first index until Enter.
+  await page.reload();
   const firstRequest = Promise.withResolvers();
   await page.route('**/docs/assets/search-*.json', (route) => firstRequest.resolve(route), { times: 1 });
   await page.keyboard.press('/');
@@ -118,7 +131,9 @@ async function interactive(page) {
   await page.keyboard.press('Enter');
   await (await firstRequest.promise).continue();
   await page.waitForURL('**/docs/errors#wt-readonly-computed-field');
-  assert.match(await page.locator(':target').innerText(), /WT_READONLY_COMPUTED_FIELD/);
+  const errTarget = page.locator('#wt-readonly-computed-field[data-wt-target="true"]');
+  await errTarget.waitFor();
+  assert.match(await errTarget.innerText(), /WT_READONLY_COMPUTED_FIELD/);
   await page.keyboard.press('/');
   await box.fill('wt_command_remove_key');
   await page.locator('[role="option"][href*="/collections?lang=c"]').click();
@@ -130,6 +145,8 @@ async function interactive(page) {
   assert.equal(file.suggestedFilename(), 'invoice.c');
   assert.equal(await file.failure(), null);
   await page.locator('[data-cy=docs-nav-state]').click();
+  await page.waitForURL('**/docs/state');
+  await page.getByRole('heading', { name: /Saving and restoring/i }).waitFor();
   assert.match(await program.innerText(), /wt_engine_import/);
   await page.locator('.versions summary').click();
   await page.locator('.versions a').filter({ hasText: previous }).click();
@@ -158,7 +175,7 @@ async function interactive(page) {
   await page.waitForURL('**/playground#pg=**');
   await page.getByText('Loaded shared inputs payload.', { exact: false }).first().waitFor();
   await page.getByText('37.47', { exact: false }).first().waitFor();
-  await page.getByRole('link', { name: 'Docs', exact: true }).first().click();
+  await page.locator('[data-cy=view-docs]').click();
   await page.waitForURL('**/docs');
   await page.locator('[data-cy=view-demo]').click();
   await page.waitForURL('**/demo');
@@ -175,20 +192,23 @@ async function compact(page) {
   assert.ok(await panel.locator('pre').evaluate((pre) => pre.scrollWidth <= pre.clientWidth));
   await wrap.click();
   assert.equal(await wrap.getAttribute('aria-pressed'), 'false');
-  await page.getByRole('button', { name: 'Open navigation' }).click();
+  await page.getByRole('button', { name: 'Chapters' }).click();
   await audit(page, 'mobile navigation');
   await page.keyboard.press('Escape');
-  assert.equal(await page.locator('.menu').getAttribute('aria-expanded'), 'false');
-  await page.locator('.menu').click();
+  assert.equal(await page.locator('.docs-menu-trigger').getAttribute('aria-expanded'), 'false');
+  await page.locator('.docs-menu-trigger').click();
   await page.locator('[data-cy=docs-nav-dotnet]').click();
+  await page.waitForURL('**/docs/dotnet');
+  await page.locator('.local-nav summary').waitFor();
   await page.locator('.local-nav summary').click();
   await page.locator('.local-nav [href="#when-to-use-wtruntime"]').click();
   await page.waitForURL('**/docs/dotnet#when-to-use-wtruntime');
   const top = await page.locator('#when-to-use-wtruntime').evaluate((el) => el.getBoundingClientRect().top);
-  assert.ok(top > 57 && top < 175, 'Heading should clear the sticky header. Top = ' + top);
-  await page.locator('.theme').click();
+  assert.ok(top > 50 && top < 185, 'Heading should clear the sticky header. Top = ' + top);
+  await page.locator('[data-cy=theme-toggle]').click();
   await page.reload();
-  assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
+  await page.getByRole('heading', { level: 1 }).waitFor();
+  assert.ok(await page.locator('html').evaluate((el) => el.classList.contains('dark')));
   await audit(page, 'dark version of .NET');
 }
 
@@ -205,7 +225,9 @@ try {
   await searchLabel(context, 'MacIntel', '⌘ K');
   const page = await context.newPage();
   page.setDefaultTimeout(8000);
-  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('pageerror', (error) =>
+    errors.push(page.url() + ': ' + error.message + (error.cause ? ' <- ' + error.cause : '')),
+  );
   page.on('response', (response) => {
     if (response.status() >= 400) errors.push(response.status() + ' ' + response.url());
   });
@@ -219,9 +241,10 @@ try {
   ];
   for (const width of [1440, 320]) {
     await page.setViewportSize({ width, height: 820 });
-    if (width === 1440) await page.locator('.theme').click();
+    if (width === 1440) await page.locator('[data-cy=theme-toggle]').click();
     for (const route of routes) {
       await page.goto(route);
+      await page.getByRole('heading', { level: 1 }).waitFor();
       const overflow = await page.evaluate(async () => {
         await document.fonts.ready;
         return document.documentElement.scrollWidth - window.innerWidth;

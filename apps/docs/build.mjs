@@ -8,7 +8,7 @@ import { build } from 'esbuild';
 
 import { basePath, sourceFiles, current, pagePath, pages, previous, root } from './src/catalog.mjs';
 import { languages, readExample } from './src/examples.mjs';
-import { renderPage } from './src/layout.mjs';
+import { buildPagePayload, dataPath, renderFallbackBody, renderPage } from './src/layout.mjs';
 import { parsePage, renderDownload } from './src/markdown.mjs';
 import { preparePlayground } from './src/playground.mjs';
 
@@ -55,7 +55,8 @@ async function assets(out) {
   return { js: names['main.js'], theme: names['theme.js'], css: names['docs.css'] };
 }
 
-export async function buildDocs(out = join(directory, 'dist')) {
+export async function buildDocs(out = join(directory, 'dist'), options = {}) {
+  const { wrapPageHtml } = options;
   const destination = join(out, 'docs');
   // Only the documentation subtree belongs to this builder, even on a demo build.
   rmSync(destination, { recursive: true, force: true });
@@ -84,8 +85,10 @@ export async function buildDocs(out = join(directory, 'dist')) {
     for (const page of list) {
       const ctx = { page, pages: list, base, edition, scripts: { ...scripts, index }, examples, rows, alternate };
       for (const { file, program } of page.programs) write(join(out, base, 'examples', page.slug, file), program);
+      const payload = buildPagePayload(ctx);
+      write(join(out, dataPath(base, page.slug)), JSON.stringify(payload));
       const path = pagePath(base, page.slug);
-      const html = renderPage(ctx);
+      const html = wrapPageHtml ? wrapPageHtml(payload, renderFallbackBody(payload, ctx)) : renderPage(ctx, payload);
       const save = (route) => write(join(out, route, 'index.html'), html);
       save(path);
       write(join(out, base, 'markdown', page.slug + '.md'), renderDownload(ctx).trimEnd() + '\n');

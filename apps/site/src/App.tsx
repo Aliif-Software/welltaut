@@ -1,5 +1,5 @@
 import { version as coreVersion } from '@welltaut/core/package.json';
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useCallback, useState } from 'react';
 import { Link, Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom';
 
 import {
@@ -9,6 +9,7 @@ import {
   resolveRouteMeta,
   syncThemeColorMeta,
 } from '../../shared/site-meta';
+import { DocsSearchDialog, getSearchShortcutLabel } from './docs/DocsSearchDialog';
 
 const HOME_TITLE = 'WellTaut: Exact Rules for Complex Forms and Pricing';
 const HOME_DESCRIPTION =
@@ -27,6 +28,9 @@ const InvoiceWorkspace = lazy(async () => ({
 }));
 const PlaygroundWorkspace = lazy(async () => ({
   default: (await import('./playground/PlaygroundWorkspace')).PlaygroundWorkspace,
+}));
+const DocsPage = lazy(async () => ({
+  default: (await import('./docs/DocsPage')).DocsPage,
 }));
 
 function ExternalArrowIcon({ size = 11, className }: { size?: number; className?: string }) {
@@ -54,13 +58,46 @@ function scrollToTop() {
 
 export function App() {
   const location = useLocation();
+  const isDocsRoute = location.pathname === '/docs' || location.pathname.startsWith('/docs/');
   const routeMeta = resolveRouteMeta(location.pathname, HOME_TITLE, HOME_DESCRIPTION, DEMO_META);
+  const [searchOpenSignal, setSearchOpenSignal] = useState(0);
+  const [docsDrawerOpen, setDocsDrawerOpen] = useState(false);
   const [isDark, setIsDark] = useState(() =>
     typeof document !== 'undefined' ? document.documentElement.classList.contains('dark') : false,
+  );
+  const shortcutLabel = getSearchShortcutLabel();
+
+  const openSearch = useCallback(() => {
+    setSearchOpenSignal((prev) => prev + 1);
+  }, []);
+
+  const closeSearch = useCallback(() => {
+    setSearchOpenSignal(0);
+  }, []);
+
+  const shortcutRef = useCallback(
+    (root: HTMLDivElement | null) => {
+      if (!root) return;
+      const onKeyDown = (event: KeyboardEvent) => {
+        if (event.isComposing || docsDrawerOpen) return;
+        const shortcut = (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k';
+        const target = event.target instanceof Element ? event.target : null;
+        const typing = Boolean(target?.closest('input, textarea, [contenteditable]'));
+        const slash = event.key === '/' && !typing;
+        if (shortcut || slash) {
+          event.preventDefault();
+          openSearch();
+        }
+      };
+      document.addEventListener('keydown', onKeyDown);
+      return () => document.removeEventListener('keydown', onKeyDown);
+    },
+    [docsDrawerOpen, openSearch],
   );
 
   const toggleDark = () => {
     const next = document.documentElement.classList.toggle('dark');
+    document.documentElement.dataset.theme = next ? 'dark' : 'light';
     setIsDark(next);
     syncThemeColorMeta();
     try {
@@ -73,11 +110,11 @@ export function App() {
   const themeLabel = isDark ? 'Switch to light mode' : 'Switch to dark mode';
 
   return (
-    <div className="min-h-screen flex flex-col bg-page">
-      <title>{routeMeta.title}</title>
+    <div ref={shortcutRef} className="min-h-screen flex flex-col bg-page">
+      {isDocsRoute ? null : <title>{routeMeta.title}</title>}
 
-      <header className="sticky top-0 z-50 bg-surface/90 backdrop-blur border-b border-line">
-        <div className="mx-auto px-4 sm:px-6 lg:px-12 xl:px-24 2xl:px-32 min-h-14 py-2 sm:py-0 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+      <header className="masthead sticky top-0 z-50 bg-surface/95 backdrop-blur border-b border-line print:hidden">
+        <div className="mx-auto px-4 sm:px-6 lg:px-10 xl:px-16 2xl:px-24 min-h-14 py-2 sm:py-0 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 min-w-0">
             <Link
               to="/"
@@ -142,16 +179,46 @@ export function App() {
               >
                 Playground
               </NavLink>
-              <a
-                href="/docs"
+              <NavLink
+                to="/docs"
+                onClick={scrollToTop}
                 data-cy="view-docs"
-                className="inline-flex h-7 items-center border-b-2 border-transparent px-2 text-xs font-medium text-muted transition-colors hover:text-foreground"
+                className={({ isActive }) =>
+                  `inline-flex h-7 items-center border-b-2 px-2 text-xs font-medium transition-colors ${
+                    isActive ? 'border-brand text-foreground' : 'border-transparent text-muted hover:text-foreground'
+                  }`
+                }
               >
                 Docs
-              </a>
+              </NavLink>
             </nav>
           </div>
-          <div className="flex items-center gap-1 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={openSearch}
+              aria-keyshortcuts="Control+k Meta+k /"
+              className="inline-flex h-8 items-center gap-2 rounded-md border border-line bg-inset px-2.5 text-xs font-medium text-muted transition-colors hover:border-line-hover hover:bg-surface-hover hover:text-foreground"
+            >
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                width="14"
+                height="14"
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke="currentColor"
+                strokeWidth="2"
+                aria-hidden="true"
+              >
+                <circle cx="11" cy="11" r="7" />
+                <path strokeLinecap="round" strokeLinejoin="round" d="m20 20-3.5-3.5" />
+              </svg>
+              <span className="sr-only md:hidden">Search documentation</span>
+              <span className="hidden md:inline">Search</span>
+              <kbd className="hidden rounded border border-line bg-surface px-1.5 py-0.5 font-mono text-[11px] font-medium text-muted md:inline">
+                {shortcutLabel}
+              </kbd>
+            </button>
             <a
               data-cy="github-link"
               href={GITHUB_URL}
@@ -221,19 +288,23 @@ export function App() {
         </div>
       </header>
 
-      <main className="flex-1 mx-auto w-full px-4 sm:px-6 lg:px-12 xl:px-24 2xl:px-32 py-8">
+      <main
+        className={`flex-1 mx-auto w-full px-4 sm:px-6 lg:px-10 xl:px-16 2xl:px-24 ${isDocsRoute ? 'py-0' : 'py-8'}`}
+      >
         <Suspense fallback={<p role="status">Loading page</p>}>
           <Routes>
             <Route path="/" element={<LandingPage />} />
             <Route path="/demo" element={<InvoiceWorkspace playgroundUrl="/playground" />} />
             <Route path="/playground" element={<PlaygroundWorkspace />} />
+            <Route path="/docs" element={<DocsPage onDrawerChange={setDocsDrawerOpen} />} />
+            <Route path="/docs/*" element={<DocsPage onDrawerChange={setDocsDrawerOpen} />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </Suspense>
       </main>
 
-      <footer className="border-t border-line bg-surface">
-        <div className="mx-auto px-4 sm:px-6 lg:px-12 xl:px-24 2xl:px-32 py-10">
+      <footer className="border-t border-line bg-surface print:hidden">
+        <div className="mx-auto px-4 sm:px-6 lg:px-10 xl:px-16 2xl:px-24 py-10">
           <div className="grid grid-cols-1 gap-8 md:grid-cols-[minmax(0,1.4fr)_repeat(3,minmax(0,1fr))]">
             <div className="space-y-3">
               <div className="flex items-center gap-2.5">
@@ -309,10 +380,12 @@ export function App() {
 
           <div className="mt-8 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-5 text-xs text-muted">
             <span>WellTaut {new Date().getFullYear()}, MIT License</span>
-            <span className="font-mono">v{coreVersion}</span>
+            <span className="font-mono">Core v{coreVersion}</span>
           </div>
         </div>
       </footer>
+
+      <DocsSearchDialog openSignal={searchOpenSignal} onClose={closeSearch} />
     </div>
   );
 }

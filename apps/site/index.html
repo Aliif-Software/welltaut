@@ -8,7 +8,7 @@
       name="description"
       content="Deterministic rule and exact-decimal computation engine across TypeScript, Python, .NET, C, and WebAssembly with interactive quote graph, invoice demo, playground, and docs."
     />
-    <meta name="theme-color" content="#f4f5f7" />
+    <meta name="theme-color" content="#f7faf9" />
     <meta property="og:site_name" content="WellTaut" />
     <meta property="og:title" content="WellTaut: Exact Rules for Complex Forms and Pricing" />
     <meta
@@ -52,10 +52,10 @@
     <script>
       (function () {
         try {
-          const stored = localStorage.getItem('theme');
+          const stored = localStorage.getItem('theme') || localStorage.getItem('welltaut-docs-theme');
           const systemDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
           const isDark = stored ? stored === 'dark' : systemDark;
-          if (isDark) document.documentElement.classList.add('dark');
+          document.documentElement.classList.toggle('dark', isDark);
           const themeColor = getComputedStyle(document.documentElement).getPropertyValue('--color-page').trim();
           const meta = document.querySelector('meta[name="theme-color"]');
           if (themeColor && meta) meta.setAttribute('content', themeColor);

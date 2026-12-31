@@ -41,4 +41,54 @@ describe('Site shell', () => {
     );
     expect(await screen.findByRole('heading', { name: 'Exact rules for complex forms and pricing.' })).toBeTruthy();
   });
+
+  it('renders docs inside the shared header and footer shell', async () => {
+    const script = document.createElement('script');
+    script.id = 'wt-docs-data';
+    script.type = 'application/json';
+    script.textContent = JSON.stringify({
+      route: '/docs',
+      payload: {
+        slug: 'overview',
+        edition: '',
+        activeEdition: '0.0.1',
+        previousEdition: '0.3.1',
+        base: '/docs',
+        archive: false,
+        title: 'First calculation',
+        pageTitle: 'First calculation | WellTaut 0.0.1',
+        description: 'Quick start guide.',
+        canonical: 'https://welltaut.aliif.dev/docs',
+        label: 'First calculation',
+        headings: [{ id: 'next-steps', text: 'Next steps' }],
+        groups: [
+          {
+            name: 'Start here',
+            items: [{ slug: 'overview', label: 'First calculation', href: '/docs' }],
+          },
+        ],
+        versions: [{ version: '0.0.1', label: 'SDK preview', href: '/docs/0.0.1', active: true }],
+        prev: null,
+        next: null,
+        markdownHref: '/docs/markdown/overview.md',
+        permalink: '/docs/0.0.1',
+        indexUrl: '/docs/assets/search-test.json',
+        articleHtml: '<h1>First calculation</h1><h2 id="next-steps">Next steps</h2><p>Hello docs.</p>',
+      },
+    });
+    document.head.appendChild(script);
+    try {
+      render(
+        <MemoryRouter initialEntries={['/docs']}>
+          <App />
+        </MemoryRouter>,
+      );
+      expect(await screen.findByRole('heading', { name: 'First calculation' })).toBeTruthy();
+      expect(screen.getByRole('navigation', { name: 'Primary navigation' })).toBeTruthy();
+      expect(screen.getByRole('navigation', { name: 'Documentation' })).toBeTruthy();
+      expect(screen.getByText('Hello docs.')).toBeTruthy();
+    } finally {
+      script.remove();
+    }
+  });
 });

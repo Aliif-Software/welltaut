@@ -1,4 +1,4 @@
-import { type EngineValue } from '@welltaut/core';
+import { WtProtocolError, type EngineValue } from '@welltaut/core';
 import { WtCollection, WtField, useWtEngineContext, type WtFieldType } from '@welltaut/react';
 
 import {
@@ -119,7 +119,17 @@ function CollectionNode({ name, path, node, onInspectPath, onFormEdit }: Collect
   return (
     <WtCollection path={path}>
       {({ rows: _numericRows, resolveFieldPath, append, removeByKey }) => {
-        const rows = engineCtx?.engine.isCompiled() ? engineCtx.engine.getPresentationRows(path) : _numericRows;
+        let rows: readonly { readonly key: string; readonly index: number }[] = _numericRows;
+        if (engineCtx?.engine.isCompiled()) {
+          try {
+            rows = engineCtx.engine.getPresentationRows(path);
+          } catch (error) {
+            if (error instanceof WtProtocolError) {
+              return null;
+            }
+            throw error;
+          }
+        }
         return (
           <div className="space-y-2 rounded border border-line bg-inset p-3">
             <div className="flex items-center justify-between gap-2">

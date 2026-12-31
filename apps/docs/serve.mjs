@@ -1,4 +1,4 @@
-import { watch } from 'node:fs';
+import { existsSync, watch } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { basename, dirname, extname, join, resolve } from 'node:path';
@@ -18,7 +18,10 @@ const types = {
   '.md': 'text/markdown',
 };
 
-function staticFiles(directory, demo) {
+const DOCS_ASSET_PATTERN = /\/(assets|source|examples|markdown|data)\//;
+
+function staticFiles(directory, demo, options = {}) {
+  const { assetsOnly = false } = options;
   return async (req, res, next) => {
     const url = URL.parse(req.url, 'http://localhost');
     if (!url) {
@@ -28,10 +31,15 @@ function staticFiles(directory, demo) {
     }
     const path = url.pathname.replace(/\/+$/, '');
     const docs = path === '/docs' || path.startsWith('/docs/');
-    if (!docs && !demo) return next();
+    const isDocsAsset = docs && DOCS_ASSET_PATTERN.test(path);
+    if (assetsOnly) {
+      if (!isDocsAsset) return next();
+    } else if (!docs && !demo) {
+      return next();
+    }
     const folder = docs ? directory : demo;
     const file =
-      docs && !/\/(assets|source|examples|markdown)\//.test(path)
+      docs && !isDocsAsset
         ? path + '/index.html'
         : !path || path === '/demo' || path === '/playground'
           ? '/index.html'
@@ -58,12 +66,12 @@ export function preview(directory, demo = directory) {
 export async function docsMiddleware() {
   const out = join(root, 'apps/docs/dist/react-dev');
   await buildDocs(out);
-  return staticFiles(out);
+  return staticFiles(out, undefined, { assetsOnly: true });
 }
 
 // Re-read content on save. Serialize changes so overlapping saves cannot
 // clear an asset directory while the previous build is writing to it.
-function watchGuides(out) {
+function watchGuides(out, buildOptions) {
   const sources = new Set([...pages(), ...pages(previous)].map((page) => page.path));
   for (const file of sourceFiles) sources.add(file);
   let timer;
@@ -71,7 +79,7 @@ function watchGuides(out) {
   function changed() {
     clearTimeout(timer);
     timer = setTimeout(() => {
-      building = building.then(() => buildDocs(out)).catch((error) => console.error(error));
+      building = building.then(() => buildDocs(out, buildOptions)).catch((error) => console.error(error));
     }, 100);
   }
   const dirs = new Map();
@@ -89,11 +97,20 @@ function watchGuides(out) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const siteDist = join(root, 'apps/site/dist');
   const out = join(root, 'apps/docs/dist');
-  await buildDocs(out);
-  watchGuides(out);
+  let buildOptions = {};
+  if (existsSync(join(siteDist, 'index.html'))) {
+    const { renderDocsRouteHtml } = await import('../../scripts/generate-demo-seo.mjs');
+    const templateHtml = await readFile(join(siteDist, 'index.html'), 'utf8');
+    buildOptions = {
+      wrapPageHtml: (payload, fallbackHtml) => renderDocsRouteHtml(templateHtml, payload, fallbackHtml),
+    };
+  }
+  await buildDocs(out, buildOptions);
+  watchGuides(out, buildOptions);
   const port = Number(process.env.PORT || 4300);
-  preview(out, join(root, 'apps/site/dist')).listen(port, '127.0.0.1', () => {
+  preview(out, siteDist).listen(port, '127.0.0.1', () => {
     console.log(`Reading guide at http://127.0.0.1:${port}/docs`);
   });
 }

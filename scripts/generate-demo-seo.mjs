@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 
 import { buildDocs } from '../apps/docs/build.mjs';
+import { pagePath } from '../apps/docs/src/catalog.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -86,6 +87,22 @@ export function renderRouteHtml(templateHtml, route) {
   return html;
 }
 
+export function renderDocsRouteHtml(templateHtml, payload, fallbackHtml) {
+  const withMeta = renderRouteHtml(templateHtml, {
+    title: payload.pageTitle,
+    description: payload.description,
+    canonicalUrl: payload.canonical,
+    ogType: 'article',
+  });
+  const embedded = JSON.stringify({
+    route: pagePath(payload.base, payload.slug),
+    payload,
+  }).replaceAll('<', '\\u003c');
+  const scriptTag = `<script type="application/json" id="wt-docs-data">${embedded}</script>\n  </head>`;
+  const withData = replaceTag(withMeta, /<\/head>/i, () => scriptTag);
+  return replaceTag(withData, /<div id="root"><\/div>/i, () => `<div id="root">${fallbackHtml}</div>`);
+}
+
 export function renderSitemapXml(routes, lastmod) {
   const entries = routes.map(
     (route) => `  <url>
@@ -152,7 +169,11 @@ async function main() {
     fs.writeFileSync(path.join(targetDir, 'index.html'), renderRouteHtml(templateHtml, route), 'utf8');
   }
 
-  const guides = (await buildDocs(resolvedOut)).map((route) => ({
+  const guides = (
+    await buildDocs(resolvedOut, {
+      wrapPageHtml: (payload, fallbackHtml) => renderDocsRouteHtml(templateHtml, payload, fallbackHtml),
+    })
+  ).map((route) => ({
     canonicalUrl: SITE_URL + route,
     priority: route === '/docs' ? '0.9' : '0.7',
     changefreq: 'monthly',
@@ -168,7 +189,7 @@ async function main() {
   }
 
   console.log(
-    `[generate-demo-seo] Wrote ${routes.length - 1} route HTML shells, sitemap, robots.txt, and llms files to ${outDir}`,
+    `[generate-demo-seo] Wrote ${routes.length - 1} route HTML shells, ${guides.length} unified docs shells, sitemap, robots.txt, and llms files to ${outDir}`,
   );
 }
 

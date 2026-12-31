@@ -81,12 +81,12 @@ export function LandingPage() {
           >
             Open the playground
           </Link>
-          <a
-            href="/docs"
+          <Link
+            to="/docs"
             className="inline-flex h-10 items-center px-2 text-sm font-medium text-brand-text underline-offset-4 hover:text-brand-text-hover hover:underline"
           >
             Read the docs
-          </a>
+          </Link>
         </div>
       </section>
 
@@ -157,16 +157,16 @@ export function LandingPage() {
           <p className="text-xs leading-relaxed text-muted">
             Use the same schema and command protocol in TypeScript, Python, .NET, C, and WebAssembly workers. Inspect
             the{' '}
-            <a
-              href="/docs/benchmarks"
+            <Link
+              to="/docs/benchmarks"
               className="text-brand-text underline underline-offset-2 hover:text-brand-text-hover"
             >
               benchmarks
-            </a>{' '}
+            </Link>{' '}
             or the{' '}
-            <a href="/docs/abi" className="text-brand-text underline underline-offset-2 hover:text-brand-text-hover">
+            <Link to="/docs/abi" className="text-brand-text underline underline-offset-2 hover:text-brand-text-hover">
               JSON protocol
-            </a>
+            </Link>
             .
           </p>
         </div>
