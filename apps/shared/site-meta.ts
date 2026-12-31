@@ -61,8 +61,17 @@ export const FOOTER_SECTIONS: readonly FooterSection[] = [
   },
 ];
 
-export function buildAllRouteMeta(homeTitle: string, homeDescription: string): readonly RouteMeta[] {
-  return [
+export interface RouteInput {
+  readonly title: string;
+  readonly description: string;
+}
+
+export function buildAllRouteMeta(
+  homeTitle: string,
+  homeDescription: string,
+  demo?: RouteInput,
+): readonly RouteMeta[] {
+  const routes: RouteMeta[] = [
     {
       path: '/',
       title: homeTitle,
@@ -72,21 +81,38 @@ export function buildAllRouteMeta(homeTitle: string, homeDescription: string): r
       priority: '1.0',
       changefreq: 'weekly',
     },
-    {
-      path: '/playground',
-      title: 'WellTaut Playground: Schema and Rule Sandbox',
-      description: PLAYGROUND_DESCRIPTION,
-      canonicalUrl: `${SITE_URL}/playground`,
+  ];
+  if (demo) {
+    routes.push({
+      path: '/demo',
+      title: demo.title,
+      description: demo.description,
+      canonicalUrl: `${SITE_URL}/demo`,
       ogType: 'website',
       priority: '0.9',
       changefreq: 'weekly',
-    },
-  ];
+    });
+  }
+  routes.push({
+    path: '/playground',
+    title: 'WellTaut Playground: Schema and Rule Sandbox',
+    description: PLAYGROUND_DESCRIPTION,
+    canonicalUrl: `${SITE_URL}/playground`,
+    ogType: 'website',
+    priority: '0.9',
+    changefreq: 'weekly',
+  });
+  return routes;
 }
 
-export function resolveRouteMeta(pathname: string, homeTitle: string, homeDescription: string): RouteMeta {
+export function resolveRouteMeta(
+  pathname: string,
+  homeTitle: string,
+  homeDescription: string,
+  demo?: RouteInput,
+): RouteMeta {
   const clean = pathname.length > 1 ? pathname.replace(/\/+$/, '') : '/';
-  const routes = buildAllRouteMeta(homeTitle, homeDescription);
+  const routes = buildAllRouteMeta(homeTitle, homeDescription, demo);
   const exact = routes.find((route) => route.path === clean);
   if (exact) {
     return exact;

@@ -10,9 +10,9 @@ import { InvoiceWorkspace } from '../src/InvoiceWorkspace';
 afterEach(cleanup);
 
 describe('InvoiceWorkspace integration', () => {
-  it('links to the static guides and the source repository', async () => {
+  it('links to the static guides, demo, playground, and source repository', async () => {
     render(
-      <MemoryRouter>
+      <MemoryRouter initialEntries={['/demo']}>
         <App />
       </MemoryRouter>,
     );
@@ -23,8 +23,9 @@ describe('InvoiceWorkspace integration', () => {
     expect(githubLink.getAttribute('rel')).toBe('noopener noreferrer');
     expect(githubLink.querySelector('svg')).toBeTruthy();
     const nav = screen.getByRole('navigation', { name: 'Primary navigation' });
+    expect(within(nav).getByRole('link', { name: 'Home' }).getAttribute('href')).toBe('/');
+    expect(within(nav).getByRole('link', { name: 'Demo' }).getAttribute('href')).toBe('/demo');
     expect(within(nav).getByRole('link', { name: 'Docs' }).getAttribute('href')).toBe('/docs');
-    expect(within(nav).getByRole('link', { name: 'Demo' }).getAttribute('href')).toBe('/');
   });
 
   it('seeds sample line items, adds and clears items, and updates decimal totals', () => {
@@ -226,13 +227,13 @@ describe('InvoiceWorkspace integration', () => {
     expect(screen.getByText('Line Items (10)')).toBeTruthy();
   });
 
-  it('redirects unknown routes back to the invoice workspace', async () => {
+  it('redirects unknown routes back to the landing page', async () => {
     render(
       <MemoryRouter initialEntries={['/nonexistent-page']}>
         <App />
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText('Line Items (10)')).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Exact rules for complex forms and pricing.' })).toBeTruthy();
   });
 });

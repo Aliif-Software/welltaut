@@ -4,15 +4,37 @@ import { Link, Navigate, NavLink, Route, Routes, useLocation } from 'react-route
 
 import {
   FOOTER_SECTIONS,
+  type FooterSection,
   GITHUB_URL,
   TAUTQUOTE_URL,
   resolveRouteMeta,
   syncThemeColorMeta,
 } from '../../../shared/site-meta';
+import { LandingPage } from './landing/LandingPage';
 
-const HOME_TITLE = 'WellTaut React Invoice Demo';
+const HOME_TITLE = 'WellTaut: Exact Rules for Complex Forms and Pricing';
 const HOME_DESCRIPTION =
-  'Interactive React demo of the WellTaut rule engine with nested collections, exact-decimal computed fields, validation, and undo and redo.';
+  'Deterministic rule and exact-decimal computation engine across TypeScript, Python, .NET, C, and WebAssembly with interactive quote graph, invoice demo, playground, and docs.';
+const DEMO_META = {
+  title: 'WellTaut Invoice Demo',
+  description:
+    'Interactive React demo of the WellTaut rule engine with nested collections, exact-decimal computed fields, validation, and undo and redo.',
+};
+
+const SITE_FOOTER_SECTIONS: readonly FooterSection[] = FOOTER_SECTIONS.map((section) =>
+  section.heading === 'Explore'
+    ? {
+        heading: section.heading,
+        links: [
+          { label: 'Home', href: '/' },
+          { label: 'Invoice Demo', href: '/demo' },
+          { label: 'Playground', href: '/playground' },
+          { label: 'Docs', href: '/docs', external: true },
+          { label: 'TautQuote CPQ', href: TAUTQUOTE_URL, external: true },
+        ],
+      }
+    : section,
+);
 
 const InvoiceWorkspace = lazy(async () => ({
   default: (await import('./InvoiceWorkspace')).InvoiceWorkspace,
@@ -46,7 +68,7 @@ function scrollToTop() {
 
 export function App() {
   const location = useLocation();
-  const routeMeta = resolveRouteMeta(location.pathname, HOME_TITLE, HOME_DESCRIPTION);
+  const routeMeta = resolveRouteMeta(location.pathname, HOME_TITLE, HOME_DESCRIPTION, DEMO_META);
   const [isDark, setIsDark] = useState(() =>
     typeof document !== 'undefined' ? document.documentElement.classList.contains('dark') : false,
   );
@@ -95,14 +117,24 @@ export function App() {
                   />
                 </svg>
               </div>
-              <span className="text-sm font-semibold text-foreground whitespace-nowrap">
-                WellTaut React Invoice Demo
-              </span>
+              <span className="text-sm font-semibold text-foreground whitespace-nowrap">WellTaut</span>
             </Link>
             <nav aria-label="Primary navigation" className="flex items-center gap-1 sm:ml-2">
               <NavLink
                 to="/"
                 end
+                onClick={scrollToTop}
+                data-cy="view-home"
+                className={({ isActive }) =>
+                  `inline-flex h-7 items-center border-b-2 px-2 text-xs font-medium transition-colors ${
+                    isActive ? 'border-brand text-foreground' : 'border-transparent text-muted hover:text-foreground'
+                  }`
+                }
+              >
+                Home
+              </NavLink>
+              <NavLink
+                to="/demo"
                 onClick={scrollToTop}
                 data-cy="view-demo"
                 className={({ isActive }) =>
@@ -208,7 +240,8 @@ export function App() {
       <main className="flex-1 mx-auto w-full px-4 sm:px-6 lg:px-12 xl:px-24 2xl:px-32 py-8">
         <Suspense fallback={<p role="status">Loading page</p>}>
           <Routes>
-            <Route path="/" element={<InvoiceWorkspace />} />
+            <Route path="/" element={<LandingPage />} />
+            <Route path="/demo" element={<InvoiceWorkspace />} />
             <Route path="/playground" element={<PlaygroundWorkspace />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
@@ -242,7 +275,8 @@ export function App() {
                 <span className="text-sm font-semibold text-foreground">WellTaut</span>
               </div>
               <p className="max-w-xs text-xs leading-relaxed text-muted">
-                Deterministic rule and exact-decimal computation engine for schema-driven forms in Angular and React.
+                Deterministic rule and exact-decimal computation engine across TypeScript, Python, .NET, C, and
+                WebAssembly.
               </p>
               <a
                 href={TAUTQUOTE_URL}
@@ -255,7 +289,7 @@ export function App() {
               </a>
             </div>
 
-            {FOOTER_SECTIONS.map((section) => (
+            {SITE_FOOTER_SECTIONS.map((section) => (
               <div key={section.heading}>
                 <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">{section.heading}</h2>
                 <ul className="mt-3 space-y-2">
@@ -291,7 +325,7 @@ export function App() {
           </div>
 
           <div className="mt-8 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-5 text-xs text-muted">
-            <span>Built with WellTaut React &middot; {new Date().getFullYear()} &middot; MIT License</span>
+            <span>WellTaut {new Date().getFullYear()}, MIT License</span>
             <span className="font-mono">v{coreVersion}</span>
           </div>
         </div>

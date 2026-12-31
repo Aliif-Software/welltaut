@@ -15,9 +15,14 @@ const HOME_META = {
       'Interactive Angular Signal Forms demo of the WellTaut rule engine with nested collections, exact-decimal computed fields, validation, and undo and redo.',
   },
   react: {
-    title: 'WellTaut React Invoice Demo',
+    title: 'WellTaut: Exact Rules for Complex Forms and Pricing',
     description:
-      'Interactive React demo of the WellTaut rule engine with nested collections, exact-decimal computed fields, validation, and undo and redo.',
+      'Deterministic rule and exact-decimal computation engine across TypeScript, Python, .NET, C, and WebAssembly with interactive quote graph, invoice demo, playground, and docs.',
+    demo: {
+      title: 'WellTaut Invoice Demo',
+      description:
+        'Interactive React demo of the WellTaut rule engine with nested collections, exact-decimal computed fields, validation, and undo and redo.',
+    },
   },
 };
 
@@ -147,7 +152,7 @@ async function main() {
   }
 
   const { SITE_URL, buildAllRouteMeta } = await loadSiteMeta();
-  const routes = buildAllRouteMeta(home.title, home.description);
+  const routes = buildAllRouteMeta(home.title, home.description, home.demo);
   const templateHtml = fs.readFileSync(indexPath, 'utf8');
   const lastmod = new Date().toISOString().slice(0, 10);
 
