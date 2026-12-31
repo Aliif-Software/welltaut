@@ -420,6 +420,7 @@ export type SessionResult<C extends Command | FunctionCommand = Command> =
   | (Revision & (C extends FunctionCommand ? FunctionReply<C> : Reply<C>));
 
 export interface Session {
+  reserveSchema?(fields: number, rules: number): void;
   execute<C extends Command | FunctionCommand>(command: C): SessionResult<C>;
   /** Called after a committed revision, or with null when this session closes. */
   onRevision(listener: (revision: number | null) => void): () => void;

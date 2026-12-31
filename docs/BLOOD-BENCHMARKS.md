@@ -18,6 +18,20 @@ We measured the 0.0.1 SDK preview on December 30 and 31, 2026, with Node 24.22.1
 
 ## Browser bundles
 
+### Opt-in code splitting
+
+The `@welltaut/core/lazy` entry with `WtEngine` and `preloadEngine` measured 50.35 KiB gzip on initial load and 324.44 KiB deferred (374.79 KiB combined). The default self-contained entry measured 374.28 KiB. Splitting saves initial transfer only when the caller can delay loading the full engine. These figures include all statically reachable chunks, each compressed independently with gzip level 9 after minification by esbuild 0.28.2 for ES2022. The [package test](../scripts/blood-lazy.mjs) caps initial transfer at 52 KiB and combined transfer at 384 KiB.
+
+### Decoder comparison
+
+With the same engine bytes and session pooling, replacing the embedded WebAssembly Zstandard decoder with bundled `fzstd` reduced the default `WtEngine` browser entry from 398.85 to 374.27 KiB gzip and from 385.24 to 365.26 KiB Brotli. The external entry remained 49.33 KiB gzip. The package checks cap the self-contained `WtEngine` import at 384 KiB gzip.
+
+On Chrome 159 (macOS arm64), the median time to import and calculate an exact invoice was 8.4 ms before and 8.7 ms after. The first `getSchema()` and state check then took 13.6 ms before and 26.5 ms after. This step loads the full engine synchronously once per entry. For latency-sensitive applications, the external entry can preload a separately served module.
+
+The comparison alternated two minified ES2022 ESM bundles over 11 fresh contexts each. Each context imported a local blob without network transfer, multiplied decimal price `12.49` by quantity 3 and checked `37.47` before and after loading the full engine. These timings exclude download savings.
+
+### Earlier embedded WebAssembly decoder
+
 On December 31, 2026, we compared the packaged TypeScript 0.3.1 and Blood 0.0.1 entries using the [consumer bundle checks](../scripts/consumer-bundles.mjs). Each row is a separate minified, tree-shaken ES2022 browser ESM bundle from esbuild 0.28.2. Values are KiB with gzip level 9. Framework peers are external. The previous Blood build is `c2f06f7`.
 
 | Import              | TypeScript | Previous Blood | Default Blood | External JS and embedded modules |

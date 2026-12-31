@@ -32,7 +32,10 @@ export interface ScalarSession {
   dispose(): void;
 }
 
-export function createScalarRuntime(module: WebAssembly.Module): { createSession(): ScalarSession } {
+export function createScalarRuntime(
+  module: WebAssembly.Module,
+  release?: (bytes: number) => void,
+): { createSession(): ScalarSession } {
   const wasm = new WebAssembly.Instance(module).exports as ScalarExports;
   for (const name of [
     'blood_alloc',
@@ -84,6 +87,7 @@ export function createScalarRuntime(module: WebAssembly.Module): { createSession
     typeof FinalizationRegistry === 'function'
       ? new FinalizationRegistry<bigint>((handle) => {
           wasm.wt_scalar_dispose_v1(handle);
+          release?.(wasm.memory.buffer.byteLength);
         })
       : undefined;
 
@@ -299,6 +303,7 @@ export function createScalarRuntime(module: WebAssembly.Module): { createSession
         dirtyValues.clear();
         cleanup?.unregister(session);
         wasm.wt_scalar_dispose_v1(handle);
+        release?.(wasm.memory.buffer.byteLength);
       },
     };
 

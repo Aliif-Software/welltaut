@@ -455,6 +455,30 @@ The 0.0.1 preview implements the 0.3.1 API with a Blood engine compiled to WebAs
 
 The `workerd` export imports the precompiled module directly. Use `@welltaut/core/welltaut.wasm` for direct WebAssembly access. The JSON command ABI and V2 document snapshots have independent versions.
 
+## Split the browser download
+
+Use `@welltaut/core/lazy` with ESM code splitting to let your bundler emit the full engine as a separate JavaScript chunk. Deploy all emitted chunks together. No separate WASM URL is needed. Simple scalar work can start immediately.
+
+```js
+import { WtEngine, preloadEngine } from '@welltaut/core/lazy';
+
+const engine = new WtEngine();
+try {
+  engine.compile({
+    price: { precision: 'DECIMAL', value: '12.49' },
+    qty: { value: 3 },
+    total: { rule: 'price * qty' },
+  });
+  console.log(engine.exportState().values.total); // '37.47'
+  await preloadEngine();
+  console.log(engine.getSchema().qty.value); // 3
+} finally {
+  engine.destroy();
+}
+```
+
+Await `preloadEngine()` before any operation requiring the full engine, including decimal input edits, schema inspection, validation and collections. For arbitrary schemas, await it before compiling. Concurrent calls share the same promise. The engine methods stay synchronous. The lazy entry shares the external runtime, so use only one loading method. Use `welltaut-external` for adapter imports as described below. For offline use, cache all chunks ahead of time or keep the default entry.
+
 ## Serve the full browser engine separately
 
 Use the default entry for automatic support of all operations. For a smaller initial download, import `WtEngine` from `@welltaut/core/external`. Simple numeric formulas and edits can run immediately. Flat documents with decimal strings and integer quantities can also use the small module for addition, subtraction, multiplication and terminating division. It checks for an exact result at every step, with up to 15 coefficient digits and 15 fractional places. Install the full module before editing a decimal input, exceeding those bounds, using custom precision, or requesting collections, validation, schema inspection or transactions. A missing module causes a synchronous error. The SDK never fetches it automatically.
@@ -462,9 +486,9 @@ Use the default entry for automatic support of all operations. For a smaller ini
 Serve `dist/welltaut.wasm` from the same Core package with the `application/wasm` media type. Use a versioned URL so the JavaScript and WebAssembly stay in sync.
 
 ```js
-import { installWasm, WtEngine } from '@welltaut/core/external';
+import { preloadWasm, WtEngine } from '@welltaut/core/external';
 
-installWasm(await WebAssembly.compileStreaming(fetch('/assets/welltaut.wasm')));
+await preloadWasm('/assets/welltaut.wasm');
 const engine = new WtEngine();
 try {
   engine.compile({ price: { value: '12.49', precision: 'DECIMAL' }, total: { rule: 'price * 3' } });
@@ -474,7 +498,7 @@ try {
 }
 ```
 
-Install once per entry. An existing scalar document keeps its edits when it switches to the full engine. For React, Angular or JSON Schema, add `welltaut-external` to the bundler's resolution conditions so their Core imports use the same entry. Use the same module format throughout the application.
+Call `preloadWasm(url)` when a full-engine operation is approaching. Scalar work can continue while it loads. Calls with the same URL share one promise. A failed load can be retried. A different URL is rejected while loading or after success. For a precompiled module, use `installWasm(module)` instead. Install once per entry. An existing scalar document keeps its edits when it switches to the full engine. For React, Angular or JSON Schema, add `welltaut-external` to the bundler's resolution conditions so their Core imports use the same entry. Use the same module format throughout the application.
 
 ## Plan for large documents
 
@@ -3133,6 +3157,20 @@ We measured the 0.0.1 SDK preview on December 30 and 31, 2026, with Node 24.22.1
 
 ## Browser bundles
 
+### Opt-in code splitting
+
+The `@welltaut/core/lazy` entry with `WtEngine` and `preloadEngine` measured 50.35 KiB gzip on initial load and 324.44 KiB deferred (374.79 KiB combined). The default self-contained entry measured 374.28 KiB. Splitting saves initial transfer only when the caller can delay loading the full engine. These figures include all statically reachable chunks, each compressed independently with gzip level 9 after minification by esbuild 0.28.2 for ES2022. The [package test](../scripts/blood-lazy.mjs) caps initial transfer at 52 KiB and combined transfer at 384 KiB.
+
+### Decoder comparison
+
+With the same engine bytes and session pooling, replacing the embedded WebAssembly Zstandard decoder with bundled `fzstd` reduced the default `WtEngine` browser entry from 398.85 to 374.27 KiB gzip and from 385.24 to 365.26 KiB Brotli. The external entry remained 49.33 KiB gzip. The package checks cap the self-contained `WtEngine` import at 384 KiB gzip.
+
+On Chrome 159 (macOS arm64), the median time to import and calculate an exact invoice was 8.4 ms before and 8.7 ms after. The first `getSchema()` and state check then took 13.6 ms before and 26.5 ms after. This step loads the full engine synchronously once per entry. For latency-sensitive applications, the external entry can preload a separately served module.
+
+The comparison alternated two minified ES2022 ESM bundles over 11 fresh contexts each. Each context imported a local blob without network transfer, multiplied decimal price `12.49` by quantity 3 and checked `37.47` before and after loading the full engine. These timings exclude download savings.
+
+### Earlier embedded WebAssembly decoder
+
 On December 31, 2026, we compared the packaged TypeScript 0.3.1 and Blood 0.0.1 entries using the [consumer bundle checks](../scripts/consumer-bundles.mjs). Each row is a separate minified, tree-shaken ES2022 browser ESM bundle from esbuild 0.28.2. Values are KiB with gzip level 9. Framework peers are external. The previous Blood build is `c2f06f7`.
 
 | Import              | TypeScript | Previous Blood | Default Blood | External JS and embedded modules |
@@ -3523,7 +3561,7 @@ try {
 }
 ```
 
-Node loads `welltaut-scalar.wasm` for simple formulas, including exact decimal prices multiplied by integer quantities. Collections, repeating decimal quotients and custom precision policies load `welltaut.wasm` on demand. Keep both files beside the Node entry if copying it manually. The default browser entry embeds the compressed full engine and starts simple documents on a smaller scalar module. The optional `@welltaut/core/external` entry lets the application supply the full engine separately. The `browser`, `module` and fallback conditions select the embedded build. When bundling server code, keep the package external or select the embedded build. Each loaded entry reuses compiled modules across engines. Create a separate engine per form or request. Keep the standalone `@welltaut/core/welltaut.wasm` asset for hosts that supply their own loader. The module has no host imports and needs SIMD, bulk memory and 64-bit integer support. The [Worker example](../conformance/worker.capnp) uses the same bytes.
+Node loads `welltaut-scalar.wasm` for simple formulas, including exact decimal prices multiplied by integer quantities. Collections, repeating decimal quotients and custom precision policies load `welltaut.wasm` on demand. Keep both files beside the Node entry if copying it manually. The default browser entry embeds the compressed full engine and starts simple documents on a smaller scalar module. The [lazy browser entry](../bindings/typescript/README.md#split-the-browser-download) lets the bundler emit a deferred JavaScript chunk. The optional `@welltaut/core/external` entry lets the application supply the full engine separately. The `browser`, `module` and fallback conditions select the embedded build. When bundling server code, keep the package external or select the embedded build. Each loaded entry reuses compiled modules across engines. Create a separate engine per form or request. Keep the standalone `@welltaut/core/welltaut.wasm` asset for hosts that supply their own loader. The module has no host imports and needs SIMD, bulk memory and 64-bit integer support. The [Worker example](../conformance/worker.capnp) uses the same bytes.
 
 ### Exchange state
 
@@ -3633,7 +3671,15 @@ WT_WASMTIME_PYTHON="$PWD/build/wasmtime/bin/python" pnpm run sdk:blood
 
 After building the SDK, run `python3 conformance/verify-wheel.py --test-wasmtime` from the checkout. It reads the supported range from the packaged project, installs the wheel with each supported Wasmtime major in a fresh uv environment and runs the host tests and extension example. Once version 52 is available, run `python3 conformance/verify-wheel.py --candidate 52` before raising the upper bound. Only that probe bypasses the wheel's declared range. After updating `bindings/python/pyproject.toml`, rebuild the SDK and rerun the supported matrix.
 
-The embedded browser entry adds download and first-use costs. The build checks a separate 384 KiB gzip limit for the standalone module. The [browser bundle comparison](BLOOD-BENCHMARKS.md#browser-bundles) shows transfer sizes for the default and external entries. The package checks cover 24 imports in each mode. Helper-only bundles retain their existing limits. Compare representative workloads on the deployment hardware. V8 heap measurements alone exclude WASM linear memory.
+The embedded browser entry adds download and first-use costs. The build checks a separate 384 KiB gzip limit for the standalone module. The [browser bundle comparison](BLOOD-BENCHMARKS.md#browser-bundles) shows transfer sizes for the default and external entries. The package checks cover 24 imports in each mode and a 52 KiB gzip budget for `WtEngine` with `preloadWasm` from `@welltaut/core/external`. Helper-only bundles retain their existing limits. Compare representative workloads on the deployment hardware. V8 heap measurements alone exclude WASM linear memory.
+
+## Exercise long-lived JavaScript hosts
+
+Run `pnpm run benchmark:blood:lifecycle` to build the SDK engine and measure a million exact invoice quantity edits, 2,000 live documents switching to the full engine and 20 small-to-large-to-small compilation cycles. With a built package, run `node --expose-gc conformance/lifecycle.mjs` directly. Dispatch timing excludes result assertions. RSS includes the latency samples, runtime and allocator. Compare repeated runs on the same host. Forced garbage collection does not guarantee immediate page reclamation.
+
+The JavaScript binding groups up to 1,000 sessions per WebAssembly instance. It reuses the compiled module and drops idle overflow instances. An idle primary instance above 64 MiB of linear memory is dropped too. This is a retention policy, not a limit on document size. Always destroy engines when finished.
+
+The consumer checks also compare 64 deterministic edit sequences against the TypeScript source. Run `node conformance/promotion.mjs` from the repository root to reproduce a reported seed and step.
 
 ## Source: apps/docs/content/resources.md
 

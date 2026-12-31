@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Adds `@welltaut/core/lazy` and `preloadEngine()` for browser bundlers with code splitting.
+- Reduces the default browser download by replacing the embedded WebAssembly decoder with a smaller JavaScript decoder. The first operation requiring the full engine may take longer.
+
+- Shares additional WebAssembly instances across large numbers of live documents and releases oversized idle instances.
+- Adds `preloadWasm(url)` to `@welltaut/core/external` for shared, retryable loading of the full engine.
 - Keeps eligible decimal invoices and integer quantity edits on the small module in Node and browsers. Wider values, repeating quotients and custom decimal policies use the full engine.
 - Reduces Node startup memory by escaping Unicode literals in the JavaScript bundle. Keep both `welltaut-scalar.wasm` and `welltaut.wasm` beside the entry if copying files manually. The default browser entry embeds the compressed full engine and starts simple documents on a smaller scalar module. The optional `@welltaut/core/external` entry lets the application supply the full engine separately.
 - Speeds up `lintSchema` for schemas without rules by skipping dependency analysis after declaration checks.

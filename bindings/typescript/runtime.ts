@@ -8,37 +8,66 @@ import {
   createPatternTools,
   createRuntime,
 } from './client';
-import { createScalarRuntime } from './scalar-tier.mts';
+import type { Session } from './protocol.mts';
+import { createScalarRuntime, type ScalarSession } from './scalar-tier.mts';
 import { loadModule } from './wasm';
 import { loadScalarModule } from './wasm-scalar';
 
-// Each module instance owns one runtime. Handles, edits, callbacks and
-// graph clones belong to their owning sessions, including during SSR.
-// In Node and browsers, flat scalar engines start on the slim import-free scalar WASM
-// module and promote lazily to the full module on extended operations.
-let application: ReturnType<typeof createRuntime> | undefined;
-let scalarApp: ReturnType<typeof createScalarRuntime> | null | undefined;
+// Blood's handle table is local to each instance. Leave headroom below
+// its 1,023 slots. WASM memory cannot shrink, so keep only a modest
+// first instance warm when idle. The compiled module remains reusable.
+function sessionPool<T>(
+  module: WebAssembly.Module,
+  create: (module: WebAssembly.Module, release: (bytes: number) => void) => { createSession(): T },
+) {
+  type Slot = { active: number; app: { createSession(): T } };
+  const slots = new Set<Slot>();
+  function add(): Slot {
+    const primary = slots.size === 0;
+    const slot: Slot = {
+      active: 0,
+      app: create(module, (bytes) => {
+        if (--slot.active === 0 && (!primary || bytes > 64 * 1024 * 1024)) slots.delete(slot);
+      }),
+    };
+    slots.add(slot);
+    return slot;
+  }
+  return () => {
+    let available: Slot | undefined;
+    for (const slot of slots) {
+      if (slot.active < 1000) {
+        available = slot;
+        break;
+      }
+    }
+    const slot = available ?? add();
+    const session = slot.app.createSession();
+    slot.active++;
+    return session;
+  };
+}
+
+let openFull: (() => Session) | undefined;
 const runtime = {
-  reserveSchema(fields: number, rules: number) {
-    application?.reserveSchema(fields, rules);
-  },
   createSession() {
-    application ??= createRuntime(loadModule());
-    return application.createSession();
+    openFull ??= sessionPool(loadModule(), createRuntime);
+    return openFull();
   },
 };
 
 // Keep the scalar module out of clients that only need the linter,
 // expression tools or graph API.
 function createEngineRuntime() {
+  let openScalar: (() => ScalarSession) | null | undefined;
   return {
     ...runtime,
     createScalarSession() {
-      if (scalarApp === undefined) {
+      if (openScalar === undefined) {
         const module = loadScalarModule();
-        scalarApp = module ? createScalarRuntime(module) : null;
+        openScalar = module ? sessionPool(module, createScalarRuntime) : null;
       }
-      return scalarApp?.createSession();
+      return openScalar?.();
     },
   };
 }

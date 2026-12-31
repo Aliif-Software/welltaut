@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { verifyLazyBundle } from './blood-lazy.mjs';
 import { verifyConsumerBundles } from './consumer-bundles.mjs';
 import { consumerEsmSmokeScript, consumerCjsSmokeScript } from './consumer-runtime.mjs';
 import { consumerTsSource, verifyMigrationDiagnostics } from './consumer-types.mjs';
@@ -156,6 +157,7 @@ function checkIsolatedConsumerInstall(packed, options) {
 
     // Force declaration emit in each resolution mode so leaked private types fail the build.
     verifyConsumerBundles(tempDir, options);
+    if (options?.blood) verifyLazyBundle(tempDir);
 
     const tscBin = path.join(tempDir, 'node_modules', 'typescript', 'bin', 'tsc');
     for (const [resolution, module, extensions] of [
@@ -163,7 +165,10 @@ function checkIsolatedConsumerInstall(packed, options) {
       ['NodeNext', 'NodeNext', ['mts', 'cts']],
     ]) {
       const files = extensions.map((ext) => 'consumer-check.' + ext);
-      for (const file of files) fs.writeFileSync(path.join(tempDir, file), consumerTsSource);
+      const lazyTypes = options?.blood
+        ? "\nimport { preloadEngine } from '@welltaut/core/lazy';\nexport const loadEngine: () => Promise<void> = preloadEngine;\n"
+        : '';
+      for (const file of files) fs.writeFileSync(path.join(tempDir, file), consumerTsSource + lazyTypes);
       const config = path.join(tempDir, 'tsconfig.' + resolution + '.json');
       const outDir = resolution + '-types';
       fs.writeFileSync(

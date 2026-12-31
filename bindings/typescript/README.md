@@ -54,6 +54,30 @@ The 0.0.1 preview implements the 0.3.1 API with a Blood engine compiled to WebAs
 
 The `workerd` export imports the precompiled module directly. Use `@welltaut/core/welltaut.wasm` for direct WebAssembly access. The JSON command ABI and V2 document snapshots have independent versions.
 
+## Split the browser download
+
+Use `@welltaut/core/lazy` with ESM code splitting to let your bundler emit the full engine as a separate JavaScript chunk. Deploy all emitted chunks together. No separate WASM URL is needed. Simple scalar work can start immediately.
+
+```js
+import { WtEngine, preloadEngine } from '@welltaut/core/lazy';
+
+const engine = new WtEngine();
+try {
+  engine.compile({
+    price: { precision: 'DECIMAL', value: '12.49' },
+    qty: { value: 3 },
+    total: { rule: 'price * qty' },
+  });
+  console.log(engine.exportState().values.total); // '37.47'
+  await preloadEngine();
+  console.log(engine.getSchema().qty.value); // 3
+} finally {
+  engine.destroy();
+}
+```
+
+Await `preloadEngine()` before any operation requiring the full engine, including decimal input edits, schema inspection, validation and collections. For arbitrary schemas, await it before compiling. Concurrent calls share the same promise. The engine methods stay synchronous. The lazy entry shares the external runtime, so use only one loading method. Use `welltaut-external` for adapter imports as described below. For offline use, cache all chunks ahead of time or keep the default entry.
+
 ## Serve the full browser engine separately
 
 Use the default entry for automatic support of all operations. For a smaller initial download, import `WtEngine` from `@welltaut/core/external`. Simple numeric formulas and edits can run immediately. Flat documents with decimal strings and integer quantities can also use the small module for addition, subtraction, multiplication and terminating division. It checks for an exact result at every step, with up to 15 coefficient digits and 15 fractional places. Install the full module before editing a decimal input, exceeding those bounds, using custom precision, or requesting collections, validation, schema inspection or transactions. A missing module causes a synchronous error. The SDK never fetches it automatically.
@@ -61,9 +85,9 @@ Use the default entry for automatic support of all operations. For a smaller ini
 Serve `dist/welltaut.wasm` from the same Core package with the `application/wasm` media type. Use a versioned URL so the JavaScript and WebAssembly stay in sync.
 
 ```js
-import { installWasm, WtEngine } from '@welltaut/core/external';
+import { preloadWasm, WtEngine } from '@welltaut/core/external';
 
-installWasm(await WebAssembly.compileStreaming(fetch('/assets/welltaut.wasm')));
+await preloadWasm('/assets/welltaut.wasm');
 const engine = new WtEngine();
 try {
   engine.compile({ price: { value: '12.49', precision: 'DECIMAL' }, total: { rule: 'price * 3' } });
@@ -73,7 +97,7 @@ try {
 }
 ```
 
-Install once per entry. An existing scalar document keeps its edits when it switches to the full engine. For React, Angular or JSON Schema, add `welltaut-external` to the bundler's resolution conditions so their Core imports use the same entry. Use the same module format throughout the application.
+Call `preloadWasm(url)` when a full-engine operation is approaching. Scalar work can continue while it loads. Calls with the same URL share one promise. A failed load can be retried. A different URL is rejected while loading or after success. For a precompiled module, use `installWasm(module)` instead. Install once per entry. An existing scalar document keeps its edits when it switches to the full engine. For React, Angular or JSON Schema, add `welltaut-external` to the bundler's resolution conditions so their Core imports use the same entry. Use the same module format throughout the application.
 
 ## Plan for large documents
 

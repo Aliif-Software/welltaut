@@ -18,7 +18,7 @@ const scalarBytes = await readFile(scalarPath);
 const patternBytes = await readFile(join(out, 'welltaut-pattern.wasm'));
 if (WebAssembly.Module.imports(await WebAssembly.compile(patternBytes)).length)
   throw new Error('The pattern module must load without host imports');
-const payload = await browserPayload(bytes);
+const payload = browserPayload(bytes);
 const wasm = await WebAssembly.compile(bytes);
 const scalarWasm = await WebAssembly.compile(scalarBytes);
 if (WebAssembly.Module.imports(wasm).length) throw new Error('The core must load without host imports');
@@ -36,6 +36,7 @@ pkg.version = version;
 // including SSR bundlers that would otherwise move the JS without its WASM.
 pkg.module = 'dist/browser.mjs';
 pkg.exports['./external'] = {};
+pkg.exports['./lazy'] = {};
 for (const [mode, ext] of [
   ['import', 'mjs'],
   ['require', 'js'],
@@ -45,6 +46,10 @@ for (const [mode, ext] of [
   pkg.exports['./external'][mode] = {
     types: './dist/external.d.' + (mode === 'import' ? 'mts' : 'ts'),
     default: external,
+  };
+  pkg.exports['./lazy'][mode] = {
+    types: './dist/lazy.d.' + (mode === 'import' ? 'mts' : 'ts'),
+    default: './dist/lazy.' + ext,
   };
   const portable = './dist/browser.' + ext;
   pkg.exports['.'][mode] = {
@@ -63,6 +68,7 @@ pkg.exports['./welltaut-scalar.wasm'] = {
   default: './dist/welltaut-scalar.wasm',
 };
 pkg.typesVersions['*']['welltaut-scalar.wasm'] = ['dist/wasm-scalar-exports.d.ts'];
+pkg.typesVersions['*'].lazy = ['dist/lazy.d.ts'];
 pkg.typesVersions['*'].external = ['dist/external.d.ts'];
 pkg.typesVersions['*']['welltaut.wasm'] = ['dist/wasm-exports.d.ts'];
 await rm(dist, { recursive: true, force: true });
@@ -75,12 +81,16 @@ await Promise.all([
   writeFile(
     join(destination, 'LICENSE'),
     (await readFile(join(root, 'LICENSE'), 'utf8')) +
-      '\nBundled browser decoder (zstddec)\n\n' +
-      (await readFile(join(root, 'node_modules/zstddec/LICENSE'), 'utf8')),
+      '\nBundled browser decoder (fzstd)\n\n' +
+      (await readFile(join(root, 'node_modules/fzstd/LICENSE'), 'utf8')),
   ),
   writeFile(
     join(dist, 'external.d.ts'),
-    "export * from './index.js';\nexport declare function installWasm(module: WebAssembly.Module): void;\n",
+    "export * from './index.js';\nexport declare function installWasm(module: WebAssembly.Module): void;\nexport declare function preloadWasm(url: string): Promise<void>;\n",
+  ),
+  writeFile(
+    join(dist, 'lazy.d.ts'),
+    "export * from './external.js';\nexport declare function preloadEngine(): Promise<void>;\n",
   ),
   copyFile(join(root, 'bindings/typescript/README.md'), join(destination, 'README.md')),
   copyFile(join(root, 'bindings/typescript/CHANGELOG.md'), join(destination, 'CHANGELOG.md')),
@@ -104,6 +114,7 @@ const groups = [
   ['async-validation', /[/\\]async-validation\.mts$/],
   ['standalone', /[/\\]bindings[/\\]typescript[/\\](standalone\.mts|wasm-decode\.ts)$/],
   ['matcher', /[/\\]bindings[/\\]typescript[/\\]browser-pattern\.ts$/],
+  ['payload', /[/\\]bindings[/\\]typescript[/\\]wasm\.ts$/],
   ['external-runtime', /[/\\]bindings[/\\]typescript[/\\]runtime-external\.ts$/],
   ['wasm', /[/\\]bindings[/\\]typescript[/\\]runtime\.ts$/],
 ];
@@ -169,7 +180,9 @@ async function emit(name, format) {
           : 'bindings/typescript/public.ts';
   const bundle = await rolldown({
     cwd: root,
-    input: browserEsm ? { browser: entry, external: externalEntry } : { [name]: entry },
+    input: browserEsm
+      ? { browser: entry, external: externalEntry, embedded: 'bindings/typescript/wasm.ts' }
+      : { [name]: entry },
     // Match the published sideEffects flag. Otherwise a re-export in the
     // client barrel produces a spurious bare import of the validation chunk.
     treeshake: { moduleSideEffects: false },
@@ -219,7 +232,35 @@ async function emit(name, format) {
   }
 }
 
+// Keep the async boundary in the published wrapper, including for CJS.
+// Both wrappers share the browser build's ESM payload and the matching
+// external runtime, so adapters can use the welltaut-external condition.
+async function emitLazy(format) {
+  const ext = format === 'esm' ? '.mjs' : '.js';
+  const bundle = await rolldown({
+    cwd: root,
+    input: 'bindings/typescript/lazy.ts',
+    platform: 'neutral',
+    plugins: [
+      {
+        name: 'lazy-entry',
+        resolveId(id) {
+          if (id === './external') return { id: './external' + ext, external: true };
+          if (id === './wasm') return { id: './embedded.mjs', external: true };
+        },
+      },
+    ],
+  });
+  try {
+    await bundle.write({ file: join(dist, 'lazy' + ext), format });
+  } finally {
+    await bundle.close();
+  }
+}
+
 await Promise.all([
+  emitLazy('esm'),
+  emitLazy('cjs'),
   emit('index', 'esm'),
   emit('index', 'cjs'),
   emit('browser', 'esm'),
@@ -243,7 +284,7 @@ execFileSync(
   ],
   { cwd: core, stdio: 'inherit' },
 );
-execFileSync(process.execPath, [join(root, 'scripts/emit-esm-types.mjs'), 'index', 'adapter', 'external'], {
+execFileSync(process.execPath, [join(root, 'scripts/emit-esm-types.mjs'), 'index', 'adapter', 'external', 'lazy'], {
   cwd: destination,
   stdio: 'inherit',
 });

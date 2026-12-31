@@ -162,6 +162,9 @@ function evaluates(command: Command) {
 /** Execute callbacks only on an unpublished command. Each retry supplies earlier answers in call order. */
 export class FunctionHost implements Session {
   readonly #base: Session;
+  get reserveSchema() {
+    return this.#base.reserveSchema;
+  }
   readonly #extensions = new Map<string, Definition>();
   #frozen = false;
   #calling = false;

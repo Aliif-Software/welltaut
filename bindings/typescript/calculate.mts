@@ -22,6 +22,7 @@ function encode(request: Calculation | Command | FunctionCommand, limit = maxReq
 
 export function createRuntime(
   module: WebAssembly.Module,
+  release?: (bytes: number) => void,
 ): Runtime & { reserveSchema(fields: number, rules: number): void } {
   const wasm = new WebAssembly.Instance(module).exports as EngineExports;
   for (const name of [
@@ -76,6 +77,7 @@ export function createRuntime(
     typeof FinalizationRegistry === 'function'
       ? new FinalizationRegistry<bigint>((handle) => {
           wasm.wt_session_dispose_v1(handle);
+          release?.(wasm.memory.buffer.byteLength);
         })
       : undefined;
 
@@ -104,12 +106,14 @@ export function createRuntime(
       () => {
         cleanup?.unregister(session);
         if (wasm.wt_session_dispose_v1(handle) !== 1) throw new Error('Invalid session handle');
+        release?.(wasm.memory.buffer.byteLength);
       },
       scalar && ((command) => scalar(handle, command, decodePending)),
       (update) => {
         setRevision = update;
       },
     );
+    session.reserveSchema = reserveSchema;
     if (compact)
       registerCompact(
         session,

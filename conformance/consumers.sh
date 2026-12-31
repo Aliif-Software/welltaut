@@ -4,6 +4,8 @@ cd "$(dirname "$0")/.."
 config="$PWD/conformance/consumer.config.mjs"
 node conformance/distribution.mjs
 node conformance/scalar-tier.mjs
+node conformance/promotion.mjs
+node --expose-gc conformance/lifecycle.mjs
 (
     cd packages/core
     node_modules/.bin/vitest run --configLoader native --config ../../conformance/browser-client.config.mjs \

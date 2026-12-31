@@ -15,6 +15,7 @@
     "build": "pnpm -r run build",
     "benchmark:blood": "pnpm run build:blood && sh conformance/benchmarks.sh",
     "benchmark:blood:startup": "pnpm run build:blood && pnpm --filter @welltaut/core run build && node conformance/startup.mjs",
+    "benchmark:blood:lifecycle": "pnpm run build:blood && node --expose-gc conformance/lifecycle.mjs",
     "benchmark:blood:memory": "pnpm run build:blood && pnpm --filter @welltaut/core run build && node conformance/memory.mjs",
     "benchmark:blood:languages": "pnpm --filter @welltaut/core run build && pnpm run sdk:blood && python3 conformance/languages/run.py",
     "benchmark:blood:report": "pnpm run build:blood && pnpm --filter @welltaut/core run build:types && pnpm --filter @welltaut/json-schema run build && node --expose-gc --import ./conformance/benchmark-report.mjs packages/core/benchmarks/run-benchmarks.mjs && node --expose-gc --import ./conformance/benchmark-report.mjs packages/json-schema/benchmarks/report.mjs",
@@ -63,10 +64,10 @@
     "binaryen": "123.0.0",
     "daisyui": "^5.8.3",
     "esbuild": "0.28.2",
+    "fzstd": "0.1.1",
     "oxfmt": "0.80.0",
     "postcss": "^8.5.34",
     "publint": "^0.3.25",
-    "tailwindcss": "^4.3.5",
-    "zstddec": "0.2.0"
+    "tailwindcss": "^4.3.5"
   }
 }

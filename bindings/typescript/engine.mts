@@ -76,7 +76,6 @@ function builtinRegistry(runtime: Pick<Runtime, 'createSession'>) {
 /** One application session. Host state holds listeners and pending callback commands only. */
 export class Engine {
   readonly #runtime: Pick<Runtime, 'createSession'> & {
-    reserveSchema?(fields: number, rules: number): void;
     createScalarSession?(): ScalarSession | undefined;
   };
   readonly #events: EngineEvents;
@@ -108,7 +107,6 @@ export class Engine {
 
   constructor(
     runtime: Pick<Runtime, 'createSession'> & {
-      reserveSchema?(fields: number, rules: number): void;
       createScalarSession?(): ScalarSession | undefined;
     },
     options: EngineOptions = {},
@@ -167,7 +165,7 @@ export class Engine {
       try {
         const promo = scalar.buildPromotion();
         if (!promo) throw new Error('Failed to build scalar promotion');
-        this.#runtime.reserveSchema?.(promo.fieldCount, promo.ruleCount);
+        base.reserveSchema?.(promo.fieldCount, promo.ruleCount);
         if (!compact?.compileBytes(promo.compileBytes)) throw new Error('Failed to promote scalar session');
         if (promo.edits) {
           // Replay only edited inputs so original schema defaults stay intact
@@ -302,7 +300,7 @@ export class Engine {
         ...this.getCollectionLimits(),
         maxHiddenResetPasses: this.#limits.maxHiddenResetPasses,
       };
-      if (this.#compact.compile(schema, compactOptions, this.#runtime.reserveSchema)) {
+      if (this.#compact.compile(schema, compactOptions, fnHost.reserveSchema)) {
         fnHost.freeze();
         this.#rows.clear();
         this.#rowIndex.clear();
@@ -319,7 +317,7 @@ export class Engine {
         return;
       }
     }
-    const { schema: normalized, calendar } = prepareSchema(schema, this.#runtime.reserveSchema);
+    const { schema: normalized, calendar } = prepareSchema(schema, fnHost.reserveSchema);
     const compile = {
       schema: normalized,
       options: {
@@ -699,6 +697,7 @@ export class Engine {
     }
     this.#functions?.dispose();
     this.#functions = undefined;
+    this.#compact = undefined;
     this.#transactions = undefined;
   }
 }

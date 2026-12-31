@@ -37,3 +37,32 @@ export function loadModule(): WebAssembly.Module {
   }
   return installed;
 }
+
+let preload: { url: string; ready: Promise<void> } | undefined;
+
+// Keep fetch out of synchronous engine paths. A rejected load can be retried.
+export function preloadWasm(url: string): Promise<void> {
+  if (preload) {
+    return preload.url === url
+      ? preload.ready
+      : Promise.reject(new Error('A different WellTaut URL was already selected'));
+  }
+  if (installed) return Promise.reject(new Error('A WellTaut module is already installed'));
+  const ready = fetch(url)
+    .then(async (response) => {
+      if (!response.ok) throw new Error('Loading welltaut.wasm failed with HTTP ' + response.status);
+      const streaming =
+        typeof WebAssembly.compileStreaming === 'function' &&
+        response.headers.get('content-type')?.trim().toLowerCase() === 'application/wasm';
+      const module = streaming
+        ? await WebAssembly.compileStreaming(response)
+        : await WebAssembly.compile(await response.arrayBuffer());
+      installWasm(module);
+    })
+    .catch((error) => {
+      preload = undefined;
+      throw error;
+    });
+  preload = { url, ready };
+  return ready;
+}
