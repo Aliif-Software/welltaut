@@ -16,7 +16,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "Aliif-Software/welltaut"
+BRANCH = "main"
 WORKFLOW = ".github/workflows/blood-native.yml"
+CI_WORKFLOW = ".github/workflows/ci.yml"
+MAX_COMPARE_FILES = 300
 RUNTIMES = {f"{os_name}-{cpu}" for os_name in ("linux", "osx", "win") for cpu in ("x64", "arm64")}
 PACKAGES = ("@welltaut/core", "@welltaut/json-schema", "@welltaut/react", "@welltaut/angular", "welltaut")
 MODES = ("inspect", "stage-npm", "publish-pypi", "sign", "publish-nuget", "draft")
@@ -30,18 +33,109 @@ def api(path: str) -> bytes:
     return subprocess.check_output(["gh", "api", f"repos/{REPO}/{path}"])
 
 
+def read_ci_paths(workflow_path: Path | None = None) -> list[str]:
+    source = (workflow_path or ROOT / CI_WORKFLOW).read_text(encoding="utf-8").splitlines()
+    patterns: list[str] = []
+    in_push = False
+    in_paths = False
+    for line in source:
+        if re.match(r"^  \S", line):
+            in_push = line.startswith("  push:")
+            in_paths = False
+            continue
+        if in_push and re.match(r"^    paths:", line):
+            in_paths = True
+            continue
+        if in_paths:
+            match = re.match(r"^      - (.+)$", line)
+            if not match:
+                if line.strip() and not line.lstrip().startswith("#"):
+                    break
+                continue
+            item = match[1].strip()
+            if len(item) >= 2 and item[0] == item[-1] and item[0] in ("'", '"'):
+                item = item[1:-1]
+            patterns.append(item)
+    if not patterns:
+        raise ValueError("Could not read on.push.paths from ci.yml")
+    return patterns
+
+
+def glob_to_regex(pattern: str) -> re.Pattern[str]:
+    parts: list[str] = ["^"]
+    index = 0
+    while index < len(pattern):
+        char = pattern[index]
+        if char == "*":
+            if index + 1 < len(pattern) and pattern[index + 1] == "*":
+                if index + 2 < len(pattern) and pattern[index + 2] == "/":
+                    parts.append("(?:.*/)?")
+                    index += 3
+                    continue
+                parts.append(".*")
+                index += 2
+                continue
+            parts.append("[^/]*")
+        elif char == "?":
+            parts.append("[^/]")
+        else:
+            parts.append(re.escape(char))
+        index += 1
+    parts.append("$")
+    return re.compile("".join(parts))
+
+
+def matches_github_paths(filename: str, patterns: list[str]) -> bool:
+    matched = False
+    for pattern in patterns:
+        negated = pattern.startswith("!")
+        raw = pattern[1:] if negated else pattern
+        if glob_to_regex(raw).match(filename):
+            matched = not negated
+    return matched
+
+
 def check_run(run: dict, commit: str) -> None:
     if (
         run["repository"]["full_name"] != REPO
         or run["head_repository"]["full_name"] != REPO
-        or run["head_branch"] != "blood"
+        or run["head_branch"] != BRANCH
         or run["head_sha"] != commit
         or run["event"] not in ("push", "workflow_dispatch")
         or run["path"] != WORKFLOW
         or run["status"] != "completed"
         or run["conclusion"] != "success"
     ):
-        raise ValueError("Expected a successful upstream Blood workflow on this exact blood commit")
+        raise ValueError(f"Expected a successful upstream Blood workflow on this exact {BRANCH} commit")
+
+
+def check_ci(commit: str) -> None:
+    runs = json.loads(
+        api(f"actions/workflows/ci.yml/runs?branch={BRANCH}&event=push&head_sha={commit}&per_page=20")
+    )["workflow_runs"]
+    matching = [item for item in runs if item["head_sha"] == commit]
+    if matching:
+        if any(item["status"] == "completed" and item["conclusion"] == "success" for item in matching):
+            return
+        raise ValueError(f"The workspace CI must pass on the same {BRANCH} commit")
+    latest = json.loads(
+        api(f"actions/workflows/ci.yml/runs?branch={BRANCH}&event=push&status=success&per_page=1")
+    )["workflow_runs"]
+    if not latest:
+        raise ValueError(f"The workspace CI must pass on {BRANCH} before release")
+    ci_sha = latest[0]["head_sha"]
+    comparison = json.loads(api(f"compare/{ci_sha}...{commit}"))
+    files = comparison.get("files")
+    if comparison.get("status") not in ("ahead", "identical") or not isinstance(files, list):
+        raise ValueError(f"Cannot confirm workspace CI coverage between {ci_sha} and {commit}")
+    if len(files) >= MAX_COMPARE_FILES:
+        raise ValueError(f"Too many changed files since workspace CI run {ci_sha}; run ci.yml on {commit}")
+    patterns = read_ci_paths()
+    for entry in files:
+        for key in ("filename", "previous_filename"):
+            name = entry.get(key)
+            if name and matches_github_paths(name, patterns):
+                raise ValueError(f"The workspace CI must pass for changed file {name}")
 
 
 def download(run_id: str, commit: str, name: str, filename: str) -> bytes:
@@ -49,13 +143,7 @@ def download(run_id: str, commit: str, name: str, filename: str) -> bytes:
         raise ValueError("Supply a numeric GitHub Actions run ID")
     run = f"actions/runs/{run_id}"
     check_run(json.loads(api(run)), commit)
-    ci = json.loads(
-        api(f"actions/workflows/ci.yml/runs?branch=blood&event=push&head_sha={commit}&status=success")
-    )
-    if not any(
-        item["head_sha"] == commit and item["conclusion"] == "success" for item in ci["workflow_runs"]
-    ):
-        raise ValueError("The workspace CI must pass on the same blood commit")
+    check_ci(commit)
     artifacts = json.loads(api(f"{run}/artifacts?per_page=100"))["artifacts"]
     matching = [a for a in artifacts if a["name"] == name and not a["expired"]]
     if len(matching) != 1:
@@ -178,9 +266,9 @@ def main() -> None:
     if not match or match[1] != args.version:
         parser.error("Confirm the exact version in core/package.blood")
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
-    branch = json.loads(api("branches/blood"))
+    branch = json.loads(api(f"branches/{BRANCH}"))
     if branch["commit"]["sha"] != commit:
-        parser.error("Check out the current upstream blood commit")
+        parser.error(f"Check out the current upstream {BRANCH} commit")
     files = select(args.mode, args.run, args.version, commit, signed_nuget=args.signed)
     print(f"WellTaut {args.version} at {commit} from run {args.run}")
     if args.output:

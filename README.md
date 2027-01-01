@@ -14,7 +14,7 @@ dependencies and parses expressions without `eval` or the `Function` constructor
 
 ## Try the cross-language SDK
 
-The `blood` branch builds the **0.0.1 SDK preview** for WebAssembly and native hosts. The SDK uses local packages and implements the 0.3.1 behavior described below. Use the [build guide](./docs/BLOOD.md#build-and-verify-the-sdk) to create an archive.
+The `main` branch builds the **0.0.1 SDK preview** for WebAssembly and native hosts. The SDK uses local packages and implements the 0.3.1 behavior described below. Use the [build guide](./docs/BLOOD.md#build-and-verify-the-sdk) to create an archive.
 
 Start with the same invoice in [TypeScript](./bindings/typescript/README.md), [Python](./bindings/python/README.md), [.NET](./bindings/dotnet/README.md) or [C](./bindings/c/README.md). Each program calculates two units at 12.49, then changes the quantity to three. See the [SDK guide](./bindings/SDK.md) for extracted archives, the [ABI reference](./docs/BLOOD-ABI.md) for direct JSON calls, the [NuGet release guide](./docs/BLOOD-NUGET.md) for .NET packaging, and the [SDK release guide](./docs/BLOOD-RELEASE.md) for publishing steps.
 
@@ -226,7 +226,8 @@ All three invoice reference apps execute the same authoring schema from [`apps/s
 
 - **Cloudflare Workers + Hono (`apps/edge/rules-api`)**: stateless `POST /evaluate` and `POST /explain` JSON API running `@welltaut/core` on Workers with no `nodejs_compat` flag. See [`apps/edge/rules-api/README.md`](./apps/edge/rules-api/README.md).
 - **Angular 22 Demo (`apps/angular/invoice-demo`)**: start with `pnpm run demo:angular` on `http://localhost:4200`. Non-DOM Angular SSR compatibility is verified in [`packages/angular/tests/ssr.spec.ts`](./packages/angular/tests/ssr.spec.ts).
-- **React 19 Demo (`apps/react/invoice-demo`)**: start with `pnpm run demo:react` on `http://localhost:4201`.
+- **React 19 Demo (`apps/react/invoice-demo`)**: start with `pnpm run demo:react` on `http://localhost:4202`.
+- **WellTaut Site (`apps/site`)**: start with `pnpm run site` on `http://localhost:4201`.
 
 ### Angular Usage
 
@@ -325,8 +326,9 @@ pnpm run docs:dev          # Preview the documentation and playground on :4300
 pnpm run docs:build        # Build the static documentation site
 pnpm run docs:test         # Run documentation site tests
 pnpm run docs:test:sdk     # Verify documentation examples against the extracted SDK
+pnpm run site              # Start WellTaut site (landing, demo, playground) on :4201
 pnpm run demo:angular      # Start Angular invoice demo on :4200
-pnpm run demo:react        # Start React invoice demo on :4201
+pnpm run demo:react        # Start React invoice demo on :4202
 pnpm run check             # Run typecheck, lint, format:check, tests, benchmarks, build, verify:pack, docs:check, and verify:release
 pnpm run test              # Run unit and integration tests across packages, edge API, and React invoice demo
 pnpm run benchmark         # Enforce Core, React and JSON Schema benchmark budgets

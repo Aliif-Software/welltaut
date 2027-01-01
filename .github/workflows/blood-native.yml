@@ -3,26 +3,50 @@ name: WellTaut SDK
 on:
   pull_request:
     paths: &inputs
-      - .github/workflows/blood-native.yml
       - .github/actions/setup-sdk/**
-      - core/**
+      - .github/workflows/blood-native.yml
+      - .oxfmtrc.json
+      - API.md
+      - LICENSE
+      - apps/docs/content/**
+      - apps/docs/src/catalog.mjs
+      - apps/docs/src/examples.mjs
+      - apps/edge/rules-api/**
+      - apps/react/invoice-demo/**
+      - apps/shared/**
+      - apps/site/**
       - bindings/**
-      - conformance/blood-release.py
-      - scripts/blood_release.py
-      - scripts/pack-blood*.mjs
+      - conformance/**
+      - core/**
+      - docs/BLOOD.md
+      - docs/BLOOD-ABI.md
+      - docs/BLOOD-NUGET.md
+      - docs/BLOOD-RELEASE.md
+      - examples/blood/**
+      - internal/**
+      - package.json
+      - packages/**
+      - pattern_core/**
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - scalar_core/**
+      - scripts/*blood*
       - scripts/archive-blood-sdk.py
-      - conformance/NativeConsumer*
-      - conformance/native-assets.py
-      - scripts/blood-native.py
-      - scripts/blood_nuget.py
-      - scripts/setup-blood-ci.py
+      - scripts/check-file-length.mjs
+      - scripts/consumer-*.mjs
+      - scripts/emit-esm-types.mjs
+      - scripts/generate-blood-unicode.mjs
+      - scripts/pack-blood*
+      - scripts/verify-blood.mjs
+      - scripts/verify-pack.mjs
+      - tsconfig.json
   push:
-    branches: [blood]
+    branches: [main]
     paths: *inputs
   workflow_dispatch:
     inputs:
       delivery:
-        description: Operation on the blood branch
+        description: Operation on the main branch
         type: choice
         options: [verify, inspect, stage-npm, publish-pypi, sign, publish-nuget, draft]
         default: verify
@@ -229,7 +253,7 @@ jobs:
     name: Verify the requested run and select its release files
     if: >-
       github.event_name == 'workflow_dispatch' && inputs.delivery != 'verify' &&
-      github.repository == 'Aliif-Software/welltaut' && github.ref == 'refs/heads/blood'
+      github.repository == 'Aliif-Software/welltaut' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
       actions: read
@@ -241,7 +265,7 @@ jobs:
       - name: Verify branch protection
         if: github.ref_protected != true
         run: |
-          echo '::error::The blood release branch must be protected.'
+          echo '::error::The main release branch must be protected.'
           exit 1
       - name: Require the registry switch for an upload
         if: >-

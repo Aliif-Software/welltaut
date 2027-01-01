@@ -4,7 +4,7 @@ The `WellTaut` NuGet package follows the **SDK version, 0.0.1**. WellTaut 0.3.1 
 
 ## Verify a candidate
 
-The [SDK workflow](../.github/workflows/blood-native.yml) verifies relevant pull requests and pushes to `blood`. For a manual run use [the verification commands](BLOOD-RELEASE.md#verify-a-commit) and select `verify`, the default. Signing and publishing are separate, opt-in jobs.
+The [SDK workflow](../.github/workflows/blood-native.yml) verifies relevant pull requests and pushes to `main`. For a manual run use [the verification commands](BLOOD-RELEASE.md#verify-a-commit) and select `verify`, the default. Signing and publishing are separate, opt-in jobs.
 
 | Runtime identifier | Build                                                     | Installed-package test              |
 | ------------------ | --------------------------------------------------------- | ----------------------------------- |
@@ -39,7 +39,7 @@ The full matrix ignores `WT_NATIVE_ASSETS`. The packer normalizes ZIP metadata b
 
 Author signing is optional for `0.0.1`. NuGet.org applies its own repository signature on ingest, so most releases can use Trusted Publishing directly without a certificate or signing host.
 
-1. Protect `blood` and require review for changes to the workflow and release scripts. Create the `blood-nuget` GitHub environment with deployment restricted to that branch and required reviewers. Verify the exact commit and the six consumer results before approval.
+1. Protect `main` and require review for changes to the workflow and release scripts. Create the `blood-nuget` GitHub environment with deployment restricted to that branch and required reviewers. Verify the exact commit and the six consumer results before approval.
 2. Configure [NuGet trusted publishing](https://learn.microsoft.com/en-us/nuget/nuget-org/trusted-publishing) for owner `Aliif-Software`, repository `welltaut`, workflow `blood-native.yml` and environment `blood-nuget`. Set repository variable `NUGET_USER` to the associated NuGet profile name. Confirm the package ID and version are available and the publisher has rights to them. Keep `BLOOD_NUGET_PUBLISH` unset until publication is intended.
 3. Set `BLOOD_NUGET_PUBLISH=true` and select `publish-nuget` with the successful verification run ID and version. After approval, the publish job checks the package digest, exchanges GitHub OIDC for a short-lived NuGet key and pushes that exact package. A duplicate version fails. Clear the switch after release.
 
@@ -52,7 +52,7 @@ Enable author signing only when a consumer requires a `.signature.p7s` author si
 
 To turn on author signing:
 
-1. Create the `blood-signing` GitHub environment with deployment restricted to `blood` and required reviewers. Restrict a dedicated `blood-signing` runner group to the [selected workflow](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/manage-access) `aliif-software/welltaut/.github/workflows/blood-native.yml@refs/heads/blood`. Only include isolated Windows signing runners with the `windows` label, PowerShell 7 and .NET SDK 9 or newer. Keep the signing key inaccessible to pull requests and general build runners. The signing job downloads the verified artifact without checking out or executing project code.
+1. Create the `blood-signing` GitHub environment with deployment restricted to `main` and required reviewers. Restrict a dedicated `blood-signing` runner group to the [selected workflow](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/manage-access) `aliif-software/welltaut/.github/workflows/blood-native.yml@refs/heads/main`. Only include isolated Windows signing runners with the `windows` label, PowerShell 7 and .NET SDK 9 or newer. Keep the signing key inaccessible to pull requests and general build runners. The signing job downloads the verified artifact without checking out or executing project code.
 2. Provide a trusted code-signing certificate to the signing account in `CurrentUser\My`. Its private key must be usable by that account without interactive prompts. Set repository variable `BLOOD_SIGNING_CERT_SHA256` to its 64 lowercase hexadecimal SHA-256 digits without separators. Set `BLOOD_TIMESTAMP_URL` to the RFC 3161 timestamp service URL in the signing environment. The [NuGet signing command](https://learn.microsoft.com/en-us/dotnet/core/tools/dotnet-nuget-sign) uses the fingerprint to select the certificate.
 3. Run `sign` with the successful SDK verification ID and version. The selection job checks the commit, run, archive and package. The signing job checks the unsigned digest, signs and timestamps a copy, verifies the signer and uploads `nuget-signed`. It never requests a NuGet token. Download the package and inspect it before approving delivery.
 4. When `BLOOD_SIGNING_CERT_SHA256` is set, `publish-nuget` switches to `--signed`, requires the successful **signing** run ID, and verifies the signature and certificate fingerprint with `dotnet nuget verify` before requesting an OIDC token.

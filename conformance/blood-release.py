@@ -22,7 +22,7 @@ FILENAME = f"welltaut-sdk-{VERSION}-linux-x64.tar.gz"
 RUN = {
     "repository": {"full_name": release.REPO},
     "head_repository": {"full_name": release.REPO},
-    "head_branch": "blood",
+    "head_branch": release.BRANCH,
     "head_sha": COMMIT,
     "event": "push",
     "path": release.WORKFLOW,
@@ -44,7 +44,7 @@ class Release(unittest.TestCase):
         for field, value in (
             ("repository", {"full_name": "other/welltaut"}),
             ("head_repository", {"full_name": "other/welltaut"}),
-            ("head_branch", "main"),
+            ("head_branch", "blood"),
             ("head_sha", "0" * 40),
             ("event", "pull_request"),
             ("path", ".github/workflows/ci.yml"),
@@ -82,15 +82,66 @@ class Release(unittest.TestCase):
                 return release.download("24", COMMIT, "sdk-candidate", FILENAME)
 
         self.assertEqual(download(), b"tested bytes")
-        with self.assertRaisesRegex(ValueError, "workspace CI"):
-            download(builds=[])
-        with self.assertRaisesRegex(ValueError, "workspace CI"):
-            download(builds=[{**RUN, "head_sha": "0" * 40}])
+        with (
+            patch.object(
+                release,
+                "api",
+                side_effect=[
+                    json.dumps(RUN),
+                    json.dumps({"workflow_runs": []}),
+                    json.dumps({"workflow_runs": []}),
+                ],
+            ),
+            self.assertRaisesRegex(ValueError, "workspace CI"),
+        ):
+            release.download("24", COMMIT, "sdk-candidate", FILENAME)
+        with (
+            patch.object(
+                release,
+                "api",
+                side_effect=[
+                    json.dumps(RUN),
+                    json.dumps({"workflow_runs": [{**RUN, "conclusion": "failure"}]}),
+                ],
+            ),
+            self.assertRaisesRegex(ValueError, "workspace CI"),
+        ):
+            release.download("24", COMMIT, "sdk-candidate", FILENAME)
         with self.assertRaisesRegex(ValueError, "digest"):
             download(body=payload + b"changed")
         for candidates in ([], [artifact, artifact], [{**artifact, "expired": True}]):
             with self.assertRaisesRegex(ValueError, "unexpired"):
                 download(artifacts=candidates)
+
+    def test_ci_path_filter_allows_blood_only_commits_and_blocks_ci_paths(self):
+        patterns = release.read_ci_paths()
+        self.assertTrue(release.matches_github_paths("packages/core/src/index.ts", patterns))
+        self.assertTrue(release.matches_github_paths("apps/site/src/App.tsx", patterns))
+        self.assertTrue(release.matches_github_paths("bindings/python/README.md", patterns))
+        self.assertTrue(release.matches_github_paths("docs/BLOOD.md", patterns))
+        self.assertFalse(release.matches_github_paths("docs/BLOOD-RELEASE.md", patterns))
+        self.assertFalse(release.matches_github_paths("docs/BLOOD-NUGET.md", patterns))
+        self.assertFalse(release.matches_github_paths("core/decimal.blood", patterns))
+        self.assertFalse(release.matches_github_paths("scripts/blood_release.py", patterns))
+
+        def check_compare(files, status="ahead"):
+            responses = [
+                json.dumps({"workflow_runs": []}),
+                json.dumps({"workflow_runs": [{"head_sha": "1" * 40}]}),
+                json.dumps({"status": status, "files": files}),
+            ]
+            with patch.object(release, "api", side_effect=responses):
+                release.check_ci(COMMIT)
+
+        check_compare([{"filename": "core/decimal.blood"}, {"filename": "scripts/blood_release.py"}])
+        with self.assertRaisesRegex(ValueError, "workspace CI"):
+            check_compare([{"filename": "packages/core/src/index.ts"}])
+        with self.assertRaisesRegex(ValueError, "workspace CI"):
+            check_compare([{"filename": "core/moved.blood", "previous_filename": "docs/BLOOD.md"}])
+        with self.assertRaisesRegex(ValueError, "Cannot confirm"):
+            check_compare([{"filename": "core/decimal.blood"}], status="diverged")
+        with self.assertRaisesRegex(ValueError, "Too many changed files"):
+            check_compare([{"filename": "core/decimal.blood"}] * release.MAX_COMPARE_FILES)
 
     def test_no_build_or_repack_during_selection(self):
         expected = {

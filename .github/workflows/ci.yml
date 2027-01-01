@@ -4,7 +4,45 @@ on:
   push:
     branches:
       - '**'
+    paths: &inputs
+      - .github/workflows/ci.yml
+      - .github/workflows/release.yml
+      - .oxfmtrc.json
+      - .postcssrc.json
+      - API.md
+      - CHANGELOG.md
+      - CITATION.cff
+      - CONTRIBUTING.md
+      - DESIGN.md
+      - README.md
+      - ROADMAP.md
+      - SECURITY.md
+      - apps/**
+      - bindings/*/README.md
+      - conformance/extensions.mjs
+      - conformance/worker.capnp
+      - core/package.blood
+      - docs/**
+      - '!docs/BLOOD-NUGET.md'
+      - '!docs/BLOOD-RELEASE.md'
+      - examples/blood/ExtensionCheck.cs
+      - examples/blood/extensions.c
+      - examples/blood/extensions.json
+      - examples/blood/extensions.py
+      - examples/blood/wasmtime_host.py
+      - internal/**
+      - llms-full.txt
+      - llms.txt
+      - package.json
+      - packages/**
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - scripts/**
+      - '!scripts/*.py'
+      - '!scripts/*.sh'
+      - tsconfig.json
   pull_request:
+    paths: *inputs
   workflow_call:
 
 jobs:
@@ -57,24 +95,6 @@ jobs:
         env:
           npm_config_engine_strict: 'true'
         run: node scripts/verify-pack.mjs --consumer "$RUNNER_TEMP"/consumer/*.tgz
-
-  sdk-guides:
-    name: Run the examples from the extracted SDK
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    permissions:
-      contents: read
-    env:
-      BLOOD_TOOLCHAIN: local
-      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
-      DOTNET_NOLOGO: '1'
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-sdk
-      - run: pnpm run sdk:blood
-      - run: pnpm run docs:test:sdk
 
   react-18-compat:
     runs-on: ubuntu-latest

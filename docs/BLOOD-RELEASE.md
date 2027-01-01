@@ -1,22 +1,22 @@
 # Releasing the WellTaut SDK
 
-The [SDK workflow](../.github/workflows/blood-native.yml) builds and tests packages on `blood`. Each destination requires a separate manual release.
+The [SDK workflow](../.github/workflows/blood-native.yml) builds and tests packages on `main`. Each destination requires a separate manual release.
 
 Use [the SDK version](../core/package.blood) (`0.0.1`), `sdk-v0.0.1` on GitHub and `blood` on npm. Reserve `v*` tags for the existing npm workflow.
 
 ## Verify a commit
 
-Check out the current tip of `blood`. Both `ci.yml` on push and `blood-native.yml` must pass for that commit.
+Check out the current tip of `main`. `blood-native.yml` must pass for that commit, and `ci.yml` must pass for that commit or an ancestor commit when no `ci.yml` paths changed since then.
 
 ```sh
 export GH_REPO=Aliif-Software/welltaut
-gh run list --branch blood --event push --commit "$(git rev-parse HEAD)"
+gh run list --branch main --event push --commit "$(git rev-parse HEAD)"
 ```
 
 If the push only ran `ci.yml`, start SDK verification manually.
 
 ```sh
-gh workflow run blood-native.yml --ref blood -f delivery=verify
+gh workflow run blood-native.yml --ref main -f delivery=verify
 ```
 
 Set `RUN_ID` to the numeric ID of the **SDK verification** run. Use `inspect` to check the commit, CI results, artifact digest, file hashes, six runtimes and package metadata without registry credentials.
@@ -24,7 +24,7 @@ Set `RUN_ID` to the numeric ID of the **SDK verification** run. Use `inspect` to
 ```sh
 VERSION=0.0.1
 gh run watch "$RUN_ID" --exit-status &&
-  gh workflow run blood-native.yml --ref blood \
+  gh workflow run blood-native.yml --ref main \
     -f delivery=inspect -f run_id="$RUN_ID" -f version="$VERSION"
 ```
 
@@ -39,7 +39,7 @@ The `sdk-candidate` archive contains the Linux x64 library at `sdk/welltaut.nati
 
 ## Configure destinations
 
-Restrict each [GitHub environment](https://github.com/Aliif-Software/welltaut/settings/environments) to the `blood` branch and require a release reviewer. Check the commit, job results and digests on the selection job before approving. Keep the repository upload switches unset between releases.
+Restrict each [GitHub environment](https://github.com/Aliif-Software/welltaut/settings/environments) to the `main` branch and require a release reviewer. Check the commit, job results and digests on the selection job before approving. Keep the repository upload switches unset between releases.
 
 | Operation       | GitHub environment | Source run           | Repository switch              |
 | --------------- | ------------------ | -------------------- | ------------------------------ |
@@ -80,7 +80,7 @@ After `inspect` passes, keep `RUN_ID` set to the verification run. Enable one re
 
 ```sh
 gh variable set BLOOD_NPM_STAGE --body true
-gh workflow run blood-native.yml --ref blood \
+gh workflow run blood-native.yml --ref main \
   -f delivery=stage-npm -f run_id="$RUN_ID" -f version="$VERSION"
 ```
 

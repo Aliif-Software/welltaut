@@ -6,7 +6,7 @@ The 0.0.1 SDK preview contains local packages for TypeScript, Python, .NET and C
 
 If you already have an archive, unpack it and open the `sdk` directory. Run `sha256sum -c SHA256SUMS` on Linux or `shasum -a 256 -c SHA256SUMS` on macOS. These checks compare the extracted files to the included manifest.
 
-To build the preview from source, use the `blood` branch and the [build prerequisites](../../../docs/BLOOD.md#build-and-verify-the-sdk). The SDK target builds the packages and checks a fresh extraction.
+To build the preview from source, use the `main` branch and the [build prerequisites](../../../docs/BLOOD.md#build-and-verify-the-sdk). The SDK target builds the packages and checks a fresh extraction.
 
 ```sh
 pnpm install --frozen-lockfile

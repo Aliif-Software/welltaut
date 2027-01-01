@@ -10,7 +10,7 @@ Deterministic calculation, validation, and visibility for schema-driven forms an
 
 ## Cross-language SDK preview
 
-The `blood` branch builds SDK 0.0.1 as local packages. Its behavior includes the 0.3.1 fixes. The SDK, ABI v1 and V2 snapshot format have independent version numbers.
+The `main` branch builds SDK 0.0.1 as local packages. Its behavior includes the 0.3.1 fixes. The SDK, ABI v1 and V2 snapshot format have independent version numbers.
 
 - [Blood and TypeScript benchmarks](docs/BLOOD-BENCHMARKS.md) compare five runs per engine and measure startup separately.
 - [Build the SDK](docs/BLOOD.md) or start with an extracted archive.
