@@ -153,19 +153,29 @@ export class StructuredShape {
     }
   }
 
+  private concreteNode(path: string): Shape | undefined {
+    if (!path.includes('.') && !path.includes('[')) return this.root.children?.get(path);
+    let node: Shape = this.root;
+    const parts = parseFieldPath(path);
+    if (!parts) return undefined;
+    for (const part of parts) {
+      if (part.kind === 'wildcard') return undefined;
+      const next = part.kind === 'field' ? node.children?.get(part.name) : node.rows?.get(part.index);
+      if (!next) return undefined;
+      node = next;
+    }
+    return node;
+  }
+
+  hasDeclaredChildren(path: string): boolean {
+    return !!this.concreteNode(path)?.children?.size;
+  }
+
   removeRow(path: string, index: number, paths: readonly string[], wholeRow = true): void {
     // Retiring a whole row discards its entire concrete subtree. Partial
     // materialization undo must retain the declarations that already existed.
     if (wholeRow && !this.issues.size) {
-      let node: Shape | undefined = this.root.children?.get(path);
-      if (!node) {
-        node = this.root;
-        for (const part of parseFieldPath(path) ?? []) {
-          if (part.kind === 'field') node = node.children?.get(part.name);
-          else if (part.kind === 'index') node = node.rows?.get(part.index);
-          if (!node) break;
-        }
-      }
+      const node = this.concreteNode(path);
       if (node?.field?.collection) {
         node.rows?.delete(index);
         return;

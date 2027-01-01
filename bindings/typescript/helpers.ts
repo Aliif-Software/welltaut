@@ -1,3 +1,10 @@
+export {
+  AstNodeType,
+  EngineLimit,
+  ErrorCode,
+  FunctionName,
+  SchemaLintCode,
+} from '../../packages/core/src/public-constants';
 export * from '../../packages/core/src/constants';
 export * from '../../packages/core/src/core/model';
 export * from '../../packages/core/src/schema';

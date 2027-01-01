@@ -201,8 +201,9 @@ describe('MATCH diagnostics', () => {
           }),
         );
         expect(validation.validateField('text')).toMatchObject({
-          valid: false,
-          errors: [
+          valid: true,
+          errors: [],
+          warnings: [
             {
               code: ErrorCode.EvalInvalidArgument,
               message: expect.stringContaining(patternProblem),

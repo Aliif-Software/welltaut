@@ -309,11 +309,12 @@ type FunctionDefinition =
 
 #### Bounded pattern execution
 
-A validation rule with `severity: 'warning'` produces a nonblocking warning when
-`MATCH` runs and returns `false`. If a dynamic pattern is invalid, unsupported or
-exceeds a resource limit, the rule cannot run. Validation fails closed with a
-blocking `EVAL_INVALID_ARGUMENT` even for a warning rule. Submission stays blocked
-until the pattern can run.
+A `MATCH` validation rule uses its configured severity for both a nonmatch and a
+dynamic pattern failure. A nonmatch uses the rule's message. An invalid,
+unsupported or over-budget dynamic pattern reports `EVAL_INVALID_ARGUMENT` with
+the pattern diagnostic. With `severity: 'warning'`, either outcome goes into
+`warnings` and allows submission. Omit `severity` or set it to `'error'` to block
+submission on either outcome.
 
 Parse at most 200 UTF-16 units with an explicit stack of at most 16 groups.
 Accumulate each finite count only up to the first value over 100. Size

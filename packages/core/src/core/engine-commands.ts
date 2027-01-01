@@ -57,26 +57,26 @@ export class EngineCommands {
     private readonly events: Pick<EngineEvents, 'lifecycleObservers' | 'hasPlugins'>,
   ) {}
 
-  private structured?: StructuredImport;
+  #structured: StructuredImport | undefined;
 
   assertCanImport(): void {
     // A restore can replace keys directly, bypassing the normal command checks.
-    this.structured?.conflict('');
+    this.#structured?.conflict('');
   }
 
   runStructured(plan: StructuredImport, send: (command: ActionCommand) => void): void {
-    this.structured = plan;
+    this.#structured = plan;
     try {
       plan.apply(send, this.tx.frameManager.currentFrame());
     } finally {
-      delete this.structured;
+      this.#structured = undefined;
     }
   }
 
   applyValidatedCommand(command: ActionCommand): ActionCommand {
-    const planned = this.structured?.checkCommand(command);
-    this.assertValidCommand(command);
-    if (planned && command.type === CommandType.AppendItem) return this.applyAppendItemCommand(command, false);
+    const planned = this.#structured?.checkCommand(command);
+    this.#assertValidCommand(command);
+    if (planned && command.type === CommandType.AppendItem) return this.#applyAppendItemCommand(command, false);
     if (
       command.type === CommandType.SetValue &&
       Object.hasOwn(this.model.schema, command.path) &&
@@ -87,31 +87,31 @@ export class EngineCommands {
         payload: normalizeDecimalInput(command.payload, this.model.decimalArithmetic, ErrorCode.InvalidCommand),
       };
     }
-    return this.applyCommand(command);
+    return this.#applyCommand(command);
   }
 
-  private readonly commandHandlers: {
+  readonly #commandHandlers: {
     readonly [K in CommandType]: (command: Extract<ActionCommand, { type: K }>) => ActionCommand | void;
   } = {
-    [CommandType.SetValue]: (command) => this.applySetValueCommand(command),
-    [CommandType.Delete]: (command) => this.applyDeleteCommand(command),
-    [CommandType.Reset]: (command) => this.applyResetCommand(command),
-    [CommandType.PatchMetadata]: (command) => this.applyPatchMetadataCommand(command),
-    [CommandType.AppendItem]: (command) => this.applyAppendItemCommand(command),
-    [CommandType.MoveItem]: (command) => this.applyMoveItemCommand(command),
-    [CommandType.RemoveItem]: (command) => this.applyRemoveItemCommand(command),
+    [CommandType.SetValue]: (command) => this.#applySetValueCommand(command),
+    [CommandType.Delete]: (command) => this.#applyDeleteCommand(command),
+    [CommandType.Reset]: (command) => this.#applyResetCommand(command),
+    [CommandType.PatchMetadata]: (command) => this.#applyPatchMetadataCommand(command),
+    [CommandType.AppendItem]: (command) => this.#applyAppendItemCommand(command),
+    [CommandType.MoveItem]: (command) => this.#applyMoveItemCommand(command),
+    [CommandType.RemoveItem]: (command) => this.#applyRemoveItemCommand(command),
   };
 
-  private applyCommand(command: ActionCommand): ActionCommand {
-    if (!Object.hasOwn(this.commandHandlers, command.type)) {
+  #applyCommand(command: ActionCommand): ActionCommand {
+    if (!Object.hasOwn(this.#commandHandlers, command.type)) {
       throw new WtProtocolError(ErrorCode.InvalidCommand, `Unknown command type: ${String(command.type)}`);
     }
-    const handler = this.commandHandlers[command.type] as (target: ActionCommand) => ActionCommand | void;
+    const handler = this.#commandHandlers[command.type] as (target: ActionCommand) => ActionCommand | void;
     return handler(command) ?? command;
   }
 
-  private applySetValueCommand(command: SetValueCommand): void {
-    if (this.isNoOpSetValue(command)) {
+  #applySetValueCommand(command: SetValueCommand): void {
+    if (this.#isNoOpSetValue(command)) {
       // A V2 import may have just restored an absent parent of the same default.
       this.model.containers.include(command.path, this.tx.frameManager.currentFrame());
       this.tx.transactionCoordinator.recordUnchangedWrite(command.path);
@@ -132,10 +132,10 @@ export class EngineCommands {
     if (this.model.visibilityStore.isResetPath(command.path)) {
       this.tx.frameManager.markAffectedVisibility(command.path);
     }
-    this.markDependentsDirty(command.path);
+    this.#markDependentsDirty(command.path);
   }
 
-  private applyPatchMetadataCommand(command: PatchMetadataCommand): PatchMetadataCommand {
+  #applyPatchMetadataCommand(command: PatchMetadataCommand): PatchMetadataCommand {
     if (this.tx.activeTrace !== null) {
       this.tx.activeTrace.triggeredPaths.add(command.path);
     }
@@ -144,7 +144,7 @@ export class EngineCommands {
     if (
       !fieldExists &&
       (command.payload.value !== undefined || command.payload.rule !== undefined) &&
-      Object.keys(this.model.schema).some((name) => name.startsWith(command.path + '.'))
+      this.model.shape.hasDeclaredChildren(command.path)
     ) {
       throw new WtProtocolError(
         ErrorCode.InvalidCommand,
@@ -174,7 +174,7 @@ export class EngineCommands {
         `Cannot define a value or rule on container "${command.path}".`,
       );
     }
-    const addedPaths = this.enforceAndTrackPatchedCollectionPath(command.path, rows, template);
+    const addedPaths = this.#enforceAndTrackPatchedCollectionPath(command.path, rows, template);
     this.tx.frameManager.markAffectedVisibility(command.path);
     const newField = cloneField((fieldExists ? this.model.schema[command.path] : template) ?? {});
     for (const [key, entry] of Object.entries(command.payload)) {
@@ -198,7 +198,7 @@ export class EngineCommands {
       if (frame) frame.unchangedMetadataWrites++;
       this.model.bumpSchemaRevision();
       if (command.payload.value !== undefined && newField.rule === undefined) {
-        this.applySetValueCommand({
+        this.#applySetValueCommand({
           ...command,
           type: CommandType.SetValue,
           payload: command.payload.value,
@@ -296,15 +296,11 @@ export class EngineCommands {
     }
     this.tx.transactionCoordinator.applyCommand(command);
     this.evaluation.markDirty(affected);
-    if (changesPrecision) this.notifyPrecisionChanged(plan);
+    if (changesPrecision) this.#notifyPrecisionChanged(plan);
     return command;
   }
 
-  private enforceAndTrackPatchedCollectionPath(
-    path: string,
-    rows: readonly RowSegment[],
-    template?: WtField,
-  ): string[] {
+  #enforceAndTrackPatchedCollectionPath(path: string, rows: readonly RowSegment[], template?: WtField): string[] {
     const addedPaths: string[] = [];
     for (const { collectionPath, index } of rows) {
       this.model.assertCollectionIndex(collectionPath, index);
@@ -346,20 +342,20 @@ export class EngineCommands {
     return addedPaths;
   }
 
-  private notifyPrecisionChanged(plan: readonly string[]): void {
+  #notifyPrecisionChanged(plan: readonly string[]): void {
     if (this.tx.inPreview) return;
     // A null intermediate can keep its value while its consumers switch to Decimal.
     for (const observer of Array.from(this.events.lifecycleObservers)) observer.onPrecisionChanged?.(plan);
   }
 
-  private applyAppendItemCommand(command: AppendItemCommand, applyDefaults = true): AppendItemCommand {
+  #applyAppendItemCommand(command: AppendItemCommand, applyDefaults = true): AppendItemCommand {
     this.evaluation.captureCollectionPrecision();
     const addedPaths = this.compiler.handleAppendItem(command, undefined, applyDefaults);
     if (this.tx.activeTrace !== null) {
       this.tx.activeTrace.triggeredPaths.add(command.path);
       for (const added of addedPaths) this.tx.activeTrace.triggeredPaths.add(added);
     }
-    this.recomputeCollectionDependents(command.path, addedPaths);
+    this.#recomputeCollectionDependents(command.path, addedPaths);
     if (!command.payload || !this.events.hasPlugins) return command;
     const entries = { ...command.payload };
     for (const path of addedPaths) {
@@ -373,7 +369,7 @@ export class EngineCommands {
     return { ...command, payload: entries };
   }
 
-  private applyMoveItemCommand({ path, rowKey, toPosition }: MoveItemCommand): void {
+  #applyMoveItemCommand({ path, rowKey, toPosition }: MoveItemCommand): void {
     const registry = this.model.rowRegistry;
     const order = registry.order(path);
     const operation = 'moveItemByKey';
@@ -418,7 +414,7 @@ export class EngineCommands {
     this.tx.activeTrace?.triggeredPaths.add(path);
   }
 
-  private applyRemoveItemCommand(command: RemoveItemCommand, grouped = false): void {
+  #applyRemoveItemCommand(command: RemoveItemCommand, grouped = false): void {
     const hadRowKey = this.model.rowRegistry.getRowKey(command.path, command.index) !== undefined;
     const previous = this.evaluation.captureCollectionPrecision();
     const removedPaths = this.compiler.handleRemoveItem(
@@ -441,14 +437,14 @@ export class EngineCommands {
         this.tx.activeTrace.triggeredPaths.add(command.path);
         for (const removed of removedPaths) this.tx.activeTrace.triggeredPaths.add(removed);
       }
-      this.recomputeCollectionDependents(command.path, removedPaths);
+      this.#recomputeCollectionDependents(command.path, removedPaths);
     } else if (this.tx.activeTrace !== null) {
       this.tx.activeTrace.triggeredPaths.add(command.path);
       this.tx.activeTrace.skippedNoOpCount += 1;
     }
   }
 
-  private applyDeleteCommand(command: DeleteCommand): void {
+  #applyDeleteCommand(command: DeleteCommand): void {
     if (this.tx.activeTrace !== null) {
       this.tx.activeTrace.triggeredPaths.add(command.path);
     }
@@ -457,38 +453,38 @@ export class EngineCommands {
     if (this.model.compiledFields.get(command.path)?.visibilityAST?.ok) {
       this.tx.frameManager.markAffectedVisibility(command.path);
     }
-    this.markDependentsDirty(command.path);
+    this.#markDependentsDirty(command.path);
   }
 
-  private applyResetCommand(command: ResetCommand): void {
+  #applyResetCommand(command: ResetCommand): void {
     this.tx.transactionCoordinator.applyCommand(command);
-    for (const path of this.syncPendingTransactionState()) {
+    for (const path of this.#syncPendingTransactionState()) {
       if (this.tx.activeTrace !== null) {
         this.tx.activeTrace.triggeredPaths.add(path);
       }
       if (this.model.visibilityStore.isResetPath(path)) {
         this.tx.frameManager.markAffectedVisibility(path);
       }
-      this.markDependentsDirty(path);
+      this.#markDependentsDirty(path);
     }
   }
 
-  private markDependentsDirty(changedPath: string): void {
+  #markDependentsDirty(changedPath: string): void {
     if (this.model.compiledFields.get(changedPath)?.visibilityAST?.ok) {
       this.tx.frameManager.markAffectedVisibility(changedPath);
     }
     this.evaluation.markDirty(this.model.dependencyGraph.getDependents(changedPath));
   }
 
-  private recomputeCollectionDependents(collectionPath: string, touchedPaths: readonly string[] | undefined): void {
+  #recomputeCollectionDependents(collectionPath: string, touchedPaths: readonly string[] | undefined): void {
     if (touchedPaths?.length) {
       const rebound = this.compiler.rebindImplicitAncestors(collectionPath, touchedPaths);
-      if (rebound) this.refreshReboundFields(rebound, touchedPaths);
+      if (rebound) this.#refreshReboundFields(rebound, touchedPaths);
     }
     this.evaluation.markCollectionDependentsDirty(collectionPath, touchedPaths);
   }
 
-  private syncPendingTransactionState(): string[] {
+  #syncPendingTransactionState(): string[] {
     const affectedPaths = new Set<string>();
     for (const [path, node] of this.tx.transactionCoordinator.getPendingChanges()) {
       if (
@@ -508,11 +504,11 @@ export class EngineCommands {
     return Array.from(affectedPaths);
   }
 
-  private assertValidCommand(command: ActionCommand): void {
+  #assertValidCommand(command: ActionCommand): void {
     validateCommand(command, this.model.schema, this.model.parser, this.model.registry, this.model.positionBindings);
   }
 
-  private isNoOpSetValue(command: Extract<ActionCommand, { type: typeof CommandType.SetValue }>): boolean {
+  #isNoOpSetValue(command: Extract<ActionCommand, { type: typeof CommandType.SetValue }>): boolean {
     if (this.tx.frameManager.isPendingDeleted(command.path)) return false;
     const staged = this.tx.frameManager.readPendingNode(command.path);
     const current = staged ?? this.tx.blackboard.get(command.path);
@@ -539,8 +535,8 @@ export class EngineCommands {
         ...(this.model.positionBindings && (!this.events.hasPlugins || checkpoint)
           ? {
               prune: (command: RemoveItemCommand) => {
-                this.assertValidCommand(command);
-                this.applyRemoveItemCommand(command, true);
+                this.#assertValidCommand(command);
+                this.#applyRemoveItemCommand(command, true);
               },
             }
           : {}),
@@ -548,8 +544,8 @@ export class EngineCommands {
         getLiveCollectionRows: () => this.model.rowRegistry.exportRows(),
         restoreRuntimeSchema: (schema) => {
           if (!rebuild) return;
-          this.restoreRuntimeSchema(schema);
-          if (checkpoint?.sourceRows) this.restoreCollectionRows(checkpoint.sourceRows);
+          this.#restoreRuntimeSchema(schema);
+          if (checkpoint?.sourceRows) this.#restoreCollectionRows(checkpoint.sourceRows);
         },
         materializeItem: (collectionPath, index, { existingRow, applyDefaults }) => {
           if (existingRow) {
@@ -566,11 +562,11 @@ export class EngineCommands {
           );
         },
         recomputeCollectionDependents: (collectionPath, touchedPaths) => {
-          this.recomputeCollectionDependents(collectionPath, touchedPaths);
+          this.#recomputeCollectionDependents(collectionPath, touchedPaths);
         },
         restoreCollectionRows: (rows) => {
-          this.restoreCollectionRows(rows, state.version === StateVersion.Ordered ? state.order : undefined);
-          if (partialRows.size > 0) this.rebindRestoredRows(partialRows);
+          this.#restoreCollectionRows(rows, state.version === StateVersion.Ordered ? state.order : undefined);
+          if (partialRows.size > 0) this.#rebindRestoredRows(partialRows);
         },
         restorePresence: (containers) => this.model.containers.replace(containers, this.tx.frameManager.currentFrame()),
         markStateImported: () => {
@@ -600,26 +596,26 @@ export class EngineCommands {
   }
 
   /** A restored sibling can shadow a root input. Rebind once after all rows have their keys. */
-  private rebindRestoredRows(prefixes: ReadonlySet<string>): void {
+  #rebindRestoredRows(prefixes: ReadonlySet<string>): void {
     const changed = this.compiler.rebindFieldDependencies((path) => {
       const row = innermostRowOwner(path);
       const prefix = row && path.slice(0, row.end + 1);
       return prefix !== undefined && prefixes.has(prefix);
     });
-    this.refreshReboundFields(changed);
+    this.#refreshReboundFields(changed);
   }
 
-  private refreshReboundFields(changed: string[], touchedPaths?: readonly string[]): void {
+  #refreshReboundFields(changed: string[], touchedPaths?: readonly string[]): void {
     if (changed.length === 0) return;
     const plan = this.model.planReboundFields(changed, touchedPaths);
     this.evaluation.precision.clear();
     this.model.visibilityStore.clearTxCache();
     this.evaluation.markDirty(plan);
-    this.notifyPrecisionChanged(plan);
+    this.#notifyPrecisionChanged(plan);
   }
 
   /** Rebuild derived indexes inside the import frame without firing compile or resetting history. */
-  private restoreRuntimeSchema(target: Readonly<WtSchema>): void {
+  #restoreRuntimeSchema(target: Readonly<WtSchema>): void {
     this.tx.frameManager.ensureFullBackup(() => this.model.createStateBackup());
     collectFields(target, this.model.parser, (issue) => rejectDiagnostic(issue, 'importState'), this.model.registry);
     const previous = this.model.replaceRuntimeSchema(target);
@@ -642,7 +638,7 @@ export class EngineCommands {
   }
 
   /** Restores exported row identity inside an importState() transaction, preventing phantom rows. */
-  private restoreCollectionRows(
+  #restoreCollectionRows(
     rows?: Readonly<Record<string, readonly CollectionRowEntry[]>>,
     order?: Readonly<Record<string, readonly string[]>>,
   ): void {

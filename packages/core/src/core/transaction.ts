@@ -90,10 +90,10 @@ const EMPTY_STRUCTURAL_PATHS: ReadonlySet<string> = new Set();
  * disturbing the outer frame (I3).
  */
 export class TransactionCoordinator implements ITransactionCoordinator {
-  private txDepth = 0;
-  private frame: FrameState | null = null;
-  private readonly undoStack: FrameUndo[] = [];
-  private getSchema: (() => WtSchema) | null = null;
+  #txDepth = 0;
+  #frame: FrameState | null = null;
+  readonly #undoStack: FrameUndo[] = [];
+  #getSchema: (() => WtSchema) | null = null;
 
   constructor(
     private blackboard: IBlackboard,
@@ -102,7 +102,7 @@ export class TransactionCoordinator implements ITransactionCoordinator {
   ) {}
 
   setSchemaProvider(provider: () => WtSchema): void {
-    this.getSchema = provider;
+    this.#getSchema = provider;
   }
 
   begin(): void {
@@ -117,11 +117,11 @@ export class TransactionCoordinator implements ITransactionCoordinator {
     if (this.isActive()) {
       throw new WtProtocolError(ErrorCode.TransactionAlreadyActive, 'Transaction already active');
     }
-    this.openFrame(TransactionConstant.PreviewId);
+    this.#openFrame(TransactionConstant.PreviewId);
   }
 
-  private openFrame(transactionId: string): void {
-    this.frame = {
+  #openFrame(transactionId: string): void {
+    this.#frame = {
       pendingChanges: new Map(),
       deletedPaths: new Set(),
       resetPaths: new Set(),
@@ -130,29 +130,29 @@ export class TransactionCoordinator implements ITransactionCoordinator {
       transactionId,
       startTime: this.clock(),
     };
-    this.txDepth = 1;
-    this.undoStack.length = 0;
+    this.#txDepth = 1;
+    this.#undoStack.length = 0;
   }
 
   /** Starts a nested frame; only the outermost caller should use begin(). */
   beginNested(): void {
-    if (this.txDepth === 0) {
-      this.openFrame(this.generateId());
+    if (this.#txDepth === 0) {
+      this.#openFrame(this.generateId());
       return;
     }
-    this.undoStack.push({});
-    this.txDepth += 1;
+    this.#undoStack.push({});
+    this.#txDepth += 1;
   }
 
   commit(): ChangeSet {
-    if (this.txDepth === 0) {
+    if (this.#txDepth === 0) {
       throw new WtProtocolError(ErrorCode.NoActiveTransaction, 'No active transaction to commit');
     }
-    const frame = this.requireFrame();
-    if (this.txDepth > 1) {
-      this.txDepth -= 1;
-      const childUndo = this.undoStack.pop();
-      const parentUndo = this.undoStack[this.undoStack.length - 1];
+    const frame = this.#requireFrame();
+    if (this.#txDepth > 1) {
+      this.#txDepth -= 1;
+      const childUndo = this.#undoStack.pop();
+      const parentUndo = this.#undoStack[this.#undoStack.length - 1];
       if (parentUndo && childUndo) {
         if (childUndo.pendingChanges?.size) {
           mergeUndoMap((parentUndo.pendingChanges ??= new Map()), childUndo.pendingChanges);
@@ -173,21 +173,21 @@ export class TransactionCoordinator implements ITransactionCoordinator {
       return emptyChangeSet(frame.transactionId, frame.startTime);
     }
 
-    const changeSet = this.buildChangeSetFromFrame(frame, true);
-    this.txDepth = 0;
-    this.resetFrame();
+    const changeSet = this.#buildChangeSetFromFrame(frame, true);
+    this.#txDepth = 0;
+    this.#resetFrame();
     return changeSet;
   }
 
   /** Computes the ChangeSet for the active frame without mutating the blackboard. */
   buildPreviewChangeSet(): ChangeSet {
-    if (this.txDepth === 0) {
+    if (this.#txDepth === 0) {
       throw new WtProtocolError(ErrorCode.NoActiveTransaction, 'No active transaction');
     }
-    return this.buildChangeSetFromFrame(this.requireFrame(), false);
+    return this.#buildChangeSetFromFrame(this.#requireFrame(), false);
   }
 
-  private buildChangeSetFromFrame(frame: FrameState, applyToBlackboard: boolean): ChangeSet {
+  #buildChangeSetFromFrame(frame: FrameState, applyToBlackboard: boolean): ChangeSet {
     // An order-only edit can share the frozen empty field maps.
     if (!frame.pendingChanges.size && !frame.deletedPaths.size)
       return emptyChangeSet(frame.transactionId, frame.startTime);
@@ -244,16 +244,16 @@ export class TransactionCoordinator implements ITransactionCoordinator {
   }
 
   rollback(): void {
-    if (this.txDepth === 0) {
+    if (this.#txDepth === 0) {
       throw new WtProtocolError(ErrorCode.NoActiveTransaction, 'No active transaction to rollback');
     }
-    this.txDepth -= 1;
-    if (this.txDepth === 0) {
-      this.resetFrame();
+    this.#txDepth -= 1;
+    if (this.#txDepth === 0) {
+      this.#resetFrame();
       return;
     }
-    const frame = this.requireFrame();
-    const undo = this.undoStack.pop();
+    const frame = this.#requireFrame();
+    const undo = this.#undoStack.pop();
     if (!undo) return;
     if (undo.pendingChanges) {
       for (const [path, prev] of undo.pendingChanges) {
@@ -279,27 +279,27 @@ export class TransactionCoordinator implements ITransactionCoordinator {
   }
 
   isActive(): boolean {
-    return this.txDepth > 0;
+    return this.#txDepth > 0;
   }
 
   getResetPaths(): ReadonlySet<string> {
-    return this.requireFrame().resetPaths;
+    return this.#requireFrame().resetPaths;
   }
 
   recordUnchangedWrite(path: string): void {
-    this.addUnchangedWrite(path);
+    this.#addUnchangedWrite(path);
   }
 
   getUnchangedWrites(): ReadonlySet<string> {
-    return this.requireFrame().unchangedWrites;
+    return this.#requireFrame().unchangedWrites;
   }
 
   getDepth(): number {
-    return this.txDepth;
+    return this.#txDepth;
   }
 
   getTransactionId(): string {
-    return this.frame?.transactionId ?? '';
+    return this.#frame?.transactionId ?? '';
   }
 
   applyCommand(command: ActionCommand): void {
@@ -307,32 +307,32 @@ export class TransactionCoordinator implements ITransactionCoordinator {
       throw new WtProtocolError(ErrorCode.NoActiveTransaction, 'No active transaction');
     }
     if (command.type === CommandType.SetValue) {
-      if (this.isNoOpSetValue(command)) return;
-      this.setPendingChange(command.path, {
+      if (this.#isNoOpSetValue(command)) return;
+      this.#setPendingChange(command.path, {
         kind: 'value',
         value: cloneValue(command.payload),
       });
-      this.deleteDeletedPath(command.path);
+      this.#deleteDeletedPath(command.path);
       return;
     }
     switch (command.type) {
       case CommandType.Delete:
-        this.addDeletedPath(command.path);
-        this.deletePendingChange(command.path);
+        this.#addDeletedPath(command.path);
+        this.#deletePendingChange(command.path);
         break;
       case CommandType.Reset:
-        this.handleReset(command);
+        this.#handleReset(command);
         break;
       case CommandType.PatchMetadata:
         if (Object.hasOwn(command.payload, FieldMetadataKey.Value) && command.payload.value !== undefined) {
-          const schema = this.getSchema?.();
+          const schema = this.#getSchema?.();
           const schemaField = schema && Object.hasOwn(schema, command.path) ? schema[command.path] : undefined;
           if (schemaField?.rule === undefined) {
-            this.setPendingChange(command.path, {
+            this.#setPendingChange(command.path, {
               kind: 'value',
               value: cloneValue(command.payload.value),
             });
-            this.deleteDeletedPath(command.path);
+            this.#deleteDeletedPath(command.path);
           }
         }
         break;
@@ -351,53 +351,53 @@ export class TransactionCoordinator implements ITransactionCoordinator {
     if (!this.isActive()) {
       throw new WtProtocolError(ErrorCode.NoActiveTransaction, 'No active transaction');
     }
-    this.setPendingChange(path, cloneNode(node));
-    this.deleteDeletedPath(path);
-    if (structural) this.addStructuralPath(path);
+    this.#setPendingChange(path, cloneNode(node));
+    this.#deleteDeletedPath(path);
+    if (structural) this.#addStructuralPath(path);
   }
 
   stageDeletion(path: string, structural = false): void {
     if (!this.isActive()) {
       throw new WtProtocolError(ErrorCode.NoActiveTransaction, 'No active transaction');
     }
-    this.addDeletedPath(path);
-    this.deletePendingChange(path);
+    this.#addDeletedPath(path);
+    this.#deletePendingChange(path);
     // A replacement row owns a new key even if it reuses the same input value.
-    if (structural) this.addStructuralPath(path);
+    if (structural) this.#addStructuralPath(path);
   }
 
   getPendingNode(path: string): ValueNode | undefined {
-    return this.frame?.pendingChanges.get(path);
+    return this.#frame?.pendingChanges.get(path);
   }
 
   getPendingChanges(): Map<string, ValueNode> {
-    return new Map(this.frame?.pendingChanges ?? []);
+    return new Map(this.#frame?.pendingChanges ?? []);
   }
 
   getDeletedPaths(): Set<string> {
-    return new Set(this.frame?.deletedPaths ?? []);
+    return new Set(this.#frame?.deletedPaths ?? []);
   }
 
   getStructuralPaths(): ReadonlySet<string> {
-    return this.frame?.structuralPaths ?? EMPTY_STRUCTURAL_PATHS;
+    return this.#frame?.structuralPaths ?? EMPTY_STRUCTURAL_PATHS;
   }
 
-  private requireFrame(): FrameState {
-    if (!this.frame) throw new Error('Internal invariant violation: missing transaction frame');
-    return this.frame;
+  #requireFrame(): FrameState {
+    if (!this.#frame) throw new Error('Internal invariant violation: missing transaction frame');
+    return this.#frame;
   }
 
-  private pendingChanges(): ReadonlyMap<string, ValueNode> {
-    return this.requireFrame().pendingChanges;
+  #pendingChanges(): ReadonlyMap<string, ValueNode> {
+    return this.#requireFrame().pendingChanges;
   }
 
-  private currentUndo(): FrameUndo | undefined {
-    return this.undoStack[this.undoStack.length - 1];
+  #currentUndo(): FrameUndo | undefined {
+    return this.#undoStack[this.#undoStack.length - 1];
   }
 
-  private setPendingChange(path: string, node: ValueNode): void {
-    const frame = this.requireFrame();
-    const undo = this.currentUndo();
+  #setPendingChange(path: string, node: ValueNode): void {
+    const frame = this.#requireFrame();
+    const undo = this.#currentUndo();
     if (undo) {
       const log = (undo.pendingChanges ??= new Map());
       if (!log.has(path)) {
@@ -407,11 +407,11 @@ export class TransactionCoordinator implements ITransactionCoordinator {
     frame.pendingChanges.set(path, node);
   }
 
-  private deletePendingChange(path: string): void {
-    const frame = this.requireFrame();
+  #deletePendingChange(path: string): void {
+    const frame = this.#requireFrame();
     const existing = frame.pendingChanges.get(path);
     if (existing === undefined) return;
-    const undo = this.currentUndo();
+    const undo = this.#currentUndo();
     if (undo) {
       const log = (undo.pendingChanges ??= new Map());
       if (!log.has(path)) log.set(path, existing);
@@ -419,10 +419,10 @@ export class TransactionCoordinator implements ITransactionCoordinator {
     frame.pendingChanges.delete(path);
   }
 
-  private addDeletedPath(path: string): void {
-    const frame = this.requireFrame();
+  #addDeletedPath(path: string): void {
+    const frame = this.#requireFrame();
     if (frame.deletedPaths.has(path)) return;
-    const undo = this.currentUndo();
+    const undo = this.#currentUndo();
     if (undo) {
       const log = (undo.deletedPaths ??= new Map());
       if (!log.has(path)) log.set(path, false);
@@ -430,10 +430,10 @@ export class TransactionCoordinator implements ITransactionCoordinator {
     frame.deletedPaths.add(path);
   }
 
-  private deleteDeletedPath(path: string): void {
-    const frame = this.requireFrame();
+  #deleteDeletedPath(path: string): void {
+    const frame = this.#requireFrame();
     if (!frame.deletedPaths.has(path)) return;
-    const undo = this.currentUndo();
+    const undo = this.#currentUndo();
     if (undo) {
       const log = (undo.deletedPaths ??= new Map());
       if (!log.has(path)) log.set(path, true);
@@ -441,32 +441,32 @@ export class TransactionCoordinator implements ITransactionCoordinator {
     frame.deletedPaths.delete(path);
   }
 
-  private addResetPath(path: string): void {
-    const frame = this.requireFrame();
+  #addResetPath(path: string): void {
+    const frame = this.#requireFrame();
     if (frame.resetPaths.has(path)) return;
-    const undo = this.currentUndo();
+    const undo = this.#currentUndo();
     if (undo) (undo.resetPaths ??= new Set()).add(path);
     frame.resetPaths.add(path);
   }
 
-  private addUnchangedWrite(path: string): void {
-    const frame = this.requireFrame();
+  #addUnchangedWrite(path: string): void {
+    const frame = this.#requireFrame();
     if (frame.unchangedWrites.has(path)) return;
-    const undo = this.currentUndo();
+    const undo = this.#currentUndo();
     if (undo) (undo.unchangedWrites ??= new Set()).add(path);
     frame.unchangedWrites.add(path);
   }
 
-  private addStructuralPath(path: string): void {
-    const frame = this.requireFrame();
+  #addStructuralPath(path: string): void {
+    const frame = this.#requireFrame();
     if (frame.structuralPaths.has(path)) return;
-    const undo = this.currentUndo();
+    const undo = this.#currentUndo();
     if (undo) (undo.structuralPaths ??= new Set()).add(path);
     frame.structuralPaths.add(path);
   }
 
-  private isNoOpSetValue(command: Extract<ActionCommand, { type: typeof CommandType.SetValue }>): boolean {
-    const frame = this.requireFrame();
+  #isNoOpSetValue(command: Extract<ActionCommand, { type: typeof CommandType.SetValue }>): boolean {
+    const frame = this.#requireFrame();
     if (frame.deletedPaths.has(command.path)) return false;
     const staged = frame.pendingChanges.get(command.path);
     if (staged && staged.kind !== 'value') return false;
@@ -474,20 +474,20 @@ export class TransactionCoordinator implements ITransactionCoordinator {
     return current?.kind === 'value' && valuesEqual(current.value, command.payload);
   }
 
-  private handleReset(command: Extract<ActionCommand, { type: typeof CommandType.Reset }>): void {
+  #handleReset(command: Extract<ActionCommand, { type: typeof CommandType.Reset }>): void {
     const scope = command.payload?.scope ?? ResetScope.Path;
     const mode = command.payload?.mode ?? ResetMode.ToSchemaDefault;
 
     if (scope === ResetScope.Path) {
-      this.resetSinglePath(command.path, mode);
+      this.#resetSinglePath(command.path, mode);
       return;
     }
 
     const matchesSubtree = (path: string): boolean => isDescendantPath(path, command.path);
 
     const snapshot = this.blackboard.snapshot();
-    const pending = this.pendingChanges();
-    const schema = this.getSchema?.();
+    const pending = this.#pendingChanges();
+    const schema = this.#getSchema?.();
     const rootField = schema && Object.hasOwn(schema, command.path) ? schema[command.path] : undefined;
     const rootInSchema =
       rootField !== undefined &&
@@ -511,39 +511,39 @@ export class TransactionCoordinator implements ITransactionCoordinator {
         if (matchesSubtree(path)) paths.add(path);
       }
     }
-    for (const path of paths) this.resetSinglePath(path, mode);
+    for (const path of paths) this.#resetSinglePath(path, mode);
   }
 
-  private resetSinglePath(path: string, mode: ResetModeType): void {
-    const schema = this.getSchema?.();
+  #resetSinglePath(path: string, mode: ResetModeType): void {
+    const schema = this.#getSchema?.();
     const field = schema && Object.hasOwn(schema, path) ? schema[path] : undefined;
     if (field?.rule !== undefined || field?.collection !== undefined || field?.group === true) {
       return;
     }
-    const existsInState = this.blackboard.get(path) !== undefined || this.pendingChanges().has(path);
+    const existsInState = this.blackboard.get(path) !== undefined || this.#pendingChanges().has(path);
     if (mode === ResetMode.Delete) {
       if (existsInState) {
-        this.addDeletedPath(path);
+        this.#addDeletedPath(path);
       }
-      this.deletePendingChange(path);
-      this.addResetPath(path);
+      this.#deletePendingChange(path);
+      this.#addResetPath(path);
       return;
     }
     if (field?.value !== undefined) {
-      this.setPendingChange(path, { kind: 'value', value: cloneValue(field.value) });
-      this.deleteDeletedPath(path);
-      this.addResetPath(path);
+      this.#setPendingChange(path, { kind: 'value', value: cloneValue(field.value) });
+      this.#deleteDeletedPath(path);
+      this.#addResetPath(path);
     } else {
       if (existsInState) {
-        this.addDeletedPath(path);
+        this.#addDeletedPath(path);
       }
-      this.deletePendingChange(path);
-      this.addResetPath(path);
+      this.#deletePendingChange(path);
+      this.#addResetPath(path);
     }
   }
 
-  private resetFrame(): void {
-    this.frame = null;
-    this.undoStack.length = 0;
+  #resetFrame(): void {
+    this.#frame = null;
+    this.#undoStack.length = 0;
   }
 }

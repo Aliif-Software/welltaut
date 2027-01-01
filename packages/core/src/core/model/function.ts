@@ -1,4 +1,5 @@
 import type { ASTNode } from '../../parser/ast';
+import * as FunctionName from './function-name';
 import type { EvalResult, EngineValue, ValueNode } from './value';
 
 export const ArityKind = {
@@ -14,41 +15,8 @@ export const FunctionMode = {
 } as const;
 export type FunctionMode = (typeof FunctionMode)[keyof typeof FunctionMode];
 
-export const FunctionName = {
-  Decimal: 'DECIMAL',
-  ToNumber: 'TO_NUMBER',
-  Abs: 'ABS',
-  Min: 'MIN',
-  Max: 'MAX',
-  Round: 'ROUND',
-  Sum: 'SUM',
-  Count: 'COUNT',
-  Avg: 'AVG',
-  If: 'IF',
-  Coalesce: 'COALESCE',
-  IsNull: 'IS_NULL',
-  Sqrt: 'SQRT',
-  Power: 'POWER',
-  Mod: 'MOD',
-  Ceil: 'CEIL',
-  Floor: 'FLOOR',
-  Concat: 'CONCAT',
-  Contains: 'CONTAINS',
-  SumIf: 'SUM_IF',
-  CountIf: 'COUNT_IF',
-  Any: 'ANY',
-  All: 'ALL',
-  Len: 'LEN',
-  Trim: 'TRIM',
-  Match: 'MATCH',
-  Text: 'TEXT',
-  Upper: 'UPPER',
-  Lower: 'LOWER',
-  DateDiff: 'DATE_DIFF',
-  DateAdd: 'DATE_ADD',
-  Today: 'TODAY',
-} as const;
-export type FunctionName = (typeof FunctionName)[keyof typeof FunctionName];
+export { FunctionName };
+type FunctionName = (typeof FunctionName)[keyof typeof FunctionName];
 
 export type FunctionArity =
   | { readonly kind: typeof ArityKind.Exact; readonly count: number }

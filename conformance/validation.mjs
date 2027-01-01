@@ -139,6 +139,19 @@ function operations() {
     })),
     status({}),
     { export: null },
+    {
+      compile: {
+        schema: {
+          xs: { value: [1] },
+          total: {
+            rule: 'IF(1/0 > 0, xs, xs)',
+            validations: [rule('value[0] > 0'), rule('total[0] > 0'), rule('false')],
+          },
+        },
+      },
+    },
+    validate('total'),
+    validate('total', [-1]),
   ];
   return ops;
 }

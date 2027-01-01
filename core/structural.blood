@@ -9,7 +9,7 @@ priv struct PriorRule {
 }
 
 priv struct Draft {
-    prior_rule: Option<PriorRule> = .None
+    prior_rules: Vec<PriorRule> = []
     layout: Layout
     inputs: Map<str, Value>
     recheck: Set<str> = Set.new()

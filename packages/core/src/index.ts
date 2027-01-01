@@ -6,3 +6,4 @@ export * from './parser';
 export * from './graph';
 export * from './precision';
 export * from './validation';
+export { AstNodeType, EngineLimit, ErrorCode, FunctionName, SchemaLintCode } from './public-constants';

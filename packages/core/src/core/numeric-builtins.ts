@@ -10,43 +10,30 @@ import {
   type FunctionDefinition,
 } from './model';
 
-type NumberCollection =
-  | { readonly kind: 'values'; readonly values: number[] }
-  | { readonly kind: 'error'; readonly error: EvalResult<EngineValue> };
-
-function collectNumbers(args: readonly EngineValue[], operation: string): NumberCollection {
-  const values: number[] = [];
-  const add = (value: EngineValue): EvalResult<EngineValue> | null => {
-    if (value === null) return null;
-    if (typeof value !== 'number') return typeMismatch(operation, value, 'number');
+function extreme(args: readonly EngineValue[], name: string): EvalResult<EngineValue> {
+  // Repeated subtrees cannot change an extremum. Keep only the winning leaf.
+  const pending = [...args].reverse();
+  const seen = new Set<EngineValue>();
+  let best: number | null = null;
+  while (pending.length) {
+    const value = pending.pop()!;
+    if (Array.isArray(value)) {
+      if (seen.has(value)) continue;
+      seen.add(value);
+      for (let i = value.length - 1; i >= 0; i--) pending.push(value[i]!);
+      continue;
+    }
+    if (value === null) continue;
+    if (typeof value !== 'number') return typeMismatch(name, value, 'number');
     if (!Number.isFinite(value)) {
       return {
         ok: false,
-        error: {
-          code: ErrorCode.EvalNumericOverflow,
-          message: `${operation} received a non-finite number`,
-        },
+        error: { code: ErrorCode.EvalNumericOverflow, message: `${name} received a non-finite number` },
       };
     }
-    values.push(value);
-    return null;
-  };
-  // Duplicate references cannot affect an extremum. Keep deep and shared
-  // wildcard arrays bounded by their stored size.
-  const pending = [...args].reverse();
-  const seen = new Set<EngineValue>();
-  while (pending.length) {
-    const arg = pending.pop()!;
-    if (Array.isArray(arg)) {
-      if (seen.has(arg)) continue;
-      seen.add(arg);
-      for (let i = arg.length - 1; i >= 0; i--) pending.push(arg[i]!);
-      continue;
-    }
-    const error = add(arg);
-    if (error !== null) return { kind: 'error', error };
+    if (best === null || (name === FunctionName.Min ? value < best : value > best)) best = value;
   }
-  return { kind: 'values', values };
+  return numericResult(best);
 }
 
 export const toNumberDefinition: FunctionDefinition = {
@@ -86,38 +73,6 @@ export const absDefinition: FunctionDefinition = {
     const x = valueAt(args, 0);
     if (typeof x !== 'number') return typeMismatch(FunctionName.Abs, x, 'number');
     return numericResult(Math.abs(x));
-  },
-};
-
-export const minDefinition: FunctionDefinition = {
-  name: FunctionName.Min,
-  mode: FunctionMode.Eager,
-  arity: { kind: ArityKind.Variadic, min: 1 },
-  evaluate: (args) => {
-    const collected = collectNumbers(args, FunctionName.Min);
-    if (collected.kind === 'error') return collected.error;
-    if (collected.values.length === 0) return numericResult(null);
-    let min = Infinity;
-    for (const value of collected.values) {
-      if (value < min) min = value;
-    }
-    return numericResult(min);
-  },
-};
-
-export const maxDefinition: FunctionDefinition = {
-  name: FunctionName.Max,
-  mode: FunctionMode.Eager,
-  arity: { kind: ArityKind.Variadic, min: 1 },
-  evaluate: (args) => {
-    const collected = collectNumbers(args, FunctionName.Max);
-    if (collected.kind === 'error') return collected.error;
-    if (collected.values.length === 0) return numericResult(null);
-    let max = -Infinity;
-    for (const value of collected.values) {
-      if (value > max) max = value;
-    }
-    return numericResult(max);
   },
 };
 
@@ -207,14 +162,19 @@ export function countValues(args: readonly unknown[]): number {
   return result.value as number;
 }
 
-function aggregateDefinition(name: string): FunctionDefinition {
+function aggregateDefinition(
+  name: string,
+  evaluate: (args: readonly EngineValue[], name: string) => EvalResult<EngineValue> = aggregateNumbers,
+): FunctionDefinition {
   return {
     name,
     mode: FunctionMode.Eager,
     arity: { kind: ArityKind.Variadic, min: 1 },
-    evaluate: (args) => aggregateNumbers(args, name),
+    evaluate: (args) => evaluate(args, name),
   };
 }
+export const minDefinition = aggregateDefinition(FunctionName.Min, extreme);
+export const maxDefinition = aggregateDefinition(FunctionName.Max, extreme);
 export const sumDefinition = aggregateDefinition(FunctionName.Sum);
 export const avgDefinition = aggregateDefinition(FunctionName.Avg);
 export const countDefinition = aggregateDefinition(FunctionName.Count);

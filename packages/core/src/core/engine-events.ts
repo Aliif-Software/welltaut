@@ -69,25 +69,25 @@ function snapshotCommand(command: ActionCommand): ActionCommand {
 export class EngineEvents {
   readonly adapters: AdapterPublisher;
   readonly listeners: Set<(cs: ChangeSet) => void> = new Set();
-  private compileListeners: Set<() => void> = new Set();
+  #compileListeners: Set<() => void> = new Set();
   readonly lifecycleObservers: Set<EngineLifecycleObserver> = new Set();
-  private plugins: WtPlugin[] = [];
-  private readonlyView: ReadonlyEngineView | null = null;
-  private duringCommit = false;
-  private publicationDepth = 0;
+  #plugins: WtPlugin[] = [];
+  #readonlyView: ReadonlyEngineView | null = null;
+  #duringCommit = false;
+  #publicationDepth = 0;
 
   get emitting(): boolean {
-    return this.duringCommit || this.adapters.guarded;
+    return this.#duringCommit || this.adapters.guarded;
   }
   destroyGeneration = 0;
-  private readonly queuedCommands: ActionCommand[] = [];
-  private drainingQueue = false;
-  private queuedDispatchCount = 0;
+  readonly #queuedCommands: ActionCommand[] = [];
+  #drainingQueue = false;
+  #queuedDispatchCount = 0;
   onQueuedDispatchError: EngineOptions['onQueuedDispatchError'];
-  private txDerivedCommandCount = 0;
+  #txDerivedCommandCount = 0;
 
   resetDerivations(): void {
-    this.txDerivedCommandCount = 0;
+    this.#txDerivedCommandCount = 0;
   }
 
   constructor(
@@ -103,26 +103,26 @@ export class EngineEvents {
     this.adapters = new AdapterPublisher(
       inPreview,
       (notify) => this.publish(notify, false),
-      (notify) => this.invoke(notify, 'Adapter listener error:'),
+      (notify) => this.#invoke(notify, 'Adapter listener error:'),
     );
   }
 
   get hasPlugins(): boolean {
-    return this.plugins.length > 0;
+    return this.#plugins.length > 0;
   }
 
   enqueue(command: ActionCommand): void {
-    if (this.queuedDispatchCount >= this.maxQueuedDispatchDepth) {
+    if (this.#queuedDispatchCount >= this.maxQueuedDispatchDepth) {
       throw new WtProtocolError(ErrorCode.ReentrantTransaction, ErrorCode.ReentrantTransaction);
     }
     // Reserve a slot while copying because a getter can dispatch another command.
     const generation = this.destroyGeneration;
-    this.queuedDispatchCount += 1;
+    this.#queuedDispatchCount += 1;
     try {
       const snapshot = snapshotCommand(command);
-      if (generation === this.destroyGeneration) this.queuedCommands.push(snapshot);
+      if (generation === this.destroyGeneration) this.#queuedCommands.push(snapshot);
     } catch (error) {
-      if (generation === this.destroyGeneration) this.queuedDispatchCount -= 1;
+      if (generation === this.destroyGeneration) this.#queuedDispatchCount -= 1;
       throw error;
     }
   }
@@ -130,14 +130,14 @@ export class EngineEvents {
   // Compile and standalone validation listeners retain their existing write permissions.
   // Commands queued by adapter listeners drain after the outermost notification finishes.
   publish(notify: () => void, commit = true): void {
-    const previous = this.duringCommit;
-    this.duringCommit ||= commit;
-    this.publicationDepth++;
+    const previous = this.#duringCommit;
+    this.#duringCommit ||= commit;
+    this.#publicationDepth++;
     try {
       notify();
     } finally {
-      this.duringCommit = previous;
-      if (--this.publicationDepth === 0) this.drainQueuedDispatches();
+      this.#duringCommit = previous;
+      if (--this.#publicationDepth === 0) this.#drainQueuedDispatches();
     }
   }
 
@@ -175,7 +175,7 @@ export class EngineEvents {
       });
       if (this.destroyGeneration !== genAtStart) return;
       this.notifyCompiledPlugins(0, genAtStart);
-      for (const listener of Array.from(this.compileListeners)) {
+      for (const listener of Array.from(this.#compileListeners)) {
         if (this.destroyGeneration !== genAtStart) return;
         try {
           listener();
@@ -187,11 +187,11 @@ export class EngineEvents {
   }
 
   notifyCompiledPlugins(first: number, genAtStart: number): void {
-    for (const plugin of this.plugins.slice(first)) {
+    for (const plugin of this.#plugins.slice(first)) {
       if (this.destroyGeneration !== genAtStart) return;
-      if (this.readonlyView && plugin.onCompile) {
+      if (this.#readonlyView && plugin.onCompile) {
         try {
-          plugin.onCompile(this.getSchema(), this.readonlyView);
+          plugin.onCompile(this.getSchema(), this.#readonlyView);
         } catch (error) {
           safeLogError(this.logger, 'Plugin onCompile error:', error);
         }
@@ -200,14 +200,14 @@ export class EngineEvents {
   }
 
   withPlugins(plugins: readonly WtPluginInput[], run: (first: number) => void): void {
-    const pluginCount = this.plugins.length;
+    const pluginCount = this.#plugins.length;
     try {
       for (const entry of plugins) {
         this.initializePlugin(typeof entry === 'function' ? entry() : entry);
       }
       run(pluginCount);
     } catch (error) {
-      this.destroyPlugins(this.plugins.splice(pluginCount));
+      this.#destroyPlugins(this.#plugins.splice(pluginCount));
       throw error;
     }
   }
@@ -223,13 +223,13 @@ export class EngineEvents {
 
   applyWithDerivations(command: ActionCommand, apply: (command: ActionCommand) => ActionCommand, depth = 0): void {
     command = apply(command);
-    if (this.plugins.length === 0 || !this.readonlyView) return;
+    if (this.#plugins.length === 0 || !this.#readonlyView) return;
     const derivedCommands: ActionCommand[] = [];
-    for (const plugin of this.plugins) {
-      const derived = plugin.deriveCommands?.(command, this.readonlyView);
+    for (const plugin of this.#plugins) {
+      const derived = plugin.deriveCommands?.(command, this.#readonlyView);
       for (const next of derived ?? []) {
-        this.txDerivedCommandCount += 1;
-        if (this.txDerivedCommandCount > this.maxDerivedCommands) {
+        this.#txDerivedCommandCount += 1;
+        if (this.#txDerivedCommandCount > this.maxDerivedCommands) {
           throw new WtProtocolError(
             ErrorCode.MaxDerivedCommandsExceeded,
             `Derived command limit (${this.maxDerivedCommands}) exceeded in transaction`,
@@ -248,25 +248,25 @@ export class EngineEvents {
   }
 
   subscribeToCompiles(listener: () => void): () => void {
-    this.compileListeners.add(listener);
-    return () => this.compileListeners.delete(listener);
+    this.#compileListeners.add(listener);
+    return () => this.#compileListeners.delete(listener);
   }
 
   initializePlugin(plugin: WtPlugin): void {
     const gen = this.destroyGeneration;
-    this.readonlyView ??= this.createView();
-    plugin.init(this.readonlyView);
+    this.#readonlyView ??= this.createView();
+    plugin.init(this.#readonlyView);
     if (this.destroyGeneration !== gen) {
-      this.destroyPlugins([plugin]);
+      this.#destroyPlugins([plugin]);
       return;
     }
-    this.plugins.push(plugin);
+    this.#plugins.push(plugin);
   }
 
   destroy(): void {
     this.destroyGeneration += 1;
     this.adapters.destroy();
-    this.txDerivedCommandCount = 0;
+    this.#txDerivedCommandCount = 0;
     const observers = Array.from(this.lifecycleObservers);
     this.lifecycleObservers.clear();
     for (const observer of observers) {
@@ -276,18 +276,18 @@ export class EngineEvents {
         safeLogError(this.logger, 'Lifecycle observer onDestroy error:', error);
       }
     }
-    const plugins = this.plugins;
-    this.plugins = [];
-    this.readonlyView = null;
-    this.destroyPlugins(plugins);
+    const plugins = this.#plugins;
+    this.#plugins = [];
+    this.#readonlyView = null;
+    this.#destroyPlugins(plugins);
     this.listeners.clear();
-    this.compileListeners.clear();
-    this.queuedCommands.length = 0;
-    this.queuedDispatchCount = 0;
-    this.drainingQueue = false;
+    this.#compileListeners.clear();
+    this.#queuedCommands.length = 0;
+    this.#queuedDispatchCount = 0;
+    this.#drainingQueue = false;
   }
 
-  private destroyPlugins(plugins: readonly WtPlugin[]): void {
+  #destroyPlugins(plugins: readonly WtPlugin[]): void {
     for (const plugin of plugins) {
       try {
         plugin.onDestroy();
@@ -317,39 +317,39 @@ export class EngineEvents {
 
   emit(changeSet: ChangeSet): void {
     const genAtStart = this.destroyGeneration;
-    for (const plugin of Array.from(this.plugins)) {
+    for (const plugin of Array.from(this.#plugins)) {
       if (this.destroyGeneration !== genAtStart) return;
-      const view = this.readonlyView;
+      const view = this.#readonlyView;
       if (plugin.afterTransaction && view)
-        this.invoke(() => plugin.afterTransaction?.(changeSet, view), 'Plugin afterTransaction error:');
+        this.#invoke(() => plugin.afterTransaction?.(changeSet, view), 'Plugin afterTransaction error:');
     }
     for (const listener of Array.from(this.listeners)) {
       if (this.destroyGeneration !== genAtStart) return;
-      this.invoke(() => listener(changeSet), 'ChangeSet listener error:');
+      this.#invoke(() => listener(changeSet), 'ChangeSet listener error:');
     }
   }
 
-  private invoke(notify: () => void, message: string): void {
+  #invoke(notify: () => void, message: string): void {
     const generation = this.destroyGeneration;
-    const queueLength = this.queuedCommands.length;
-    const count = this.queuedDispatchCount;
+    const queueLength = this.#queuedCommands.length;
+    const count = this.#queuedDispatchCount;
     try {
       notify();
     } catch (error) {
       if (generation !== this.destroyGeneration) return;
-      this.queuedCommands.length = queueLength;
-      this.queuedDispatchCount = count;
+      this.#queuedCommands.length = queueLength;
+      this.#queuedDispatchCount = count;
       safeLogError(this.logger, message, error);
     }
   }
 
-  private drainQueuedDispatches(): void {
-    if (this.drainingQueue) return;
+  #drainQueuedDispatches(): void {
+    if (this.#drainingQueue) return;
     const genAtStart = this.destroyGeneration;
-    this.drainingQueue = true;
+    this.#drainingQueue = true;
     try {
-      while (this.destroyGeneration === genAtStart && this.queuedCommands.length > 0) {
-        const command = this.queuedCommands.shift() as ActionCommand;
+      while (this.destroyGeneration === genAtStart && this.#queuedCommands.length > 0) {
+        const command = this.#queuedCommands.shift() as ActionCommand;
         try {
           this.dispatch(command);
         } catch (error) {
@@ -365,8 +365,8 @@ export class EngineEvents {
         }
       }
     } finally {
-      this.drainingQueue = false;
-      this.queuedDispatchCount = 0;
+      this.#drainingQueue = false;
+      this.#queuedDispatchCount = 0;
     }
   }
 }

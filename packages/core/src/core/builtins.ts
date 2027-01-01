@@ -242,94 +242,45 @@ export function createElementIterationScope(baseScope: LazyEvalContext['scope'])
   return scope;
 }
 
-export const sumIfDefinition: FunctionDefinition = {
-  name: FunctionName.SumIf,
-  mode: FunctionMode.Lazy,
-  arity: { kind: ArityKind.Range, min: 2, max: 3 },
-  evaluate: (args, ctx) => {
-    const source = ctx.evaluate(nodeAt(args, 0));
-    if (!source.ok) return source;
-    if (!Array.isArray(source.value)) return typeMismatch(FunctionName.SumIf, source.value, 'array');
-    let total = 0;
-    const scope = createElementIterationScope(ctx.scope);
-    for (const item of source.value) {
-      scope['$item'] = { kind: 'value', value: item };
-      const predicate = ctx.evaluateIn(nodeAt(args, 1), scope);
-      if (!predicate.ok) return predicate;
-      if (typeof predicate.value !== 'boolean') return typeMismatch(FunctionName.SumIf, predicate.value, 'boolean');
-      if (predicate.value !== true) continue;
-      const selected =
-        args.length === 3
-          ? ctx.evaluateIn(nodeAt(args, 2), scope)
-          : ({ ok: true, value: item } as EvalResult<EngineValue>);
-      if (!selected.ok) return selected;
-      if (typeof selected.value !== 'number') return typeMismatch(FunctionName.SumIf, selected.value, 'number');
-      total += selected.value;
-    }
-    return numericResult(total);
-  },
-};
-
-export const countIfDefinition: FunctionDefinition = {
-  name: FunctionName.CountIf,
-  mode: FunctionMode.Lazy,
-  arity: { kind: ArityKind.Exact, count: 2 },
-  evaluate: (args, ctx) => {
-    const source = ctx.evaluate(nodeAt(args, 0));
-    if (!source.ok) return source;
-    if (!Array.isArray(source.value)) return typeMismatch(FunctionName.CountIf, source.value, 'array');
-    let count = 0;
-    const scope = createElementIterationScope(ctx.scope);
-    for (const item of source.value) {
-      scope['$item'] = { kind: 'value', value: item };
-      const predicate = ctx.evaluateIn(nodeAt(args, 1), scope);
-      if (!predicate.ok) return predicate;
-      if (typeof predicate.value !== 'boolean') return typeMismatch(FunctionName.CountIf, predicate.value, 'boolean');
-      if (predicate.value === true) count++;
-    }
-    return numericResult(count);
-  },
-};
-
-export const anyDefinition: FunctionDefinition = {
-  name: FunctionName.Any,
-  mode: FunctionMode.Lazy,
-  arity: { kind: ArityKind.Exact, count: 2 },
-  evaluate: (args, ctx) => {
-    const source = ctx.evaluate(nodeAt(args, 0));
-    if (!source.ok) return source;
-    if (!Array.isArray(source.value)) return typeMismatch(FunctionName.Any, source.value, 'array');
-    const scope = createElementIterationScope(ctx.scope);
-    for (const item of source.value) {
-      scope['$item'] = { kind: 'value', value: item };
-      const predicate = ctx.evaluateIn(nodeAt(args, 1), scope);
-      if (!predicate.ok) return predicate;
-      if (typeof predicate.value !== 'boolean') return typeMismatch(FunctionName.Any, predicate.value, 'boolean');
-      if (predicate.value === true) return { ok: true, value: true };
-    }
-    return { ok: true, value: false };
-  },
-};
-
-export const allDefinition: FunctionDefinition = {
-  name: FunctionName.All,
-  mode: FunctionMode.Lazy,
-  arity: { kind: ArityKind.Exact, count: 2 },
-  evaluate: (args, ctx) => {
-    const source = ctx.evaluate(nodeAt(args, 0));
-    if (!source.ok) return source;
-    if (!Array.isArray(source.value)) return typeMismatch(FunctionName.All, source.value, 'array');
-    const scope = createElementIterationScope(ctx.scope);
-    for (const item of source.value) {
-      scope['$item'] = { kind: 'value', value: item };
-      const predicate = ctx.evaluateIn(nodeAt(args, 1), scope);
-      if (!predicate.ok) return predicate;
-      if (typeof predicate.value !== 'boolean') return typeMismatch(FunctionName.All, predicate.value, 'boolean');
-      if (predicate.value !== true) return { ok: true, value: false };
-    }
-    return { ok: true, value: true };
-  },
-};
+function iteratorDefinition(name: FunctionName): FunctionDefinition {
+  return {
+    name,
+    mode: FunctionMode.Lazy,
+    arity:
+      name === FunctionName.SumIf ? { kind: ArityKind.Range, min: 2, max: 3 } : { kind: ArityKind.Exact, count: 2 },
+    evaluate: (args, ctx) => {
+      const source = ctx.evaluate(nodeAt(args, 0));
+      if (!source.ok) return source;
+      if (!Array.isArray(source.value)) return typeMismatch(name, source.value, 'array');
+      let total = 0;
+      const scope = createElementIterationScope(ctx.scope);
+      for (const item of source.value) {
+        scope['$item'] = { kind: 'value', value: item };
+        const predicate = ctx.evaluateIn(nodeAt(args, 1), scope);
+        if (!predicate.ok) return predicate;
+        if (typeof predicate.value !== 'boolean') return typeMismatch(name, predicate.value, 'boolean');
+        if (name === FunctionName.Any && predicate.value) return { ok: true, value: true };
+        if (name === FunctionName.All && !predicate.value) return { ok: true, value: false };
+        if (!predicate.value) continue;
+        if (name === FunctionName.CountIf) total++;
+        if (name !== FunctionName.SumIf) continue;
+        const selected =
+          args.length === 3
+            ? ctx.evaluateIn(nodeAt(args, 2), scope)
+            : ({ ok: true, value: item } as EvalResult<EngineValue>);
+        if (!selected.ok) return selected;
+        if (typeof selected.value !== 'number') return typeMismatch(name, selected.value, 'number');
+        total += selected.value;
+      }
+      if (name === FunctionName.Any || name === FunctionName.All) return { ok: true, value: name === FunctionName.All };
+      return numericResult(total);
+    },
+  };
+}
+export const sumIfDefinition = iteratorDefinition(FunctionName.SumIf);
+export const countIfDefinition = iteratorDefinition(FunctionName.CountIf);
+export const anyDefinition = iteratorDefinition(FunctionName.Any);
+export const allDefinition = iteratorDefinition(FunctionName.All);
 
 export const lenDefinition: FunctionDefinition = {
   name: FunctionName.Len,

@@ -491,20 +491,15 @@ export class ValidationRules {
 
     for (const rule of rules) {
       const outcome = this.evaluateValidationRule(rule, value, validators);
-      if (typeof outcome === 'object') {
-        errors.push(outcome);
-      } else if (outcome === 'exception') {
+      if (outcome === 'exception') {
         errors.push({
           message: `Validation rule "${rule.rule}" threw an unexpected error`,
           rule: rule.rule,
         });
-      } else if (outcome === 'failed') {
-        const error = { message: rule.message, rule: rule.rule };
-        if (rule.severity === 'warning') {
-          warnings.push(error);
-        } else {
-          errors.push(error);
-        }
+      } else if (outcome !== 'valid') {
+        const message: ValidationMessage = outcome === 'failed' ? { message: rule.message, rule: rule.rule } : outcome;
+        if (rule.severity === 'warning' && message.code !== ErrorCode.PreviewValidator) warnings.push(message);
+        else errors.push(message);
       }
     }
 

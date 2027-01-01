@@ -235,9 +235,13 @@ priv fn lint_declarations(mut report: LintReport, request: std.json.Value) fails
         if rule.site.validation { continue }
         let deps = edges.lookup(rule.site.path) ?? []
         for dep in rule.dependencies {
+            // An aggregate reads future template rows even if every current row overrides the field.
+            deps.push(dep.clone())
             if dep.contains("[*]") && !rule.site.path.contains("[*]") {
-                for source in lint_sources(layout, columns, [dep.clone()]) { deps.push(source.clone()) }
-            } else { deps.push(dep.clone()) }
+                for source in lint_sources(layout, columns, [dep.clone()]) {
+                    if source != dep { deps.push(source.clone()) }
+                }
+            }
         }
         edges.insert(rule.site.path.clone(), move deps)
     }

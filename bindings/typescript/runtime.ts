@@ -1,4 +1,4 @@
-import { FunctionName } from '../../packages/core/src/core/model/function';
+import { FunctionName } from '../../packages/core/src/public-constants';
 import { createSessionRuntime } from './calculate.mts';
 import {
   createEngineClass,

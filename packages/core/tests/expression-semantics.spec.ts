@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   ErrorCode,
+  PrecisionMode,
   Parser,
   Evaluator,
   FunctionRegistry,
@@ -43,6 +44,60 @@ describe('expression semantics', () => {
     expect(e.getBlackboard().get('total')).toMatchObject({ value: 8 });
     expect(() => e.dispatch({ type: CommandType.PatchMetadata, path: 'ürün', payload: { value: 42 } })).toThrow();
   });
+  it('tracks implicit parents across staged declarations and rollback', () => {
+    const engine = new WtEngine();
+    engine.compile({ 'rows[0].address.city': { value: 'Izmir' }, 'rows[1].id': { value: 1 } });
+    const path = 'rows[1].address';
+    expect(() =>
+      engine.batch((send) => {
+        send({ type: CommandType.PatchMetadata, path: path + '.city', payload: { value: 'Ankara' } });
+        send({ type: CommandType.PatchMetadata, path, payload: { rule: '1' } });
+      }),
+    ).toThrow(expect.objectContaining({ code: ErrorCode.InvalidCommand }));
+    engine.dispatch({ type: CommandType.PatchMetadata, path, payload: { value: 'Istanbul' } });
+    expect(engine.exportState().values).toEqual({
+      'rows[0].address.city': 'Izmir',
+      'rows[1].id': 1,
+      [path]: 'Istanbul',
+    });
+    engine.destroy();
+  });
+  it('checks the reset default when changing precision on a deleted input', () => {
+    const engine = new WtEngine();
+    engine.compile({ x: { value: 'abc' } });
+    engine.dispatch({ type: CommandType.Delete, path: 'x' });
+    const before = engine.exportState();
+    expect(() =>
+      engine.dispatch({ type: CommandType.PatchMetadata, path: 'x', payload: { precision: PrecisionMode.Decimal } }),
+    ).toThrow(expect.objectContaining({ code: ErrorCode.InvalidCommand }));
+    expect(engine.exportState()).toEqual(before);
+    engine.dispatch({
+      type: CommandType.PatchMetadata,
+      path: 'x',
+      payload: { precision: PrecisionMode.Decimal, value: '1.20' },
+    });
+    expect(engine.exportState().values.x).toBe('1.2');
+  });
+  it('reports a template cycle alongside an unrelated parse error', () => {
+    const result = lintSchema({
+      broken: { rule: '(' },
+      items: { collection: { itemSchema: { a: { rule: 'b' }, b: { rule: 'a' } } } },
+    });
+    expect(result.issues.map((issue) => issue.code)).toEqual(
+      expect.arrayContaining(['INVALID_RULE_SYNTAX', 'CYCLE_DETECTED']),
+    );
+  });
+  it('keeps aggregate feedback through the template when a concrete row overrides it', () => {
+    const result = lintSchema({
+      broken: { rule: '(' },
+      items: { collection: { itemSchema: { a: { rule: 'total' } } } },
+      'items[0].a': { value: 2 },
+      total: { rule: 'SUM(items[*].a)' },
+    });
+    expect(result.issues.map((issue) => issue.code)).toEqual(
+      expect.arrayContaining(['INVALID_RULE_SYNTAX', 'CYCLE_DETECTED']),
+    );
+  });
   it('counts repeated nested arrays by occurrence and skips null leaves', () => {
     const e = new WtEngine();
     const pair = [1, 2];
@@ -65,25 +120,49 @@ describe('expression semantics', () => {
       node: { value: null, raw: '1e309', numericOverflow: true },
     });
   });
-  it('blocks a malformed dynamic pattern even for warning checks', () => {
+  it.each(['warning', 'error'] as const)('respects %s severity for dynamic MATCH failures', (severity) => {
     const e = new WtEngine();
+    const v = new WtValidation(e);
+    const rule = 'MATCH(value, pat)';
     e.compile({
       pat: { value: '(' },
-      x: { value: 'abc', validations: [{ rule: 'MATCH(value,pat)', message: 'warn', severity: 'warning' }] },
+      x: { value: 'abc', validations: [{ rule, message: 'WarnPat', severity }] },
     });
-    const v = new WtValidation(e);
-    expect(v.validateField('x')).toMatchObject({
-      valid: false,
-      errors: [{ code: ErrorCode.EvalInvalidArgument }],
-      warnings: [],
+    const warning = severity === 'warning';
+    const diagnostic = { rule, code: ErrorCode.EvalInvalidArgument, message: 'MATCH failed (syntax).' };
+    expect(v.validateField('x')).toEqual({
+      path: 'x',
+      valid: warning,
+      errors: warning ? [] : [diagnostic],
+      warnings: warning ? [diagnostic] : [],
     });
+    expect(v.getValidationStatus().ready).toBe(warning);
     e.dispatch({ type: CommandType.SetValue, path: 'pat', payload: '^z' });
-    expect(v.validateField('x')).toMatchObject({ valid: true, errors: [], warnings: [{ message: 'warn' }] });
+    const mismatch = { rule, message: 'WarnPat' };
+    expect(v.validateField('x')).toEqual({
+      path: 'x',
+      valid: warning,
+      errors: warning ? [] : [mismatch],
+      warnings: warning ? [mismatch] : [],
+    });
+    e.dispatch({ type: CommandType.SetValue, path: 'pat', payload: '^a' });
+    expect(v.validateField('x')).toEqual({ path: 'x', valid: true, errors: [], warnings: [] });
+    expect(v.getValidationStatus().ready).toBe(true);
+    e.destroy();
   });
   it('keeps independent validation errors while a computed value is unavailable', () => {
     const e = new WtEngine();
     const v = new WtValidation(e);
-    const validations = ['required', 'requiredTrue', 'email', 'value > 0', 'total > 0', 'false'].map((rule) => ({
+    const validations = [
+      'required',
+      'requiredTrue',
+      'email',
+      'value > 0',
+      'total > 0',
+      'value[0] > 0',
+      'total[0] > 0',
+      'false',
+    ].map((rule) => ({
       rule,
       message: rule,
     }));

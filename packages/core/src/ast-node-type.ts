@@ -1,0 +1,9 @@
+export const Literal = 'Literal' as const;
+export const Identifier = 'Identifier' as const;
+export const UnaryExpression = 'UnaryExpression' as const;
+export const BinaryExpression = 'BinaryExpression' as const;
+export const MemberExpression = 'MemberExpression' as const;
+export const IndexExpression = 'IndexExpression' as const;
+export const WildcardExpression = 'WildcardExpression' as const;
+export const CallExpression = 'CallExpression' as const;
+export const ConditionalExpression = 'ConditionalExpression' as const;

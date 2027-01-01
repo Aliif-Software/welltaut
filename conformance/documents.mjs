@@ -115,6 +115,10 @@ export async function checkDocuments({ runtime, nativeFile, example, directory }
     stage({ structuredBegin: { mode: 'patch', data: { left: [{ cost: '1' }] } } });
     stage({ begin: null });
     assert.equal(stage({ apply: { path: 'left[0].cost', value: '3' } }, invalid).details.reason, 'targetChanged');
+    stage({ begin: null });
+    const conflict = stage({ derive: [{ path: 'left[0].cost', value: '3' }] }, invalid);
+    assert.equal(conflict.details.reason, 'targetChanged');
+    stage({ discard: null });
     stage({ discard: null });
     stage({ begin: null });
     stage({ commit: null });

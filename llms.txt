@@ -35,7 +35,7 @@ The `main` branch builds SDK 0.0.1 as local packages. Its behavior includes the 
 - Strict precision follows the selected result of `IF`, `?:` and `COALESCE`. Standard numeric literals must be finite even in skipped branches.
 - `SUM`, `AVG`, `COUNT`, `MIN` and `MAX` visit nested array leaves and skip nulls. Array equality compares elements in order.
 - Reset on hide clears inputs. Hidden computed fields keep evaluating their rules.
-- A warning-level `MATCH` rule warns on a valid nonmatch. An invalid or over-budget dynamic pattern blocks submission with `EVAL_INVALID_ARGUMENT`.
+- A warning-level `MATCH` rule allows submission on both a nonmatch and a dynamic pattern failure. The latter reports `EVAL_INVALID_ARGUMENT` in `warnings`. Use error severity to block submission.
 - In the Blood package, the `module` condition selects `browser.js` under `require` and `browser.mjs` under `import`.
 
 ## Project records

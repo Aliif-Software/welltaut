@@ -163,7 +163,7 @@ priv fn evaluate_checks(s: Session, path: str, candidate: Option<Value>, context
             }
             if passed { continue }
         }
-        if check.severity == "warning" && problem.code.is_empty() { result.warnings.push(move problem) }
+        if check.severity == "warning" { result.warnings.push(move problem) }
         else { result.errors.push(move problem) }
     }
     result

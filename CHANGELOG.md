@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking changes
 
+- Dynamic `MATCH` failures on warning-level validation rules now report
+  `EVAL_INVALID_ARGUMENT` in `warnings` and allow submission. Use error severity
+  if an invalid pattern must block submission.
+
 - Rename field segments containing whitespace or named `constructor`, `prototype` or
   `__proto__` and update references and saved paths. Expressions now support Unicode
   names. Declare a separate input instead of patching a value or rule onto an implicit parent.

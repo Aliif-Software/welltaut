@@ -145,10 +145,13 @@ export async function checkStages({ runtime, nativeFile, example, directory }) {
         { type: 'SET_VALUE', path: 'x', payload: 3 },
         { type: 'PATCH_METADATA', path: 'y', payload: { rule: 'x+1' } },
         { type: 'PATCH_METADATA', path: 'x', payload: { rule: 'y' } },
+        { type: 'PATCH_METADATA', path: 'x', payload: { rule: 'y+2' } },
+        { type: 'PATCH_METADATA', path: 'z', payload: { rule: 'y+3' } },
         { type: 'PATCH_METADATA', path: 'y', payload: {}, unset: ['rule'] },
       ],
     });
     assert.equal(run({ explain: 'y' }).explanation.value, 4);
+    assert.equal(run({ explain: 'z' }).explanation.value, 7);
     assert.deepEqual(await runNativeCommands(sequence, example, nativeFile, directory, 'stages'), replies);
     console.log(
       sequence.length +
