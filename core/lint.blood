@@ -134,6 +134,45 @@ priv fn lint_fields(mut report: LintReport, layout: Layout, symbols: Symbols, fi
     }
 }
 
+// Plain inputs need only name, uniqueness and precision checks. Fall back
+// to the normal decoder for diagnostics or any structural declaration.
+priv fn plain_lint_inputs(raw: std.json.Value) -> bool {
+    let .Object { keys, values } = raw else { return false }
+    if keys.len() > 100000 { return false }
+    let names = Set.new<str>()
+    for i in 0..keys.len() {
+        let .Object { keys: props, values: args } = values.get(i) else { return false }
+        if props.len() > 0 {
+            if props.len() != 1 || props.get(0) != "precision" { return false }
+            try { let _ = decode_numeric_mode(args.get(0), keys.get(i))? } catch {
+                SessionIssue { .. } => return false,
+            }
+        }
+        let key = keys.get(i)
+        if key.contains(".") || key.contains("[") { return false }
+        if !valid_declaration(key, false) || !names.insert(key.clone()) { return false }
+    }
+    true
+}
+
+// A cycle needs a computed or guarded field that another rule reads.
+// Keep the full compile for errors and concrete indices, where hypothetical
+// rows may bind differently from their template.
+priv fn needs_cycle_check(report: LintReport, layout: Layout) -> bool {
+    for issue in report.issues { if issue.severity == "error" { return true } }
+    for path in layout.fields.keys_view() { if path.contains("[") { return true } }
+    for rule in report.expressions {
+        if report.used.contains(rule.site.path) { return true }
+    }
+    for dep in report.used.items_view() {
+        if !dep.contains("[") { continue }
+        for i in 0..dep.len() {
+            if dep.byte(i) == '[' && row_end(dep, i) != i { return true }
+        }
+    }
+    false
+}
+
 priv fn lint_declarations(mut report: LintReport, request: std.json.Value) fails { SessionIssue } {
     let layout = empty_layout()
     let .Some(raw) = request.get_view("schema") else { fail invalid_field("") }
@@ -152,6 +191,7 @@ priv fn lint_declarations(mut report: LintReport, request: std.json.Value) fails
     if request.get_view("impure") is .Some(names) {
         for name in json_strings(names, "impure")? { let _ = report.impure.insert(name.clone()) }
     } else { let _ = report.impure.insert("TODAY") }
+    if plain_lint_inputs(raw) { return }
     let fields = decode_fields(raw, "", mut layout, 0)?
     layout.fields = move fields
     if needs_rows(layout) { initialize_rows(mut layout)? }
@@ -180,6 +220,7 @@ priv fn lint_declarations(mut report: LintReport, request: std.json.Value) fails
             message: "Computed field \"$path\" is not referenced by other rules"
         })
     }
+    if !needs_cycle_check(report, layout) { return }
     // Still look for independent feedback when a rule references a missing
     // field. A staged compile builds bindings without executing any formula.
     layout.unresolved = true

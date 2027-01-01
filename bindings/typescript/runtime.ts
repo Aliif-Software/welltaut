@@ -82,20 +82,16 @@ function createEngineRuntime() {
 export const WtEngine = /* @__PURE__ */ createEngineClass(/* @__PURE__ */ createEngineRuntime());
 export const DependencyGraph = /* @__PURE__ */ createGraphClass(runtime);
 export const lintSchema = /* @__PURE__ */ createLinter(runtime);
-// Keep optional tools out of engine-only bundles. A destructuring export
-// forces bundlers to evaluate the whole factory for possible getters.
+// Keep the property read inside a pure call so engine-only consumers can
+// eliminate the whole factory, including any potential property getters.
 const patterns = /* @__PURE__ */ createPatternTools(runtime);
-export const checkPattern = patterns.checkPattern;
-export const testPattern = patterns.testPattern;
+export const checkPattern = /* @__PURE__ */ (() => patterns.checkPattern)();
+export const testPattern = /* @__PURE__ */ (() => patterns.testPattern)();
 const migrations = /* @__PURE__ */ createMigrations(runtime);
-export const renamePath = migrations.renamePath;
-export const ensureDefault = migrations.ensureDefault;
-const expressions = /* @__PURE__ */ createExpressionTools(runtime);
-export const Parser = expressions.Parser;
-export const Evaluator = expressions.Evaluator;
-export const FunctionRegistry = expressions.FunctionRegistry;
-export const extractDependencies = expressions.extractDependencies;
-export const extractCalledFunctions = expressions.extractCalledFunctions;
+export const renamePath = /* @__PURE__ */ (() => migrations.renamePath)();
+export const ensureDefault = /* @__PURE__ */ (() => migrations.ensureDefault)();
+export const { Parser, Evaluator, FunctionRegistry, extractDependencies, extractCalledFunctions } =
+  /* @__PURE__ */ createExpressionTools(runtime);
 export const allBuiltins = /* @__PURE__ */ (() => {
   const registry = FunctionRegistry.createWithBuiltins();
   return Object.freeze(Object.values(FunctionName).map((name) => registry.get(name)!));

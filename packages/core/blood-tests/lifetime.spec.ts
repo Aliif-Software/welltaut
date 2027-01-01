@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 
 import type { Session } from '../../../bindings/typescript/protocol.mts';
-import { CommandType, WtEngine } from '../src';
+import { AsyncValidationService, CommandType, WtEngine, WtValidation } from '../src';
 
 const session = (engine: WtEngine) => (engine as unknown as { session: Session }).session;
 const write = (payload: number) => ({ type: CommandType.SetValue, path: 'x', payload }) as const;
@@ -46,6 +46,20 @@ it('replaces the complete declaration set on recompile', () => {
   expect(engine.getBlackboard().get('x')).toBeUndefined();
   expect(engine.getBlackboard().get('computed')).toBeUndefined();
   engine.destroy();
+});
+
+it('releases async validators without sending commands to a closed session', async () => {
+  const error = vi.fn();
+  const engine = new WtEngine({ logger: { error } });
+  engine.compile(schema);
+  const service = new AsyncValidationService(new WtValidation(engine));
+  const validator = vi.fn(async () => ({ path: 'x', valid: true }));
+  service.registerAsyncValidator('x', validator);
+  const pending = service.validateAsync('x', 1);
+  engine.destroy();
+  await pending;
+  expect(validator).not.toHaveBeenCalled();
+  expect(error).not.toHaveBeenCalled();
 });
 
 it('disposes once and invalidates every retained handle to engine state', () => {

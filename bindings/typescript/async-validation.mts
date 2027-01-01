@@ -318,6 +318,7 @@ export class AsyncValidationService {
     this.#assertWritable();
     const engine = this.#owner?.engine;
     if (engine?.isInTransaction()) return engine.stageEffect(() => this.destroy());
-    this.#close(true);
+    // The validation owner may dispose us from its own session close listener.
+    this.#close(!this.#session.closed);
   }
 }

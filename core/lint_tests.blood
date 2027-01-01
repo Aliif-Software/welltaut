@@ -71,3 +71,22 @@ test "flat and nested JSON Schema expansion produces one dependency per computed
         }
     }
 }
+
+test "plain input lint preserves declaration errors and option checks" {
+    let s = new_live_session()
+    let schema = "{\"qty\":{},\"cost\":{\"precision\":\"DECIMAL\"},\"id\":{\"precision\":\"STANDARD\"}}"
+    assert plain_lint_inputs(decode_request(schema)?)
+    assert execute_command(mut s, "{\"lint\":{\"schema\":${schema}}}")?.contains("\"issues\":[]")
+    assert execute_command(mut s, "{\"lint\":{\"schema\":${schema},\"options\":{\"defaultPrecision\":\"bad\"}}}")?.contains("INVALID_PRECISION")
+    assert execute_command(mut s, "{\"lint\":{\"schema\":{\"x\":{\"precision\":\"bad\"}}}}")?.contains("INVALID_PRECISION")
+    assert execute_command(mut s, "{\"lint\":{\"schema\":{\"__proto__\":{}}}}")?.contains("FORBIDDEN_PROTO_SEGMENT")
+    assert execute_command(mut s, "{\"lint\":{\"schema\":{\"x\":{},\"x\":{}}}}")?.contains("INVALID_PATH")
+}
+
+test "lint checks visibility edges and independent cycles alongside errors" {
+    let s = new_live_session()
+    let fields = "\"x\":{\"rule\":\"y\"},\"y\":{\"visibility\":{\"rule\":\"x > 0\",\"onHide\":\"omit\"}}"
+    assert execute_command(mut s, "{\"lint\":{\"schema\":{${fields}}}}")?.contains("CYCLE_DETECTED")
+    let report = execute_command(mut s, "{\"lint\":{\"schema\":{${fields},\"z\":{\"rule\":\"missing\"}}}}")?
+    assert report.contains("CYCLE_DETECTED") && report.contains("UNDEFINED_DEPENDENCY")
+}
