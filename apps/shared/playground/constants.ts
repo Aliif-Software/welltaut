@@ -2,11 +2,11 @@ import { TimeZone } from '@welltaut/core';
 import { publishConfig, version as coreVersion } from '@welltaut/core/package.json';
 
 const releaseTag = (publishConfig as { readonly tag?: string } | undefined)?.tag ?? 'latest';
-export const PLAYGROUND_VERSION_LABEL = releaseTag === 'blood' ? `${coreVersion} / 0.3.1` : `${coreVersion} / 0.0.1`;
+export const PLAYGROUND_VERSION_LABEL = releaseTag === 'blood' ? `${coreVersion} / 0.3.1` : `${coreVersion} / 0.0.2`;
 export const PLAYGROUND_VERSION_NOTE =
   releaseTag === 'blood'
     ? `Running Blood ${coreVersion}. Same rules and results as TypeScript 0.3.1.`
-    : `Running TypeScript ${coreVersion}. Same rules and results as Blood SDK 0.0.1.`;
+    : `Running TypeScript ${coreVersion}. Same rules and results as Blood SDK 0.0.2.`;
 
 export const PLAYGROUND_CLOCK_EPOCH_MS = Date.UTC(2026, 0, 15, 12, 0, 0);
 export const PLAYGROUND_TIME_ZONE = TimeZone.Utc;

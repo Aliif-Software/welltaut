@@ -10,9 +10,9 @@ Choose a language. Each guide starts with a complete program. At a unit price of
 
 | Guide                                                         | Package in this SDK                      | Runtime                    |
 | ------------------------------------------------------------- | ---------------------------------------- | -------------------------- |
-| [TypeScript and JavaScript](../bindings/typescript/README.md) | `npm/welltaut-core-0.0.1.tgz`            | WebAssembly                |
-| [Python](../bindings/python/README.md)                        | `python/welltaut-0.0.1-py3-none-any.whl` | Python 3.11+ with Wasmtime |
-| [.NET](../bindings/dotnet/README.md)                          | `nuget/WellTaut.0.0.1.nupkg`             | Packaged native library    |
+| [TypeScript and JavaScript](../bindings/typescript/README.md) | `npm/welltaut-core-0.0.2.tgz`            | WebAssembly                |
+| [Python](../bindings/python/README.md)                        | `python/welltaut-0.0.2-py3-none-any.whl` | Python 3.11+ with Wasmtime |
+| [.NET](../bindings/dotnet/README.md)                          | `nuget/WellTaut.0.0.2.nupkg`             | Packaged native library    |
 | [C](../bindings/c/README.md)                                  | `bindings/c` and `welltaut.native`       | C11 with json-c            |
 
 Check `runtimes` in `manifest.json` for your process architecture. The root `welltaut.native` matches `rid`. Other native libraries, when included, live in `native/<rid>/welltaut.native`. The archive name identifies the packaging host. The standalone `welltaut.wasm` works across platforms. See the [ABI guide](../docs/BLOOD-ABI.md) for direct JSON calls.
@@ -52,7 +52,7 @@ Python 3.11 or newer can run the same module without a JavaScript runtime or a n
 
 ```sh
 python3 -m venv .venv
-.venv/bin/python -m pip install python/welltaut-0.0.1-py3-none-any.whl
+.venv/bin/python -m pip install python/welltaut-0.0.2-py3-none-any.whl
 .venv/bin/python examples/blood/extensions.py
 .venv/bin/python examples/blood/wasmtime_host.py --calculate welltaut.wasm examples/blood/invoice.json
 .venv/bin/python examples/blood/wasmtime_host.py welltaut.wasm examples/blood/commands/*.json
@@ -88,7 +88,7 @@ The invoice calculation returns `89.96`. The eight session commands commit `43.7
 The `npm` directory contains the five versioned archives. Install the core archive alongside any adapters you use. The React and Angular packages require their usual framework peers. In a new project, for example, run the following command with an absolute path to the archive.
 
 ```sh
-npm install /path/to/sdk/npm/welltaut-core-0.0.1.tgz
+npm install /path/to/sdk/npm/welltaut-core-0.0.2.tgz
 ```
 
 Node loads `welltaut-scalar.wasm` for simple formulas, including exact decimal prices multiplied by integer quantities. Collections, repeating decimal quotients and custom precision policies load `welltaut.wasm` on demand. Keep both files beside the Node entry if copying it manually. The default browser entry embeds the compressed full engine and starts simple documents on a smaller scalar module. The optional `@welltaut/core/external` entry lets the application supply the full engine separately. The `workerd` export uses a static WASM import. The snapshot format is V2. The v1 suffix on the native entry points identifies the ABI.

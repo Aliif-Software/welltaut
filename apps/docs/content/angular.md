@@ -7,7 +7,7 @@ Give each form its own engine with `provideWtForm()`. The Angular adapter connec
 From an Angular 22 application, install Core and the adapter from the same SDK. Replace `/path/to/sdk` with the extracted directory.
 
 ```sh
-npm install /path/to/sdk/npm/welltaut-core-0.0.1.tgz /path/to/sdk/npm/welltaut-angular-0.0.1.tgz
+npm install /path/to/sdk/npm/welltaut-core-0.0.2.tgz /path/to/sdk/npm/welltaut-angular-0.0.2.tgz
 ```
 
 ## Provide the form

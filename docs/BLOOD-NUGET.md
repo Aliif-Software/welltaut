@@ -1,6 +1,6 @@
 # Releasing WellTaut on NuGet
 
-The `WellTaut` NuGet package follows the **SDK version, 0.0.1**. WellTaut 0.3.1 is the compatibility reference. The package supports .NET 10 (LTS) and .NET 11 (STS) applications and retains .NET 8 and 9 compatibility. It ships `net8.0` and `net9.0` assemblies. NuGet selects `net9.0` for both newer versions. See the [runtime verification table](../bindings/dotnet/README.md#supported-net-versions) for tested versions and platforms.
+The `WellTaut` NuGet package follows the **SDK version, 0.0.2**. WellTaut 0.3.1 is the compatibility reference. The package supports .NET 10 (LTS) and .NET 11 (STS) applications and retains .NET 8 and 9 compatibility. It ships `net8.0` and `net9.0` assemblies. NuGet selects `net9.0` for both newer versions. See the [runtime verification table](../bindings/dotnet/README.md#supported-net-versions) for tested versions and platforms.
 
 ## Verify a candidate
 
@@ -37,7 +37,7 @@ The full matrix ignores `WT_NATIVE_ASSETS`. The packer normalizes ZIP metadata b
 
 ## Configure a release
 
-Author signing is optional for `0.0.1`. NuGet.org applies its own repository signature on ingest, so most releases can use Trusted Publishing directly without a certificate or signing host.
+Author signing is optional for `0.0.2`. NuGet.org applies its own repository signature on ingest, so most releases can use Trusted Publishing directly without a certificate or signing host.
 
 1. Protect `main` and require review for changes to the workflow and release scripts. Create the `blood-nuget` GitHub environment with deployment restricted to that branch and required reviewers. Verify the exact commit and the six consumer results before approval.
 2. Configure [NuGet trusted publishing](https://learn.microsoft.com/en-us/nuget/nuget-org/trusted-publishing) for owner `Aliif-Software`, repository `welltaut`, workflow `blood-native.yml` and environment `blood-nuget`. Set repository variable `NUGET_USER` to the associated NuGet profile name. Confirm the package ID and version are available and the publisher has rights to them. Keep `BLOOD_NUGET_PUBLISH` unset until publication is intended.

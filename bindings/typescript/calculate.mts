@@ -25,14 +25,15 @@ function openModule(module: WebAssembly.Module, retire?: () => void) {
   const listeners = new Set<() => void>();
   const { wasm, retired } = instantiate<EngineExports>(module, () => {
     retire?.();
-    for (const listener of [...listeners]) {
+    const pending = Array.from(listeners);
+    listeners.clear();
+    for (const listener of pending) {
       try {
         listener();
       } catch (error) {
         console.error('Session retire listener failed', error);
       }
     }
-    listeners.clear();
   });
   for (const name of [
     'blood_alloc',

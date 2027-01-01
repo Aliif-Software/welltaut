@@ -2,7 +2,7 @@
 
 The [SDK workflow](../.github/workflows/blood-native.yml) builds and tests packages on `main`. Each destination requires a separate manual release.
 
-Use [the SDK version](../core/package.blood) (`0.0.1`), `sdk-v0.0.1` on GitHub and `blood` on npm. Reserve `v*` tags for the existing npm workflow.
+Use [the SDK version](../core/package.blood) (`0.0.2`), `sdk-v0.0.2` on GitHub and `blood` on npm. Reserve `v*` tags for the existing npm workflow.
 
 ## Verify a commit
 
@@ -22,7 +22,7 @@ gh workflow run blood-native.yml --ref main -f delivery=verify
 Set `RUN_ID` to the numeric ID of the **SDK verification** run. Use `inspect` to check the commit, CI results, artifact digest, file hashes, six runtimes and package metadata without registry credentials.
 
 ```sh
-VERSION=0.0.1
+VERSION=0.0.2
 gh run watch "$RUN_ID" --exit-status &&
   gh workflow run blood-native.yml --ref main \
     -f delivery=inspect -f run_id="$RUN_ID" -f version="$VERSION"
@@ -72,7 +72,7 @@ For the first wheel, add a [pending publisher](https://pypi.org/manage/account/p
 
 ### NuGet
 
-Follow [the NuGet release guide](BLOOD-NUGET.md#configure-a-release). Author signing is optional for `0.0.1` because NuGet.org applies its own repository signature on ingest. With `BLOOD_SIGNING_CERT_SHA256` unset, `publish-nuget` takes the verification run ID and uploads the tested package from `sdk-candidate`. When `BLOOD_SIGNING_CERT_SHA256` is set, run `delivery=sign` first on a dedicated Windows runner (or a cloud signer such as Azure Artifact Signing), then pass the signing run ID to `publish-nuget`. Note that `dotnet nuget sign` signs only the `.nupkg` archive, not the inner native binaries.
+Follow [the NuGet release guide](BLOOD-NUGET.md#configure-a-release). Author signing is optional for `0.0.2` because NuGet.org applies its own repository signature on ingest. With `BLOOD_SIGNING_CERT_SHA256` unset, `publish-nuget` takes the verification run ID and uploads the tested package from `sdk-candidate`. When `BLOOD_SIGNING_CERT_SHA256` is set, run `delivery=sign` first on a dedicated Windows runner (or a cloud signer such as Azure Artifact Signing), then pass the signing run ID to `publish-nuget`. Note that `dotnet nuget sign` signs only the `.nupkg` archive, not the inner native binaries.
 
 ## Deliver one destination at a time
 

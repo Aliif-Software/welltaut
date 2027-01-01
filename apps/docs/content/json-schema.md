@@ -7,7 +7,7 @@ If an API already accepts a closed JSON Schema record, compile it to field decla
 Install the package alongside the matching TypeScript Core. These paths point into the extracted SDK.
 
 ```sh
-npm install /path/to/sdk/npm/welltaut-core-0.0.1.tgz /path/to/sdk/npm/welltaut-json-schema-0.0.1.tgz
+npm install /path/to/sdk/npm/welltaut-core-0.0.2.tgz /path/to/sdk/npm/welltaut-json-schema-0.0.2.tgz
 ```
 
 ## Validate both boundaries

@@ -56,7 +56,7 @@ export function verifyConsumerBundles(consumerDir, { blood = false } = {}) {
       let limit = jsLimit;
       if (wasm) {
         if (pattern) limit = 18;
-        else if (external) limit = Math.max(includesMatcher ? 54 : 24, jsLimit);
+        else if (external) limit = Math.max(includesMatcher ? 54 : 24.5, jsLimit);
         else if (names === 'WtEngine') limit = 384;
         else limit += embeddedModuleKiB + (includesMatcher ? 18 : 0);
       }

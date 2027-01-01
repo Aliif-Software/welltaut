@@ -14,7 +14,7 @@ dependencies and parses expressions without `eval` or the `Function` constructor
 
 ## Try the cross-language SDK
 
-The `main` branch builds the **0.0.1 SDK preview** for WebAssembly and native hosts. The SDK uses local packages and implements the 0.3.1 behavior described below. Use the [build guide](./docs/BLOOD.md#build-and-verify-the-sdk) to create an archive.
+The `main` branch builds the **0.0.2 SDK preview** for WebAssembly and native hosts. The SDK uses local packages and implements the 0.3.1 behavior described below. Use the [build guide](./docs/BLOOD.md#build-and-verify-the-sdk) to create an archive.
 
 Start with the same invoice in [TypeScript](./bindings/typescript/README.md), [Python](./bindings/python/README.md), [.NET](./bindings/dotnet/README.md) or [C](./bindings/c/README.md). Each program calculates two units at 12.49, then changes the quantity to three. See the [SDK guide](./bindings/SDK.md) for extracted archives, the [ABI reference](./docs/BLOOD-ABI.md) for direct JSON calls, the [NuGet release guide](./docs/BLOOD-NUGET.md) for .NET packaging, and the [SDK release guide](./docs/BLOOD-RELEASE.md) for publishing steps.
 

@@ -51,12 +51,12 @@ describe('Site shell', () => {
       payload: {
         slug: 'overview',
         edition: '',
-        activeEdition: '0.0.1',
+        activeEdition: '0.0.2',
         previousEdition: '0.3.1',
         base: '/docs',
         archive: false,
         title: 'First calculation',
-        pageTitle: 'First calculation | WellTaut 0.0.1',
+        pageTitle: 'First calculation | WellTaut 0.0.2',
         description: 'Quick start guide.',
         canonical: 'https://welltaut.aliif.dev/docs',
         label: 'First calculation',
@@ -67,11 +67,11 @@ describe('Site shell', () => {
             items: [{ slug: 'overview', label: 'First calculation', href: '/docs' }],
           },
         ],
-        versions: [{ version: '0.0.1', label: 'SDK preview', href: '/docs/0.0.1', active: true }],
+        versions: [{ version: '0.0.2', label: 'SDK preview', href: '/docs/0.0.2', active: true }],
         prev: null,
         next: null,
         markdownHref: '/docs/markdown/overview.md',
-        permalink: '/docs/0.0.1',
+        permalink: '/docs/0.0.2',
         indexUrl: '/docs/assets/search-test.json',
         articleHtml: '<h1>First calculation</h1><h2 id="next-steps">Next steps</h2><p>Hello docs.</p>',
       },
@@ -87,7 +87,7 @@ describe('Site shell', () => {
       expect(screen.getByRole('navigation', { name: 'Primary navigation' })).toBeTruthy();
       expect(screen.getByRole('navigation', { name: 'Documentation' })).toBeTruthy();
       expect(screen.getByText('Hello docs.')).toBeTruthy();
-      expect(document.title).toBe('First calculation | WellTaut 0.0.1');
+      expect(document.title).toBe('First calculation | WellTaut 0.0.2');
       expect(document.head.querySelectorAll('link[rel="canonical"]').length).toBe(1);
       expect(document.head.querySelector('link[rel="canonical"]')?.getAttribute('href')).toBe(
         'https://welltaut.aliif.dev/docs',

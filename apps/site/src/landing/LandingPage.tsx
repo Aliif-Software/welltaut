@@ -24,19 +24,19 @@ const RUNTIME_SNIPPETS: readonly RuntimeSnippet[] = [
   {
     id: 'python',
     label: 'Python',
-    command: 'pip install welltaut==0.0.1',
+    command: 'pip install welltaut==0.0.2',
     note: 'Bundles the WebAssembly engine for Wasmtime on Python 3.11+.',
   },
   {
     id: 'dotnet',
     label: '.NET',
-    command: 'dotnet add package WellTaut --version 0.0.1',
+    command: 'dotnet add package WellTaut --version 0.0.2',
     note: 'Includes native libraries for Linux, macOS, and Windows (x64 and arm64).',
   },
   {
     id: 'c',
     label: 'C',
-    command: 'tar -xzf welltaut-sdk-0.0.1-linux-x64.tar.gz',
+    command: 'tar -xzf welltaut-sdk-0.0.2-linux-x64.tar.gz',
     note: 'Archive ships welltaut.h, all six native libraries, and C bindings linked with json-c.',
   },
 ];
@@ -114,7 +114,7 @@ export function LandingPage() {
       <section aria-label="Install SDK preview" className="border-t border-line pt-8">
         <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
           <div className="space-y-1.5">
-            <h2 className="text-base font-semibold text-foreground">Install the 0.0.1 SDK preview</h2>
+            <h2 className="text-base font-semibold text-foreground">Install the 0.0.2 SDK preview</h2>
             <p className="max-w-md text-xs leading-relaxed text-muted">{active.note}</p>
           </div>
           <div className="w-full max-w-xl space-y-2.5">

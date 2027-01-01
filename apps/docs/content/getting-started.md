@@ -1,6 +1,6 @@
 # Install WellTaut
 
-The 0.0.1 SDK preview contains local packages for TypeScript, Python, .NET and C. Start in the directory that contains `manifest.json`. For the npm release, use the [0.3.1 guide](/docs/0.3.1/getting-started).
+The 0.0.2 SDK preview contains local packages for TypeScript, Python, .NET and C. Start in the directory that contains `manifest.json`. For the npm release, use the [0.3.1 guide](/docs/0.3.1/getting-started).
 
 ## Get the SDK
 

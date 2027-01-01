@@ -50,9 +50,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   preserving wildcard vs partially indexed aggregate override semantics.
 - Hardened Blood `equal_values` (custom decimal policies), `standard_binary`
   (preserving `EVAL_NUMERIC_OVERFLOW`), decimal `SUM`/`SUM_IF` cancelling-sum
-  headroom, `validationView` with `query: null` in preview mode, `validate_candidate`
-  on computed decimal strings, custom validators on `Cell.Failed` fields, and
-  `checkpoint_layout` row key checks.
+  headroom, `validationView` with `query: null` in preview mode, custom
+  validators on `Cell.Failed` fields, and `checkpoint_layout` row key checks.
 - Fixed TypeScript Core `aggregateNumbers` sparse-hole handling and overflow
   ordering, unsafe-integer `causePaths`, `overrideDecimalShape` cycle detection,
   opaque async result merging, `validateFieldValue` visibility checks, and

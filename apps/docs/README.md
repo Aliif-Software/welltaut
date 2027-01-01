@@ -28,7 +28,7 @@ For a static build run `pnpm run docs:build`. The result is `apps/docs/dist/docs
 | Navigation order, editions or API chapter boundaries | [Page catalog](src/catalog.mjs)                                                                                                                                          |
 | Site layout, search and interaction                  | [HTML renderer](src/layout.mjs), [client](client), [styles](styles)                                                                                                      |
 
-The unversioned route and `/docs/0.0.1` describe the SDK preview. The version comes from [core/package.blood](../../core/package.blood). The seven earlier npm guides are preserved under [0.3.1](content/0.3.1). Each edition has its own search results. The chapter names in [API.md](../../API.md) and the setup and invoice headings in the package guides are build inputs. Update their selectors when renaming them.
+The unversioned route and `/docs/0.0.2` describe the SDK preview. The version comes from [core/package.blood](../../core/package.blood). The seven earlier npm guides are preserved under [0.3.1](content/0.3.1). Each edition has its own search results. The chapter names in [API.md](../../API.md) and the setup and invoice headings in the package guides are build inputs. Update their selectors when renaming them.
 
 ## Write a guide
 

@@ -50,7 +50,7 @@ run({}, (engine) => {
   engine.compile({ bad: { value: 1 } });
   engine.dispatch({ type: 'DELETE', path: 'bad' });
   assert.throws(() => engine.dispatch({ type: 'PATCH_METADATA', path: 'bad', payload: { precision: 'DECIMAL' } }), {
-    code: 'COMPILE_INVALID_METADATA',
+    code: 'WT_INVALID_COMMAND',
   });
 });
 const queuedErrors = [];

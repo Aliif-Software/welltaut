@@ -4,7 +4,7 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <IsAotCompatible>true</IsAotCompatible>
     <PackageId>WellTaut</PackageId>
-    <Version>0.0.1</Version>
+    <Version>0.0.2</Version>
     <Authors>Aliif Software (Waanfeetan LLC)</Authors>
     <PackageProjectUrl>https://github.com/aliif-software/welltaut</PackageProjectUrl>
     <RepositoryUrl>https://github.com/aliif-software/welltaut</RepositoryUrl>

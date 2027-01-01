@@ -12,7 +12,7 @@ From the extracted SDK, install the local package in a new directory. The exampl
 mkdir invoice
 cd invoice
 npm init -y
-npm install ../npm/welltaut-core-0.0.1.tgz
+npm install ../npm/welltaut-core-0.0.2.tgz
 ```
 
 ## Calculate an invoice
@@ -52,7 +52,7 @@ console.log(engine.explain('total').value); // '24.98'
 
 ## Choose a runtime
 
-The 0.0.1 preview implements the 0.3.1 API with a Blood engine compiled to WebAssembly. Node loads `welltaut-scalar.wasm` for simple formulas, including exact decimal prices multiplied by integer quantities. Collections, repeating decimal quotients and custom precision policies load `welltaut.wasm` on demand. Keep both files beside the Node entry if copying it manually. The default browser entry embeds the compressed full engine and starts simple documents on a smaller scalar module. The optional `@welltaut/core/external` entry lets the application supply the full engine separately. Engine calls stay synchronous. If you bundle server code, leave `@welltaut/core` external or select the `module` condition for the embedded build. In a browser, allow WebAssembly compilation in the page's content security policy.
+The 0.0.2 preview implements the 0.3.1 API with a Blood engine compiled to WebAssembly. Node loads `welltaut-scalar.wasm` for simple formulas, including exact decimal prices multiplied by integer quantities. Collections, repeating decimal quotients and custom precision policies load `welltaut.wasm` on demand. Keep both files beside the Node entry if copying it manually. The default browser entry embeds the compressed full engine and starts simple documents on a smaller scalar module. The optional `@welltaut/core/external` entry lets the application supply the full engine separately. Engine calls stay synchronous. If you bundle server code, leave `@welltaut/core` external or select the `module` condition for the embedded build. In a browser, allow WebAssembly compilation in the page's content security policy.
 
 The `workerd` export imports the precompiled module directly. Use `@welltaut/core/welltaut.wasm` for direct WebAssembly access. The JSON command ABI and V2 document snapshots have independent versions.
 

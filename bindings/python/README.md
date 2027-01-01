@@ -10,7 +10,7 @@ Run these commands from the extracted SDK. On Windows use `.venv\Scripts\python.
 
 ```sh
 python3 -m venv .venv
-.venv/bin/python -m pip install python/welltaut-0.0.1-py3-none-any.whl
+.venv/bin/python -m pip install python/welltaut-0.0.2-py3-none-any.whl
 ```
 
 ## Calculate an invoice

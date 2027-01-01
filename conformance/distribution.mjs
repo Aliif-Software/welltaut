@@ -276,7 +276,8 @@ for (const [mode, ext] of [
   assert.equal(conditions.node, './dist/index.' + ext);
   assert.equal(conditions.default, './dist/browser.' + ext);
   assert.equal(conditions.browser, conditions.default);
-  assert.equal(conditions.module, './dist/browser.' + ext);
+  if (mode === 'import') assert.equal(conditions.module, './dist/browser.mjs');
+  else assert.equal(conditions.module, undefined);
   const nodeBytes = await readFile(target('index.' + ext));
   assert.ok(isAscii(nodeBytes), 'Escape Unicode literals in the Node entry to keep source strings compact');
   const nodeSource = nodeBytes.toString('utf8');

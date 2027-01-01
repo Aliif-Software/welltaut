@@ -1,5 +1,6 @@
 import { captureAction, encodeAction } from './commands.mts';
 import type { ChangeSet, EngineOptions } from './engine-options.mjs';
+import { fieldNode, type Board } from './engine-view.mts';
 import type { Engine } from './engine.mjs';
 import { parseExpression } from './expressions.mts';
 import { immutable } from './immutable.mts';
@@ -14,6 +15,7 @@ export type InternalHost = LifecycleQueries & Pick<Lifecycle, 'adapters' | 'atta
 // Expose the narrow read and restore operations shared by history, validation and adapters.
 export function createInternalHost(
   engine: Engine,
+  board: Board,
   runtime: Pick<Runtime, 'createSession'>,
   lifecycle: Lifecycle,
   rows: RowIndex,
@@ -46,7 +48,12 @@ export function createInternalHost(
     getRawBlackboardNode: (path) => {
       const node = lifecycle.committedValue(path);
       // The published change already owns and deeply freezes this value.
-      return node ? Object.freeze(node) : engine.getBlackboard().get(path);
+      if (node) return Object.freeze(node);
+      if (engine.isCompiled() && (engine.isInTransaction() || engine.inPreview())) {
+        const response = engine.readSession.execute({ read: [path] });
+        return response.ok ? immutable(fieldNode(response, path)) : undefined;
+      }
+      return board.get(path);
     },
     isInPreview: () => engine.inPreview(),
     getReadonlySchema: () => (engine.isInTransaction() ? schema() : engine.getSchema()),

@@ -13,7 +13,7 @@ From the root of the extracted SDK, create a project and install from the local 
 ```sh
 dotnet new console -o Invoice
 cd Invoice
-dotnet add package WellTaut --version 0.0.1 --source ../nuget
+dotnet add package WellTaut --version 0.0.2 --source ../nuget
 ```
 
 ## Calculate an invoice
@@ -203,7 +203,7 @@ Disposing an explicit runtime stops new calls, waits for active native calls, cl
 
 ## Supported .NET versions
 
-WellTaut 0.0.1 supports **.NET 10 (LTS)** and **.NET 11 (STS)**. Existing .NET 8 and 9 applications remain compatible. [Microsoft support for .NET 8 and 9](https://dotnet.microsoft.com/en-us/platform/support/policy/dotnet-core) ended on November 10, 2026.
+WellTaut 0.0.2 supports **.NET 10 (LTS)** and **.NET 11 (STS)**. Existing .NET 8 and 9 applications remain compatible. [Microsoft support for .NET 8 and 9](https://dotnet.microsoft.com/en-us/platform/support/policy/dotnet-core) ended on November 10, 2026.
 
 | Application | Assembly selected by NuGet | Verified with the installed package |
 | ----------- | -------------------------- | ----------------------------------- |

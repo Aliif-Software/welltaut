@@ -54,6 +54,6 @@ describe('QuoteGraph', () => {
     expect(screen.getByRole('link', { name: 'Open the playground' }).getAttribute('href')).toBe('/playground');
     expect(screen.getByText('npm install @welltaut/core@blood')).toBeTruthy();
     fireEvent.click(screen.getByRole('tab', { name: 'Python' }));
-    expect(screen.getByText('pip install welltaut==0.0.1')).toBeTruthy();
+    expect(screen.getByText('pip install welltaut==0.0.2')).toBeTruthy();
   });
 });

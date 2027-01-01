@@ -1,6 +1,13 @@
 # WellTaut release notes
 
-## Unreleased
+## 0.0.2
+
+- Closes round 2 audit findings across Core, bindings, adapters, and apps.
+  Preserves decimal default normalization when adding rules, skips candidate
+  validation on hidden fields, deduplicates template-cycle diagnostics, fixes
+  signed `POWER` precision lint checks, and preserves retired pooled session
+  errors.
+- Restores `computed_candidate` handling for computed `DECIMAL` fields.
 
 - Blood SDK callbacks preserve row bindings, wildcard values and decimal
   precision. Only evaluated `TODAY()` calls request a date.

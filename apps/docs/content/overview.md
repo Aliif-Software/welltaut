@@ -8,7 +8,7 @@ WellTaut calculates fields from rules. In this invoice, `total` depends on `pric
 
 ## Run the invoice
 
-Choose a language and [install its package from the 0.0.1 SDK preview](./getting-started.md). Each program starts with two units, then changes the quantity to three.
+Choose a language and [install its package from the 0.0.2 SDK preview](./getting-started.md). Each program starts with two units, then changes the quantity to three.
 
 ```programs
 

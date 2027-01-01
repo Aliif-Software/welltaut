@@ -56,7 +56,7 @@ for (const [mode, ext] of [
     types: entry.types,
     'welltaut-external': external,
     browser: portable,
-    module: portable,
+    ...(mode === 'import' && { module: portable }),
     node: entry.default,
     default: portable,
   };

@@ -7,7 +7,7 @@ Use `WtForm` when you want the adapter to handle submission. For a custom editor
 From a React 18 or 19 application, install both packages from the same SDK. Replace `/path/to/sdk` with the extracted directory.
 
 ```sh
-npm install /path/to/sdk/npm/welltaut-core-0.0.1.tgz /path/to/sdk/npm/welltaut-react-0.0.1.tgz
+npm install /path/to/sdk/npm/welltaut-core-0.0.2.tgz /path/to/sdk/npm/welltaut-react-0.0.2.tgz
 ```
 
 ## Form setup

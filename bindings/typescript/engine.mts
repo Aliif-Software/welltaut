@@ -136,6 +136,7 @@ export class Engine {
     if (!this.#scalar) this.#ensureFull();
     this[internalHost] = createInternalHost(
       this,
+      this.#board,
       runtime,
       this.#events.lifecycle,
       this.#rowIndex,

@@ -568,7 +568,7 @@ describe('PlaygroundWorkspace integration', () => {
 
   it('shows clean Share Link styling, plain copy status, and version parity note', async () => {
     expect(PLAYGROUND_VERSION_LABEL).toContain('0.3.1');
-    expect(PLAYGROUND_VERSION_LABEL).toContain('0.0.1');
+    expect(PLAYGROUND_VERSION_LABEL).toContain('0.0.2');
     expect(PLAYGROUND_VERSION_NOTE).toContain('Same rules and results');
 
     const originalClipboard = navigator.clipboard;
