@@ -239,7 +239,12 @@ priv fn import_layout(prior: Layout, state: Snapshot, plan: ImportedRows) -> Dra
     let roots = plan.slots.keys()
     roots.sort_by { a, b => a.len().cmp(b.len()) }
     for root in roots {
-        if state.version == 1 && !reachable_collection(draft.layout, root) { continue }
+        if state.version == 1 {
+            if !reachable_collection(draft.layout, root) { continue }
+            if draft.layout.fields.get_view(root) is .Some(field) {
+                if field.template.is_none() { continue }
+            }
+        }
         if !owned_path(draft.layout, plan, root) && !owned_path(prior, plan, root) {
             if state.version == 2 { fail bad_request(root) }
             continue

@@ -21,6 +21,7 @@ priv struct Declaration {
     rule: Option<str> = .None
     template: Option<u64> = .None
     group: bool = false
+    has_group: bool = false
     precision: NumericMode = .Infer
     numeric: bool = false
     visibility: Option<VisibilityRule> = .None

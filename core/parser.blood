@@ -2,7 +2,7 @@ namespace welltaut
 
 priv fn conditional(mut p: Parser, depth: u64) -> u64 fails { ParseIssue } {
     guard_depth(p, depth)?
-    let test_id = binary(mut p, depth + 1, 0)?
+    let test_id = binary(mut p, depth + 1, 0.0)?
     if !take(mut p, '?') { return test_id }
     let yes = conditional(mut p, depth + 1)?
     if !take(mut p, ':') { fail issue(p, "Expected \":\" in ternary expression") }
@@ -45,7 +45,7 @@ priv fn precedence(op: str) -> u64 {
     }
 }
 
-priv fn binary(mut p: Parser, depth: u64, minimum: u64) -> u64 fails { ParseIssue } {
+priv fn binary(mut p: Parser, depth: u64, minimum: f64) -> u64 fails { ParseIssue } {
     guard_depth(p, depth)?
     let left = unary(mut p, depth + 1)?
     let comparison = false
@@ -56,7 +56,7 @@ priv fn binary(mut p: Parser, depth: u64, minimum: u64) -> u64 fails { ParseIssu
         if op.is_empty() { return left }
         let default_rank = precedence(op)
         let config = p.options.operators.lookup(op) ?? Operator {
-            precedence: default_rank
+            precedence: default_rank.to_f64()
             associativity: if default_rank == 2 { "none" } else { "left" }
         }
         let rank = config.precedence
@@ -66,7 +66,7 @@ priv fn binary(mut p: Parser, depth: u64, minimum: u64) -> u64 fails { ParseIssu
         comparison = config.associativity == "none"
         chain += 1
         guard_depth(p, depth + chain)?
-        let bound = if config.associativity == "right" { rank } else { rank + 1 }
+        let bound = if config.associativity == "right" { rank } else { rank + 1.0 }
         let right = binary(mut p, depth + 1, bound)?
         left = push_node(mut p, Node.Binary { op: move op, left, right })
     }
@@ -139,11 +139,12 @@ priv fn primary(mut p: Parser, depth: u64) -> u64 fails { ParseIssue } {
                 Value.Null => Node.Null,
                 Value.Array { .. } | Value.Packed { .. } | Value.Exact { .. } => fail issue(p, "Invalid keyword literal"),
                 Value.Boolean { value } => Node.Boolean { value },
-                Value.Number { value } => Node.Number { raw: "$value" },
+                Value.Number { value } => Node.NumericKeyword { value },
                 Value.Text { value } => Node.Text { value: value.clone() },
             }
             return push_node(mut p, move node)
         }
+        if p.options.identifiers_only { return push_node(mut p, Node.Identifier { name: move name }) }
         if name == "true" || name == "false" {
             return push_node(mut p, Node.Boolean { value: name == "true" })
         }
@@ -172,11 +173,11 @@ priv fn primary(mut p: Parser, depth: u64) -> u64 fails { ParseIssue } {
 
 test "operator scanning honors the longest enabled token and custom precedence" {
     let options = ParserOptions.new()
-    options.operators.insert("+", Operator { precedence: 5, associativity: "left" })
+    options.operators.insert("+", Operator { precedence: 5.0, associativity: "left" })
     let expr = parse_with_options("2 + 3 * 4", move options)?
     assert as_number(expr.evaluate(Map.new())?)? == 20.0
     let disabled = ParserOptions.new()
-    disabled.operators.insert(">=", Operator { precedence: 2, associativity: "disabled" })
+    disabled.operators.insert(">=", Operator { precedence: 2.0, associativity: "disabled" })
     let offset = try { let _ = parse_with_options("1 >= 2", move disabled)?; 0u64 } catch {
         ParseIssue { offset, .. } => offset,
     }

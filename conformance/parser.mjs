@@ -71,6 +71,7 @@ function postfix(n) {
     case 'Identifier':
       return ['id:' + n.name];
     case 'Literal':
+      if (n.raw === undefined && typeof n.value === 'number') return ['keyword:' + n.value];
       return [
         n.raw !== undefined
           ? 'number:' + n.raw
@@ -116,4 +117,31 @@ compareTargets(
       assert.deepEqual(result, expected[i], platform + ' ' + JSON.stringify(inputs[i]));
     console.log(platform + ' matched ' + inputs.length + ' parser cases');
   },
+);
+
+const custom = new Parser({
+  keywordLiterals: { dozen: 12.5 },
+  operators: { '*': { precedence: 0.5, associativity: 'left' } },
+});
+const source = 'x + dozen * z';
+const parsed = custom.parse(source);
+assert.ok(parsed.ok);
+compareTargets(
+  'parser',
+  Buffer.from(
+    JSON.stringify({
+      sources: [source],
+      keywords: [['dozen', 'number', '12.5']],
+      operators: [['*', '0.5', 'left']],
+      escapes: [],
+      depth: 100,
+    }),
+  ),
+  4096,
+  (platform, raw) =>
+    assert.deepEqual(
+      JSON.parse(raw),
+      [[...postfix(parsed.node), 'dependencies', ...extractDependencies(parsed.node)]],
+      platform,
+    ),
 );

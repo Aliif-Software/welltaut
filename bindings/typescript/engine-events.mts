@@ -66,7 +66,7 @@ export class EngineEvents {
       (fn, label) => this.deliver(fn, label),
     );
     this.clock = options.clock ?? Date.now;
-    this.logger = options.logger;
+    this.logger = options.logger ?? console;
     const invoke = (fn: () => void) => this.deliver(fn);
     const adapters = makePublisher?.(
       () => owner.inPreview(),

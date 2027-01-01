@@ -16,7 +16,10 @@ import { WtProtocolError } from './errors.mts';
 import { cloneData } from './immutable.mts';
 
 export type { FunctionArity };
-export type FunctionCallback = (args: Input[]) => Input | { ok: true; value: Input } | { ok: false; error: Diagnostic };
+export type FunctionCallback = (
+  args: Input[],
+  runtime?: EvaluationClock,
+) => Input | { ok: true; value: Input } | { ok: false; error: Diagnostic };
 
 export interface FunctionRegistration {
   name: string;
@@ -89,8 +92,15 @@ function normalize(output: ReturnType<FunctionCallback>): FunctionAnswer {
   let value: unknown = output;
   if (typeof output === 'object' && output !== null && !Array.isArray(output) && 'ok' in output) {
     if (output.ok === false) {
-      const { code, message, patternProblem } = output.error;
-      return { error: { code, message, ...(patternProblem !== undefined && { patternProblem }) } };
+      const { code, message, patternProblem, dependencyPath } = output.error;
+      return {
+        error: {
+          code,
+          message,
+          ...(dependencyPath !== undefined && { dependencyPath }),
+          ...(patternProblem !== undefined && { patternProblem }),
+        },
+      };
     }
     value = output.value;
   }
@@ -125,6 +135,14 @@ export function builtinIdentity(definition: { evaluate?: unknown }) {
       | string
       | undefined;
   }
+}
+export function registeredCallback(fn: FunctionCallback): FunctionCallback {
+  if (builtinIdentity({ evaluate: fn })) return fn;
+  return (args) => {
+    const value = fn(cloneData(args));
+    if (value && typeof value === 'object' && 'ok' in value) return value;
+    return { ok: true, value };
+  };
 }
 function describeFunction(definition: Definition) {
   if (definition.mode === 'lazy') return { ...definition.arity, lazy: true };
@@ -165,7 +183,10 @@ export class FunctionHost implements Session {
   get reserveSchema() {
     return this.#base.reserveSchema;
   }
-  readonly #extensions = new Map<string, Definition>();
+  readonly #extensions: Map<string, Definition>;
+  get closed() {
+    return this.#base.closed;
+  }
   #frozen = false;
   #calling = false;
 
@@ -184,6 +205,7 @@ export class FunctionHost implements Session {
 
   dateForEvaluation?: () => string | null;
   readonly #lazy?: LazyHandler;
+  readonly clock?: EvaluationClock;
   readonly #onError: (error: unknown) => void;
   constructor(
     base: Session,
@@ -191,7 +213,11 @@ export class FunctionHost implements Session {
     registry?: Registry,
     lazy?: LazyHandler,
     defaults?: RegistryView | (() => RegistryView),
+    extensions = new Map<string, Definition>(),
+    clock?: EvaluationClock,
   ) {
+    this.#extensions = extensions;
+    this.clock = clock;
     this.#lazy = lazy;
     this.#defaults = defaults;
     this.#registry = registry;
@@ -214,8 +240,20 @@ export class FunctionHost implements Session {
     if (!registry) return;
     for (const name of names) {
       const definition = registry.get(name);
-      if (!definition?.evaluate) continue;
-      if (builtinIdentity(definition) === name) continue;
+      if (!definition?.evaluate) {
+        if (builtins.has(name))
+          this.#extensions.set(name, {
+            name,
+            mode: 'lazy',
+            arity: { kind: 'variadic', min: 0 },
+            evaluate: () => ({
+              ok: false,
+              error: { code: 'EVAL_UNKNOWN_FUNCTION', message: 'Unknown function: ' + name },
+            }),
+          });
+        continue;
+      }
+      if (builtinIdentity(definition) === name && !(name === 'TODAY' && !this.#registry)) continue;
       this.#extensions.set(name, definition);
     }
   }
@@ -241,7 +279,13 @@ export class FunctionHost implements Session {
       throw new WtProtocolError('WT_DUPLICATE_FUNCTION', '', 'Function "' + name + '" is already registered');
     this.#extensions.set(
       name,
-      Object.freeze({ name, arity: Object.freeze({ ...arity }), mode: 'eager', evaluate, ...options }),
+      Object.freeze({
+        name,
+        arity: Object.freeze({ ...arity }),
+        mode: 'eager',
+        evaluate: registeredCallback(evaluate),
+        ...options,
+      }),
     );
   }
 
@@ -260,7 +304,9 @@ export class FunctionHost implements Session {
     if ('withFunctions' in command || !evaluates(command)) return this.#base.execute(command);
     const today = 'compile' in command ? undefined : this.dateForEvaluation?.();
     if (!this.#extensions.size && today === undefined) return this.#base.execute(command);
-    if (this.#calling)
+    // A targeted staged read can inspect settled inputs. It must never
+    // start another callback loop or replay the pending command.
+    if (this.#calling && !('stage' in command && 'read' in command.stage))
       throw new WtProtocolError('WT_INVALID_COMMAND', '', 'Cannot evaluate recursively from a host function');
     const functions = Object.fromEntries([...this.#extensions].map(([name, entry]) => [name, describeFunction(entry)]));
     const answers: Record<string, FunctionAnswer[]> = Object.create(null);
@@ -270,6 +316,8 @@ export class FunctionHost implements Session {
     for (;;) {
       const reply = this.#base.execute(request);
       if (!reply.ok || !('calls' in reply)) return reply as SessionResult<C>;
+      if (this.#calling)
+        throw new WtProtocolError('WT_INVALID_COMMAND', '', 'Cannot evaluate recursively from a host function');
       if (!reply.calls.length) throw new WtProtocolError('WT_INVALID_COMMAND');
       request.withFunctions.revision = reply.revision;
       this.#calling = true;
@@ -282,9 +330,9 @@ export class FunctionHost implements Session {
             if (definition.mode === 'lazy') {
               if (!lazy || !this.#lazy) throw new WtProtocolError('WT_INVALID_COMMAND', name);
               entries.push(normalize(this.#lazy(definition.evaluate, lazy)));
-            } else entries.push(normalize(definition.evaluate(args)));
+            } else entries.push(normalize(definition.evaluate(args, this.clock)));
           } catch (error) {
-            if (error instanceof WtProtocolError && error.details.reason === 'previewMutation') throw error;
+            if (error instanceof WtProtocolError && error.details?.reason === 'previewMutation') throw error;
             if (
               !(
                 'validate' in command ||
@@ -306,6 +354,5 @@ export class FunctionHost implements Session {
 
   dispose() {
     this.#base.dispose();
-    this.#extensions.clear();
   }
 }

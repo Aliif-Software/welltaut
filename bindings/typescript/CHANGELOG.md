@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Keeps host function reads consistent with staged edits and resolves functions introduced by metadata patches.
+- Fixes schema, expression, validation and plugin lifecycle differences from the TypeScript API. Legacy snapshots with stale collection keys on scalars can be exported and reimported.
+- Reports retired engine sessions as uncompiled and replaces retired lint sessions on the next call.
+
 - Adds `@welltaut/core/lazy` and `preloadEngine()` for browser bundlers with code splitting.
 - Reduces the default browser download by replacing the embedded WebAssembly decoder with a smaller JavaScript decoder. The first operation requiring the full engine may take longer.
 

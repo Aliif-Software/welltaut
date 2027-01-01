@@ -9,9 +9,17 @@ priv fn lazy_call(
     if next_answer(mut frame)? is .Some(value) { return value }
     let scope = std.json.object()
     let errors = std.json.object()
+    let decimals = std.json.object()
+    let dependencies = Set.new<str>()
+    if !frame.owner.is_empty() {
+        for node in expr.nodes {
+            if node is Node.Bound { path, .. } { let _ = dependencies.insert(path.clone()) }
+        }
+    }
     let aliases = row_scope(frame.owner)
     for i in 0..cells.len() {
         let path = cells.keys_view()[i]
+        if !frame.owner.is_empty() && !dependencies.contains(path) { continue }
         if path.contains("[*]") || path == "$$index" && !aliases.indices.is_empty() { continue }
         let cell = cells.values_view()[i]
         if cell is Cell.Missing || cell is Cell.Column { .. } { continue }
@@ -24,6 +32,7 @@ priv fn lazy_call(
                 continue
             },
         }
+        if value is Value.Exact { .. } { decimals.push(path, std.json.Value.Bool { value: true }) }
         scope.push(path, encode_result(value)?)
     }
     if !aliases.indices.is_empty() {
@@ -36,6 +45,7 @@ priv fn lazy_call(
     let lazy = std.json.object()
     lazy.push("nodes", syntax_nodes(expr))
     lazy.push("roots", std.json.Value.List { items: move ids })
+    lazy.push("decimals", decimals.finish())
     lazy.push("values", scope.finish())
     lazy.push("errors", errors.finish())
     let call = std.json.object()

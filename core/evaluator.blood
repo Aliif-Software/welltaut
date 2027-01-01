@@ -61,6 +61,7 @@ priv fn evaluate_node(expr: Expression, cells: Map<str, Cell>, omitted: Set<str>
         fail EvalIssue { code: "EVAL_TYPE_MISMATCH", message: "Cannot mix precision modes in this expression" }
     }
     match expr.nodes[id] {
+        Node.NumericKeyword { value } => numeric(value)?,
         Node.Number { raw } => {
             if runtime.decimal { return Value.Exact { value: parse_input_decimal(raw, runtime.policy)? } }
             parse_numeric(raw)?

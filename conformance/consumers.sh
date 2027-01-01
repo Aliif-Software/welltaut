@@ -3,6 +3,8 @@ set -eu
 cd "$(dirname "$0")/.."
 config="$PWD/conformance/consumer.config.mjs"
 node conformance/distribution.mjs
+node conformance/sdk-parity-audit.mjs --check --quiet
+node conformance/sdk-parity-audit.mjs --browser --check --quiet
 node conformance/scalar-tier.mjs
 node conformance/promotion.mjs
 node --expose-gc conformance/lifecycle.mjs

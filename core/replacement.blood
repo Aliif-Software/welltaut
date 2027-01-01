@@ -63,7 +63,7 @@ priv fn compile_replacement(move draft: Draft, source: Session, staged: bool) ->
     let changed = Vec.new<str>()
     let shifted = Vec.new<str>()
     for path in s.layout.fields.keys_view() {
-        if replacement_changed(source, s, path) { changed.push(path.clone()) }
+        if replacement_changed(source, s, path) || draft.recheck.contains(path) && !s.rules.contains(path) { changed.push(path.clone()) }
         else if draft.recheck.contains(path) || !same_positions(source, s, path) { shifted.push(path.clone()) }
         if s.rules.contains(path) && source.rules.contains(path) {
             if source.cells.lookup(path) is .Some(cell) { s.cells.insert(path.clone(), move cell) }

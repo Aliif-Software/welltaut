@@ -31,6 +31,8 @@ interface TransactionContext {
   limits: Limits;
   rows: RowListings;
   watchCalendar: () => void;
+  resolvePatch: (action: Extract<Action, { type: 'PATCH_METADATA' }>) => void;
+  callbacks: () => boolean;
   publish: (identity: TransactionIdentity, result: Updates, options?: CommitOptions) => ChangeSet;
 }
 
@@ -40,6 +42,8 @@ export class Transactions {
   readonly #events: EngineEvents;
   readonly #limits: Limits;
   readonly #rows: RowListings;
+  readonly #resolvePatch: TransactionContext['resolvePatch'];
+  readonly #callbacks: TransactionContext['callbacks'];
   readonly #watchCalendar: () => void;
   readonly #publish: TransactionContext['publish'];
   positionBindings = false;
@@ -48,6 +52,7 @@ export class Transactions {
   #projecting = false;
   #projectingValidation = false;
   #deriving = false;
+  #dispatchDepth = 0;
 
   constructor(owner: Engine, context: TransactionContext) {
     this.#owner = owner;
@@ -55,6 +60,8 @@ export class Transactions {
     this.#limits = context.limits;
     this.#rows = context.rows;
     this.#watchCalendar = context.watchCalendar;
+    this.#callbacks = context.callbacks;
+    this.#resolvePatch = context.resolvePatch;
     this.#publish = context.publish;
     this.#staged = stageReader(owner.session);
   }
@@ -239,6 +246,7 @@ export class Transactions {
   }
 
   #trackDate(command: Action) {
+    if (command.type === 'PATCH_METADATA') this.#resolvePatch(command);
     if (command.type === 'PATCH_METADATA' && usesCalendar({ [command.path]: command.payload })) this.#watchCalendar();
   }
 
@@ -272,10 +280,23 @@ export class Transactions {
     }
     // Other imperative dispatches have their own savepoint so a caught
     // rejection does not poison the outer callback's dispatcher.
-    if (this.#deriving) throw new WtProtocolError('REENTRANT_TRANSACTION');
+    if (this.#deriving && frame) {
+      if (++frame.derived > this.#limits.maxDerivedCommands)
+        throw new WtProtocolError('WT_MAX_DERIVED_COMMANDS_EXCEEDED');
+      if (this.#dispatchDepth >= this.#limits.maxDerivationPasses)
+        throw new WtProtocolError('MAX_DERIVATION_PASSES_EXCEEDED');
+      this.#dispatchDepth++;
+      this.#deriving = false;
+      try {
+        return this.batch((send) => send(command));
+      } finally {
+        this.#dispatchDepth--;
+        this.#deriving = true;
+      }
+    }
     if (frame) return this.batch((send) => send(command));
     const moving = this.#events.lifecycle.recordMoves && plainRecord(command) && command.type === 'MOVE_ITEM';
-    if (this.#events.plugins.derives || this.#events.trace || (moving && this.positionBindings))
+    if (this.#callbacks() || this.#events.plugins.derives || this.#events.trace || (moving && this.positionBindings))
       return this.batch((send) => send(command));
 
     // A single captured action is also its wire command unless a metadata
@@ -295,7 +316,13 @@ export class Transactions {
     const captureMoves =
       this.#events.lifecycle.recordMoves && commands.some((cmd) => plainRecord(cmd) && cmd.type === 'MOVE_ITEM');
     const singleMove = captureMoves && commands.length === 1 && !this.positionBindings;
-    if (this.#frame || this.#events.plugins.derives || this.#events.trace || (captureMoves && !singleMove))
+    if (
+      this.#frame ||
+      this.#callbacks() ||
+      this.#events.plugins.derives ||
+      this.#events.trace ||
+      (captureMoves && !singleMove)
+    )
       return this.batch((send) => {
         for (const command of commands) send(command);
       });
@@ -327,10 +354,10 @@ export class Transactions {
     if (!Array.isArray(commands)) throw new WtProtocolError('WT_INVALID_COMMAND');
     this.#assertCanPreview();
     if (this.#events.plugins.derives) return this.withPreview(commands, (_, change) => change);
-    return this.#events.change(
-      this.#events.start(true),
-      writeRequest(this.#owner.session, { preview: commands.map(captureAction).map(encodeAction) }),
-    );
+    const identity = this.#events.start(true);
+    const actions = commands.map(captureAction);
+    for (const action of actions) this.#trackDate(action);
+    return this.#events.change(identity, writeRequest(this.#owner.session, { preview: actions.map(encodeAction) }));
   }
   #assertCanPreview() {
     this.#owner.assertCompiled();

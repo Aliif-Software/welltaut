@@ -13,6 +13,10 @@ priv fn integer_value(index: u64) -> std.json.Value {
 priv fn syntax_node(node: Node) -> std.json.Value {
     let record = std.json.object()
     let kind = match node {
+        Node.NumericKeyword { value } => {
+            record.push("value", std.json.Value.from_f64(value))
+            "Literal"
+        },
         Node.Number { raw } => {
             record.push("raw", string_value(raw))
             "Number"
@@ -89,6 +93,7 @@ priv fn syntax_nodes(expr: Expression) -> std.json.Value {
 priv fn syntax_options(request: std.json.Value) -> ParserOptions fails { SessionIssue } {
     let options = ParserOptions.new()
     let .Some(v) = request.get_view("syntax") else { return options }
+    if v.get_view("identifiersOnly") is .Some(flag) { options.identifiers_only = flag.as_bool() ?? false }
     if v.get_view("maxDepth") is .Some(raw) {
         let .Some(depth) = raw.as_u64() else { fail bad_request("maxDepth") }
         if depth == 0 || depth > 512 { fail bad_request("maxDepth") }
@@ -115,12 +120,12 @@ priv fn syntax_options(request: std.json.Value) -> ParserOptions fails { Session
             let name = keys.get(i).clone()
             let spec = values.get(i)
             if spec is std.json.Value.Null {
-                options.operators.insert(name.clone(), Operator { precedence: 0, associativity: "disabled" })
+                options.operators.insert(name.clone(), Operator { precedence: 0.0, associativity: "disabled" })
                 continue
             }
             let .Some(number) = spec.get_view("precedence") else { fail bad_request(name) }
-            let .Some(rank) = number.as_u64() else { fail bad_request(name) }
-            if rank > 9007199254740991 { fail bad_request(name) }
+            let .Some(rank) = number.as_f64() else { fail bad_request(name) }
+            if !rank.is_finite() || rank > 9007199254740991.0 { fail bad_request(name) }
             let assoc = scope_text(spec, "associativity")?
             if assoc != "none" && assoc != "left" && assoc != "right" { fail bad_request(name) }
             options.operators.insert(name.clone(), Operator { precedence: rank, associativity: move assoc })
@@ -175,6 +180,8 @@ priv fn context_cells(request: std.json.Value, runtime: Runtime) -> Map<str, Cel
             let raw = values.get(i)
             if cells.contains(path) { fail bad_request(path) }
             let issue = EvalIssue { code: scope_text(raw, "code")?, message: scope_text(raw, "message")? }
+            if raw.get_view("path") is .Some(origin) { issue.origin = origin.as_str() ?? "" }
+            if raw.get_view("dependencyChain") is .Some(chain) { issue.chain = json_strings(chain, path)? }
             cells.insert(path.clone(), Cell.Failed { issue: move issue })
         }
     }
@@ -232,6 +239,12 @@ priv fn expression_result(live: LiveSession, path: str, expr: Expression, cells:
             let error = std.json.object()
             error.push("code", string_value(issue.code))
             error.push("message", string_value(issue.message))
+            if !issue.origin.is_empty() { error.push("path", string_value(issue.origin)) }
+            if !issue.chain.is_empty() {
+                let chain = std.buf.new<std.json.Value>()
+                for item in issue.chain { chain.push(string_value(item)) }
+                error.push("dependencyChain", std.json.Value.List { items: move chain })
+            }
             if !issue.dependency.is_empty() { error.push("dependencyPath", string_value(issue.dependency)) }
             if !issue.pattern.is_empty() { error.push("patternProblem", string_value(issue.pattern)) }
             result.push("error", error.finish())

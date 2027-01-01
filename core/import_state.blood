@@ -152,7 +152,8 @@ priv fn import_state(mut live: LiveSession, request: std.json.Value, checkpoint:
             return reply
         }
     }
-    let candidate = compile_draft(move draft, live.engine)?
+    let candidate = if checkpoint { compile_draft(move draft, live.engine)? }
+        else { compile_replacement(move draft, live.engine, false)? }
     let reply = publish_candidate(mut live, move candidate, false)?
     // Import starts a new validation generation even for a value-identical snapshot.
     clear_evidence(mut live.engine)

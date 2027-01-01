@@ -210,7 +210,9 @@ export type FunctionArity =
   | { readonly kind: 'range'; readonly min: number; readonly max: number }
   | { readonly kind: 'variadic'; readonly min: number };
 
-export type FunctionAnswer = { value: Input } | { error: Pick<Diagnostic, 'code' | 'message' | 'patternProblem'> };
+export type FunctionAnswer =
+  | { value: Input }
+  | { error: Pick<Diagnostic, 'code' | 'message' | 'patternProblem' | 'dependencyPath'> };
 export interface Invocation {
   scope: string;
   name: string;
@@ -420,6 +422,7 @@ export type SessionResult<C extends Command | FunctionCommand = Command> =
   | (Revision & (C extends FunctionCommand ? FunctionReply<C> : Reply<C>));
 
 export interface Session {
+  readonly closed?: boolean;
   reserveSchema?(fields: number, rules: number): void;
   execute<C extends Command | FunctionCommand>(command: C): SessionResult<C>;
   /** Called after a committed revision, or with null when this session closes. */

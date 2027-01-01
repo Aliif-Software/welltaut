@@ -2,7 +2,7 @@ import type { Calculation, Runtime, Schema, SchemaLintResult } from './calculate
 import { WtProtocolError } from './errors.mts';
 import { builtinIdentity } from './functions.mts';
 import { request } from './request.mts';
-import { checkSchemaDepth } from './schema-input.mts';
+import { prepareSchema } from './schema-input.mts';
 
 interface RegistryView {
   get(name: string): { mode?: string; pure?: boolean; evaluate: unknown } | undefined;
@@ -16,8 +16,11 @@ export function createLinter(runtime: Pick<Runtime, 'createSession'>) {
   let shared: ReturnType<Runtime['createSession']> | undefined;
   let inUse = false;
   return function lintSchema(schema: Schema, { registry, ...options }: LintOptions = {}): SchemaLintResult {
+    const issues: SchemaLintResult['issues'] = [];
+    const finish = (lint: SchemaLintResult) =>
+      issues.length ? { ok: false, issues: [...issues, ...lint.issues] } : lint;
     try {
-      checkSchemaDepth(schema);
+      schema = prepareSchema(schema, undefined, issues).schema;
     } catch (error) {
       if (!(error instanceof WtProtocolError)) throw error;
       return {
@@ -36,9 +39,13 @@ export function createLinter(runtime: Pick<Runtime, 'createSession'>) {
     if (pooled) inUse = true;
     let session;
     try {
+      if (pooled && shared?.closed) {
+        shared.dispose();
+        shared = undefined;
+      }
       session = pooled ? (shared ??= runtime.createSession()) : runtime.createSession();
       const result = request(session, { lint: { schema, options } });
-      if (!registry || !result.functionNames.length) return result.lint;
+      if (!registry || !result.functionNames.length) return finish(result.lint);
       const custom: string[] = [];
       const matchers: string[] = [];
       const impure: string[] = [];
@@ -49,7 +56,7 @@ export function createLinter(runtime: Pick<Runtime, 'createSession'>) {
         if (builtin !== name) custom.push(name);
         if (builtin === 'MATCH' && definition?.mode !== 'lazy') matchers.push(name);
       }
-      return request(session, { lint: { schema, options, custom, matchers, impure } }).lint;
+      return finish(request(session, { lint: { schema, options, custom, matchers, impure } }).lint);
     } catch (error) {
       if (pooled && session === shared) {
         shared = undefined;

@@ -3,6 +3,7 @@ namespace welltaut
 // Children precede their parents. Node IDs are local to one expression.
 pub enum Node {
     Number { raw: str }
+    NumericKeyword { value: f64 }
     Text { value: str }
     Boolean { value: bool }
     Null
@@ -46,11 +47,12 @@ pub struct ParserOptions {
     keywords: Map<str, Value>
     escapes: Map<str, str>
     operators: Map<str, Operator>
+    identifiers_only: bool = false
     max_depth: u64
 }
 
 pub struct Operator {
-    precedence: u64
+    precedence: f64
     associativity: str
 }
 

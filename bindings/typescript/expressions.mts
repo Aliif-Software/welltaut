@@ -3,6 +3,7 @@ import { WtProtocolError } from './errors.mts';
 import {
   FunctionHost,
   builtinDefinitions,
+  registeredCallback,
   type RegistryView,
   type Definition,
   type FunctionCallback,
@@ -46,7 +47,10 @@ const utc: EvaluationClock = {
   timeZone: 'UTC',
   formatDate: utcDay,
 };
-const parsed = new WeakMap<ASTNode, { request: SyntaxRequest; dependencies: string[]; functions: string[] }>();
+const parsed = new WeakMap<
+  ASTNode,
+  { request: SyntaxRequest; fingerprint: string; dependencies: string[]; functions: string[] }
+>();
 const builtin = Symbol.for('welltaut.builtin.v1');
 
 function parse(runtime: Host, request: SyntaxRequest): ParseResult {
@@ -56,7 +60,12 @@ function parse(runtime: Host, request: SyntaxRequest): ParseResult {
     if (!reply.ok) throw new WtProtocolError(reply.code, reply.path);
     if ('error' in reply) return { ok: false, error: reply.error };
     const node = restoreSyntax(reply.nodes)[reply.root]!;
-    parsed.set(node, { request, dependencies: reply.dependencies, functions: reply.functions });
+    parsed.set(node, {
+      request,
+      fingerprint: JSON.stringify(node),
+      dependencies: reply.dependencies,
+      functions: reply.functions,
+    });
     return { ok: true, node };
   } finally {
     session.dispose();
@@ -65,8 +74,19 @@ function parse(runtime: Host, request: SyntaxRequest): ParseResult {
 
 function prepare(runtime: Host, node: ASTNode) {
   const known = parsed.get(node);
-  if (known) return known;
-  const result = parse(runtime, { source: expressionSource(node) });
+  const fingerprint = JSON.stringify(node);
+  if (known && known.fingerprint === fingerprint) return known;
+  // A copied tree can use true, false and null as ordinary identifiers.
+  // Give literal nodes private spellings that cannot shadow names in this tree.
+  let prefix = 'wtLiteral';
+  while (fingerprint.includes(prefix)) prefix += '_';
+  const keywordLiterals: Record<string, boolean | null> = {};
+  const source = expressionSource(node, (value) => {
+    const key = prefix + String(value);
+    keywordLiterals[key] = value;
+    return key;
+  });
+  const result = parse(runtime, { source, syntax: { maxDepth: 512, identifiersOnly: true, keywordLiterals } });
   if (!result.ok) throw new WtProtocolError('COMPILE_INVALID_SYNTAX', '', result.error.message);
   return parsed.get(result.node)!;
 }
@@ -100,7 +120,7 @@ function precisionTable(
   context: NumericPrecisionContext | undefined,
   dependencies: string[],
 ): EvaluationRequest['precision'] {
-  if (!context) return;
+  if (!context || !dependencies.length) return;
   const { policy } = context;
   const builtin =
     Object.hasOwn(policy, Symbol.for('welltaut.precisionPolicy.v1')) &&
@@ -141,22 +161,17 @@ function evaluate(
     runtime.createSession(),
     () => {},
     undefined,
-    (fn, args) => invokeLazy(runtime, registry, fn, args, clock, decimal),
+    (fn, args) => invokeLazy(runtime, registry, fn, args, clock, decimal, precisionContext),
+    undefined,
+    undefined,
+    clock,
   );
   try {
     host.resolve(functions, registry);
-    let today: string | null = null;
-    if (functions.includes('TODAY')) {
-      try {
-        const date = clock.formatDate(clock.clock());
-        if (date.length === 10) today = date;
-      } catch {
-        /* An invalid host clock is an evaluation error in TODAY. */
-      }
-    }
+
     const precision = precisionTable(precisionContext, input.dependencies);
     const reply = host.execute({
-      evaluate: { ...request, ...inputs(scope), ...(precision && { precision }), today, ...(decimal && { decimal }) },
+      evaluate: { ...request, ...inputs(scope), ...(precision && { precision }), ...(decimal && { decimal }) },
     });
     return reply.ok ? reply.result : { ok: false, error: { code: reply.code, message: reply.message ?? reply.code } };
   } finally {
@@ -171,13 +186,15 @@ export function invokeLazy(
   args: LazyArguments,
   clock: EvaluationClock,
   decimal?: DecimalOptions,
+  precision?: NumericPrecisionContext,
 ) {
   const scope: Record<string, EvaluationScope[string]> = Object.create(null);
-  for (const [path, value] of Object.entries(args.values)) scope[path] = { kind: 'value', value };
+  for (const [path, value] of Object.entries(args.values))
+    scope[path] = { kind: 'value', value, ...(args.decimals?.[path] && { decimal: args.decimals[path] }) };
   for (const [path, error] of Object.entries(args.errors)) scope[path] = { kind: 'error', error };
   const nodes = restoreSyntax(args.nodes);
   const evaluateIn = (node: ASTNode, context: EvaluationScope) =>
-    evaluate(runtime, registry, node, context, clock, decimal);
+    evaluate(runtime, registry, node, context, clock, decimal, precision);
   return fn(
     args.roots.map((id) => nodes[id]!),
     { scope, runtime: clock, evaluateIn, evaluate: (node) => evaluateIn(node, scope) },
@@ -189,9 +206,10 @@ export function createExpressionTools(runtime: Host) {
     readonly #options: ParserOptions;
     constructor(options: ParserOptions = {}) {
       const depth = options.maxDepth ?? 100;
-      if (!Number.isInteger(depth) || depth < 1 || depth > 512)
-        throw new WtProtocolError('COMPILE_INVALID_METADATA', 'maxDepth');
+      if (!Number.isInteger(depth) || depth < 1) throw new WtProtocolError('COMPILE_INVALID_METADATA', 'maxDepth');
       this.#options = cloneData(options);
+      // Cap actual recursion at the portable stack limit.
+      this.#options.maxDepth = Math.min(depth, 512);
       if (this.#options.operators)
         this.#options.operators = Object.fromEntries(
           Object.entries(this.#options.operators).map(([name, op]) => [name, op ?? null]),
@@ -251,37 +269,60 @@ export function createExpressionTools(runtime: Host) {
       this.#entries.set(def.name, Object.freeze({ ...def, arity: Object.freeze({ ...def.arity }) }));
     }
     registerFunction(name: string, arity: FunctionArity, fn: FunctionCallback, options?: { pure?: boolean }) {
-      const wrapped: FunctionCallback = (args) => {
-        const value = fn(cloneData(args));
-        if (value && typeof value === 'object' && 'ok' in value) return value;
-        return { ok: true, value };
-      };
-      this.register({ name, arity, mode: 'eager', evaluate: Object.hasOwn(fn, builtin) ? fn : wrapped, ...options });
+      this.register({ name, arity, mode: 'eager', evaluate: registeredCallback(fn), ...options });
     }
     static createWithBuiltins() {
       const registry = new FunctionRegistry();
       for (const definition of builtinDefinitions().values()) {
         const { name } = definition;
         if (definition.mode === 'lazy') {
-          const fn: LazyCallback = (args, context) =>
-            evaluate(
+          const fn: LazyCallback = (args, context) => {
+            if (name === 'IF') {
+              const test = context.evaluate(args[0]!);
+              if (!test.ok) return test;
+              if (typeof test.value !== 'boolean')
+                return {
+                  ok: false,
+                  error: {
+                    code: 'EVAL_TYPE_MISMATCH',
+                    message: 'IF expected boolean condition, got ' + typeof test.value,
+                  },
+                };
+              return context.evaluate(args[test.value ? 1 : 2]!);
+            }
+            return evaluate(
               runtime,
               undefined,
               { type: 'CallExpression', callee: name, args: [...args] },
               context.scope,
               context.runtime,
             );
+          };
           Object.defineProperty(fn, builtin, { value: name });
           registry.register({ ...definition, evaluate: fn });
         } else {
-          const fn: FunctionCallback = (args) => {
+          const fn: FunctionCallback = (args, clock = utc) => {
+            if (name === 'TODAY') {
+              const epoch = clock.clock();
+              if (Number.isFinite(new Date(epoch).getTime())) {
+                try {
+                  return { ok: true, value: clock.formatDate(epoch) };
+                } catch {
+                  /* Invalid host time zone. */
+                }
+              }
+              return {
+                ok: false,
+                error: { code: 'EVAL_INVALID_ARGUMENT', message: 'TODAY received an invalid timestamp from clock' },
+              };
+            }
             const scope: Record<string, EvaluationScope[string]> = Object.create(null);
             const nodes = args.map((value, index) => {
               const name = 'arg' + index;
               scope[name] = { kind: 'value', value };
               return { type: 'Identifier' as const, name };
             });
-            return evaluate(runtime, undefined, { type: 'CallExpression', callee: name, args: nodes }, scope, utc);
+            return evaluate(runtime, undefined, { type: 'CallExpression', callee: name, args: nodes }, scope, clock);
           };
           Object.defineProperty(fn, builtin, { value: name });
           registry.register({ ...definition, evaluate: fn });

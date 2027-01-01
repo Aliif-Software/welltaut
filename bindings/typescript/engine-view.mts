@@ -36,7 +36,7 @@ export class Board {
     return this.get(path) !== undefined;
   }
   snapshot(): Record<string, ValueNode> {
-    if (!this.#engine.isCompiled()) return {};
+    if (!this.#engine.isCompiled()) return Object.freeze({});
     const fields = request(this.#engine.session, { read: null });
     return immutable(
       Object.fromEntries(

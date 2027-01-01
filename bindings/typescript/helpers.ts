@@ -5,7 +5,7 @@ export * from '../../packages/core/src/precision';
 export { InMemoryBlackboard } from '../../packages/core/src/core/blackboard';
 export { TransactionCoordinator } from '../../packages/core/src/core/transaction';
 export { applyMigrations, migrateLegacyDecimalState } from '../../packages/core/src/core/migration';
-export { WtProtocolError } from './errors.mts';
+export { WtProtocolError } from '../../packages/core/src/core/errors';
 export {
   WtValidation,
   EngineHistory,

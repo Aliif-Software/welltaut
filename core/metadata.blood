@@ -11,6 +11,7 @@ priv fn reset_fields(mut draft: Draft, path: str, subtree: bool, erase: bool) fa
         if name != path && (!subtree || !under_root(name, path)) { continue }
         let field = draft.layout.fields.values_view()[i]
         if field.group || field.template.is_some() || field.rule.is_some() { continue }
+        let _ = draft.recheck.insert(name.clone())
         if !erase {
             if field.initial is .Some(initial) {
                 let value = normalize_input(name, initial.clone(), decimal_input(draft.layout, field), draft.layout.decimal, "WT_INVALID_COMMAND")?

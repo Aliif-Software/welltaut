@@ -10,6 +10,7 @@ export interface OperatorConfig {
 }
 export interface ParserOptions {
   maxDepth?: number;
+  identifiersOnly?: boolean;
   keywordLiterals?: Readonly<Record<string, string | boolean | number | null>>;
   stringEscapes?: Readonly<Record<string, string>>;
   operators?: Partial<Record<BinaryOperator, OperatorConfig | null>>;
@@ -55,6 +56,7 @@ export type ParseResult = { ok: false; error: ParseError } | { ok: true; node: A
 export interface LazyArguments {
   nodes: SyntaxNode[];
   roots: number[];
+  decimals?: Record<string, DecimalShape>;
   values: Record<string, Input>;
   errors: Record<string, Diagnostic>;
 }
@@ -106,35 +108,31 @@ const operators = new Set(['+', '-', '*', '/', '>', '<', '>=', '<=', '==', '!=',
 
 // A manually assembled node has no original source. Emit explicit grouping
 // and preserve the raw decimal lexeme when one is available.
-export function expressionSource(node: ASTNode): string {
+export function expressionSource(node: ASTNode, keyword?: (value: boolean | null) => string): string {
+  const emit = (child: ASTNode) => expressionSource(child, keyword);
   switch (node.type) {
     case 'Literal':
-      return node.raw ?? JSON.stringify(node.value);
+      if (typeof node.value === 'string') return '"' + node.value.replace(/["\\]/g, '\\$&') + '"';
+      if (typeof node.value === 'number')
+        return node.raw && Number(node.raw) === node.value ? node.raw : String(node.value);
+      return keyword ? keyword(node.value) : String(node.value);
     case 'Identifier':
       return node.name;
     case 'UnaryExpression':
-      return '(' + node.operator + expressionSource(node.argument) + ')';
+      return '(' + node.operator + emit(node.argument) + ')';
     case 'BinaryExpression':
       if (!operators.has(node.operator)) throw new TypeError('Unknown operator: ' + node.operator);
-      return '(' + expressionSource(node.left) + ' ' + node.operator + ' ' + expressionSource(node.right) + ')';
+      return '(' + emit(node.left) + ' ' + node.operator + ' ' + emit(node.right) + ')';
     case 'ConditionalExpression':
-      return (
-        '(' +
-        expressionSource(node.test) +
-        '?' +
-        expressionSource(node.consequent) +
-        ':' +
-        expressionSource(node.alternate) +
-        ')'
-      );
+      return '(' + emit(node.test) + '?' + emit(node.consequent) + ':' + emit(node.alternate) + ')';
     case 'CallExpression':
-      return node.callee + '(' + node.args.map(expressionSource).join(',') + ')';
+      return node.callee + '(' + node.args.map(emit).join(',') + ')';
     case 'IndexExpression':
-      return expressionSource(node.object) + '[' + node.index + ']';
+      return emit(node.object) + '[' + node.index + ']';
     case 'MemberExpression':
-      return expressionSource(node.object) + '.' + node.property;
+      return emit(node.object) + '.' + node.property;
     case 'WildcardExpression':
-      return expressionSource(node.object) + '[*]';
+      return emit(node.object) + '[*]';
     default:
       throw new TypeError('Unknown AST node type');
   }

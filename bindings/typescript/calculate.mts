@@ -116,6 +116,7 @@ export function createRuntime(
       (update) => {
         setRevision = update;
       },
+      retired,
     );
     session.reserveSchema = reserveSchema;
     if (compact)
@@ -160,6 +161,7 @@ function transportSession(
   release: () => void,
   direct?: (command: Command | FunctionCommand) => SessionResult | undefined,
   attachRevision?: (update: (next: number) => void) => void,
+  retired?: () => boolean,
 ): Session {
   let disposed = false;
   let revision = 0;
@@ -189,6 +191,9 @@ function transportSession(
     release();
   }
   return {
+    get closed() {
+      return disposed || !!retired?.();
+    },
     onRevision(listener) {
       if (disposed) throw new Error('Session is disposed');
       observers.add(listener);

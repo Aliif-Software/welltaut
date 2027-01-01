@@ -67,8 +67,15 @@ priv fn lint_expression(mut report: LintReport, layout: Layout, symbols: Symbols
             }
         }
     }
+    if has_call(expr) {
+        try { check_patterns(expr, path, report.definitions)? } catch {
+            SessionIssue { message, reason, .. } => {
+                let problem = if reason == "unsupported" || reason == "syntax" { "PATTERN_INVALID" } else { "PATTERN_LIMIT" }
+                lint_error(mut report, path, problem, message)
+            },
+        }
+    }
     let deps = try {
-        if has_call(expr) { check_patterns(expr, path, report.definitions)? }
         bind_expression(path, mut expr, symbols.names, layout, site.validation)?
     } catch {
         SessionIssue { code, path: dep, message, reason, .. } => {
@@ -165,9 +172,9 @@ priv fn lint_declarations(mut report: LintReport, request: std.json.Value) fails
     // Without any rules there are no precision edges or cycles to find.
     if !report.has_rules { return }
     lint_precision(mut report, layout)
-    for rule in report.expressions {
-        let path = rule.site.path
-        if !layout.fields.contains(path) || !rule.site.value || report.used.contains(path) || report.used.contains(wildcard_column(path)) { continue }
+    for path in layout.fields.keys_view() {
+        let .Some(field) = layout.fields.get_view(path) else { continue }
+        if field.rule.is_none() || report.used.contains(path) || report.used.contains(wildcard_column(path)) { continue }
         report.issues.push(LintIssue {
             severity: "info", code: "UNUSED_COMPUTED", path: path.clone()
             message: "Computed field \"$path\" is not referenced by other rules"

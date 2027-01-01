@@ -24,6 +24,7 @@ export interface ScalarPromotion {
 }
 
 export interface ScalarSession {
+  readonly closed?: boolean;
   compile(schema: Schema, options: NonNullable<Calculation['options']>): boolean;
   edit(path: string, value: number | boolean, preview: boolean): ScalarEditResult | undefined;
   exportState(): OrderedSnapshot | undefined;
@@ -121,6 +122,9 @@ export function createScalarRuntime(
     }
 
     const session: ScalarSession = {
+      get closed() {
+        return disposed || retired();
+      },
       compile(schema, options) {
         if (disposed || options.retainHistory) return false;
         const encoded: EncodedCompact | undefined = encodeCompactSchema(schema, options, false, true);

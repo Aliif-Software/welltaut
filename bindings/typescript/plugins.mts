@@ -25,6 +25,7 @@ export interface Plugin {
 export type PluginInput = Plugin | (() => Plugin);
 
 export class Plugins {
+  readonly #initializing = new Set<Plugin>();
   readonly #entries = new Set<Plugin>();
   readonly #view: ReadonlyEngineView;
   readonly #deliver: (fn: () => void, label?: string) => void;
@@ -34,13 +35,14 @@ export class Plugins {
     this.#deliver = deliver;
   }
   register(plugin: Plugin): boolean {
-    if (this.#entries.has(plugin)) return false;
-    this.#entries.add(plugin);
+    if (this.#entries.has(plugin) || this.#initializing.has(plugin)) return false;
+    this.#initializing.add(plugin);
     try {
       plugin.init(this.#view);
-    } catch (error) {
-      this.#entries.delete(plugin);
-      throw error;
+      if (!this.#initializing.has(plugin)) return false;
+      this.#entries.add(plugin);
+    } finally {
+      this.#initializing.delete(plugin);
     }
     return true;
   }
@@ -86,6 +88,10 @@ export class Plugins {
         this.#deliver(() => entry.afterTransaction!(change, this.#view), 'Plugin afterTransaction error:');
   }
   destroy() {
+    for (const entry of [...this.#initializing].reverse()) {
+      this.#initializing.delete(entry);
+      this.#deliver(() => entry.onDestroy(), 'Plugin onDestroy error:');
+    }
     for (const entry of [...this.#entries].reverse()) this.remove(entry);
   }
 }

@@ -328,15 +328,17 @@ export class WtValidation {
     checkQuery(selection);
     const query = selection ?? null;
     if (this.#disposed || !this.engine.isCompiled())
-      return {
+      return immutable({
         valid: true,
         ready: false,
-        results: [],
+        results: Array.isArray(selection)
+          ? [...new Set<string>(selection)].map((path) => ({ path, valid: true, errors: [], warnings: [] }))
+          : [],
         issues: [],
         pendingPaths: [],
         evaluationErrors: {},
         errorsByPath: {},
-      };
+      });
     const context = this.#context(query);
     const session = this.engine.inPreview() ? this.engine.session : this.engine.readSession;
     return immutable(request(session, { validationView: { query, context } }).status);
@@ -361,7 +363,7 @@ export class WtValidation {
   }
   getValidationState(path: string) {
     this.#assertReadable();
-    return this.getValidationStatus([path]).results[0];
+    return this.getFieldSlice(path).validation;
   }
   getFieldSlice(path: string) {
     this.#assertReadable();
@@ -375,16 +377,21 @@ export class WtValidation {
   }
   private readFieldSlice(path: string) {
     const status = this.getValidationStatus([path]);
-    const validation = status.results[0];
+    let validation = status.results[0];
     const active = this.engine.isCompiled() && !this.#disposed;
-    const response = active ? this.engine.readSession.execute({ read: [path] }) : undefined;
+    const response = active ? this.engine.session.execute({ read: [path] }) : undefined;
     const visible = !active || this.engine.isFieldVisible(path);
-    const evaluationError = status.evaluationErrors[path];
+    const missing =
+      active &&
+      validation?.errors.some((message) => message.rule === 'unavailable') &&
+      !request(this.engine.readSession, { lookup: path }).field;
+    if (missing) validation = immutable({ path, valid: true, errors: [], warnings: [] });
+    const evaluationError = missing ? undefined : status.evaluationErrors[path];
     const draft = visible ? this.#drafts.get(path) : undefined;
     return {
       path,
       value: response?.ok ? response.values[path] : undefined,
-      visible,
+      visible: missing || visible,
       validation,
       isValid: (validation?.valid ?? true) && !evaluationError,
       error: draft?.message ?? validation?.errors[0]?.message ?? evaluationError?.message,
@@ -398,6 +405,7 @@ export class WtValidation {
   }
   validateFieldValue(path: string, value: Input) {
     this.#assertReadable();
+    if (!this.engine.isCompiled()) return immutable({ path, valid: true, errors: [], warnings: [] });
     return immutable(
       request(this.engine.readSession, { validate: { path, value, context: this.#validators.context(path, value) } })
         .result,

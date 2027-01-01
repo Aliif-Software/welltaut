@@ -224,6 +224,15 @@ priv fn bind_references(owner: str, mut rule: Expression, fields: Set<str>, layo
                         break
                     }
                 }
+                if rule.nodes[id] is Node.Member { base, .. } {
+                    if reference_path(rule, base) is .Some(parent) {
+                        if fields.contains(parent) {
+                            dependencies.push(parent.clone())
+                            rule.nodes[base] = Node.Bound { path: parent.clone(), name: parent.clone() }
+                            continue
+                        }
+                    }
+                }
                 rule.nodes[id] = Node.Bound { path: move pending, name: move name }
                 continue
             }

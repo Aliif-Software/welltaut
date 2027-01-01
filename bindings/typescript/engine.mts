@@ -20,7 +20,13 @@ import {
 import { Board, readScalarBoard, syncBlackboard } from './engine-view.mts';
 import { WtProtocolError } from './errors.mts';
 import { createExpressionTools, invokeLazy, utcDay } from './expressions.mts';
-import { FunctionHost, type FunctionCallback, type FunctionArity, type Registry } from './functions.mts';
+import {
+  FunctionHost,
+  type Definition,
+  type FunctionCallback,
+  type FunctionArity,
+  type Registry,
+} from './functions.mts';
 import { internalHost, type PublisherFactory } from './lifecycle.mts';
 import type { Plugin, PluginInput, PreviewView } from './plugins.mjs';
 import type {
@@ -84,6 +90,7 @@ export class Engine {
   #scalar?: ScalarSession;
   #compact?: CompactOps;
   #functions?: FunctionHost;
+  readonly #extensions = new Map<string, Definition>();
   #compiled = false;
   get session(): Session {
     return this.#ensureFull();
@@ -147,20 +154,19 @@ export class Engine {
   }
   #ensureFull(): FunctionHost {
     if (this.#functions) return this.#functions;
+    this.#disposed = false;
     const scalar = this.#scalar;
     const base = this.#runtime.createSession();
     const compact = getCompact(base);
+    const clock = { clock: () => this.#events.clock(), formatDate: this.#formatDate, timeZone: this.#timeZone };
     const functions = new FunctionHost(
       base,
       (error) => this.logError('Validation function failed', error),
       this.#registry,
-      (evaluate, args) =>
-        invokeLazy(this.#runtime, this.getFunctionRegistry(), evaluate, args, {
-          clock: () => this.#events.clock(),
-          formatDate: this.#formatDate,
-          timeZone: this.#timeZone,
-        }),
+      (evaluate, args) => invokeLazy(this.#runtime, this.getFunctionRegistry(), evaluate, args, clock, this.#decimal),
       this.#registry ? undefined : () => builtinRegistry(this.#runtime),
+      this.#extensions,
+      clock,
     );
     if (scalar && this.#compiled) {
       try {
@@ -187,6 +193,19 @@ export class Engine {
       events: this.#events,
       limits: this.#limits,
       rows: this.#rows,
+      callbacks: () => functions.hasExtensions || !!this.#registry,
+      resolvePatch: ({ payload }) => {
+        if (!this.#registry) return;
+        for (const source of [
+          payload.rule,
+          payload.visibility?.rule,
+          ...(Array.isArray(payload.validations) ? payload.validations.map((v) => v?.rule) : []),
+        ]) {
+          if (typeof source !== 'string') continue;
+          const result = base.execute({ parse: { source } });
+          if (result.ok && 'functions' in result) functions.resolve(result.functions);
+        }
+      },
       watchCalendar: () => {
         functions.dateForEvaluation = () => this.today();
       },
@@ -250,7 +269,8 @@ export class Engine {
     if (this.#events.emitting) throw new WtProtocolError('REENTRANT_TRANSACTION');
     if (this.isInTransaction()) throw new WtProtocolError('WT_RECOMPILE_INSIDE_BATCH');
     if (this.#disposed) {
-      if (this.#canStartScalar()) this.#scalar = this.#runtime.createScalarSession?.();
+      if (!this.#functions && !this.#extensions.size && this.#canStartScalar())
+        this.#scalar = this.#runtime.createScalarSession?.();
       if (!this.#scalar) this.#ensureFull();
       this.#disposed = false;
     }
@@ -369,10 +389,10 @@ export class Engine {
     if (sink) this.#events.deliver(() => syncBlackboard(sink, fields, replace), 'Blackboard synchronization error:');
   }
   assertCompiled() {
-    if (!this.#compiled) throw new WtProtocolError('WT_ENGINE_NOT_COMPILED', '', 'Engine not compiled');
+    if (!this.isCompiled()) throw new WtProtocolError('WT_ENGINE_NOT_COMPILED', '', 'Engine not compiled');
   }
   isCompiled() {
-    return this.#compiled;
+    return this.#compiled && !this.#functions?.closed && !this.#scalar?.closed;
   }
   isEmitting() {
     return this.#events.emitting;
@@ -594,8 +614,19 @@ export class Engine {
     let edits = frame?.schemaEdits ?? 0;
     if (!frame) {
       for (const cmd of actions)
-        if (cmd.type === 'APPEND_ITEM' || cmd.type === 'REMOVE_ITEM' || cmd.type === 'PATCH_METADATA') edits++;
+        if (
+          cmd.type === 'APPEND_ITEM' ||
+          (cmd.type === 'REMOVE_ITEM' && schemaChanged) ||
+          cmd.type === 'PATCH_METADATA'
+        )
+          edits++;
     }
+    if (
+      !schemaChanged &&
+      edits &&
+      actions.every((action) => action.type !== 'APPEND_ITEM' && action.type !== 'PATCH_METADATA')
+    )
+      edits = 0;
     this.#schemaRevision += edits || (schemaChanged ? 1 : 0);
     // A checked document creates only rows from existing item templates.
     // Keep the descriptor-copy shape across those writes.
@@ -690,11 +721,15 @@ export class Engine {
     this.assertWritable();
     if (this.#disposed) return;
     this.#disposed = true;
+    this.#transactions?.close();
+    this.#events.plugins.destroy();
     this.#events.lifecycle.destroy();
+    this.#version = undefined;
+    this.#schemaRevision++;
+    this.#recordRevision++;
     this.#rows.clear();
     this.#rowIndex.clear();
     this.#compiled = false;
-    this.#transactions?.close();
     this.#syncBlackboard({ ok: true, values: {}, errors: {}, decimals: [] }, true);
     this.#events.clear();
     if (this.#scalar) {
@@ -705,5 +740,6 @@ export class Engine {
     this.#functions = undefined;
     this.#compact = undefined;
     this.#transactions = undefined;
+    this.#disposed = true;
   }
 }

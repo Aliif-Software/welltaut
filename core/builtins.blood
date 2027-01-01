@@ -60,6 +60,10 @@ priv fn eager_builtin(name: str, args: [Value]) -> Value fails { EvalIssue } {
             Value.Number { value } => {
                 let text = ""
                 std.text.push_f64_shortest(mut text, value)
+                let magnitude = if value < 0.0 { -value } else { value }
+                if text.contains("e") && magnitude >= 0.000001 && magnitude < 1.0e21 {
+                    text = parse_decimal(text)?.canonical()?
+                }
                 if text.ends_with(".0") { text[..text.len() - 2].clone() } else { text }
             },
             Value.Boolean { value } => "$value",

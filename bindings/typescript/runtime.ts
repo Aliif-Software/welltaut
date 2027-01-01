@@ -24,15 +24,19 @@ function sessionPool<T>(
   const slots = new Set<Slot>();
   function add(): Slot {
     const primary = slots.size === 0;
-    const slot: Slot = {
+    let slot: Slot | undefined;
+    const app = create(
+      module,
+      (bytes) => {
+        if (slot && --slot.active === 0 && (!primary || bytes > 64 * 1024 * 1024)) slots.delete(slot);
+      },
+      () => {
+        if (slot) slots.delete(slot);
+      },
+    );
+    slot = {
       active: 0,
-      app: create(
-        module,
-        (bytes) => {
-          if (--slot.active === 0 && (!primary || bytes > 64 * 1024 * 1024)) slots.delete(slot);
-        },
-        () => slots.delete(slot),
-      ),
+      app,
     };
     slots.add(slot);
     return slot;
@@ -78,10 +82,20 @@ function createEngineRuntime() {
 export const WtEngine = /* @__PURE__ */ createEngineClass(/* @__PURE__ */ createEngineRuntime());
 export const DependencyGraph = /* @__PURE__ */ createGraphClass(runtime);
 export const lintSchema = /* @__PURE__ */ createLinter(runtime);
-export const { checkPattern, testPattern } = /* @__PURE__ */ createPatternTools(runtime);
-export const { renamePath, ensureDefault } = /* @__PURE__ */ createMigrations(runtime);
-export const { Parser, Evaluator, FunctionRegistry, extractDependencies, extractCalledFunctions } =
-  /* @__PURE__ */ createExpressionTools(runtime);
+// Keep optional tools out of engine-only bundles. A destructuring export
+// forces bundlers to evaluate the whole factory for possible getters.
+const patterns = /* @__PURE__ */ createPatternTools(runtime);
+export const checkPattern = patterns.checkPattern;
+export const testPattern = patterns.testPattern;
+const migrations = /* @__PURE__ */ createMigrations(runtime);
+export const renamePath = migrations.renamePath;
+export const ensureDefault = migrations.ensureDefault;
+const expressions = /* @__PURE__ */ createExpressionTools(runtime);
+export const Parser = expressions.Parser;
+export const Evaluator = expressions.Evaluator;
+export const FunctionRegistry = expressions.FunctionRegistry;
+export const extractDependencies = expressions.extractDependencies;
+export const extractCalledFunctions = expressions.extractCalledFunctions;
 export const allBuiltins = /* @__PURE__ */ (() => {
   const registry = FunctionRegistry.createWithBuiltins();
   return Object.freeze(Object.values(FunctionName).map((name) => registry.get(name)!));

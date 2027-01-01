@@ -4,6 +4,7 @@ namespace welltaut
 priv fn record(node: Node) -> str {
     match node {
         Node.Number { raw } => "number:$raw",
+        Node.NumericKeyword { value } => "keyword:$value",
         Node.Text { value } => "text:$value",
         Node.Boolean { value } => "bool:$value",
         Node.Null => "null",
@@ -59,7 +60,7 @@ pub fn probe_parser(input: [u8], mut output: [u8]) -> i32 {
     }
     for row in cases.operators {
         if row.len() != 3 { return -1 }
-        let .Some(rank) = parse_row_index(row[1]) else { return -1 }
+        let rank = try { std.num.parse_f64(row[1])? } catch { std.Malformed { .. } => return -1 }
         options.operators.insert(row[0].clone(), Operator { precedence: rank, associativity: row[2].clone() })
     }
     for source in cases.sources { results.push(parse_record(source, options)) }

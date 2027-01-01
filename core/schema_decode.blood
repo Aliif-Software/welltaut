@@ -35,7 +35,8 @@ priv fn decode_checks(v: std.json.Value, path: str) -> Vec<CheckRule> fails { Se
 }
 
 priv fn decode_numeric_mode(v: std.json.Value, path: str) -> NumericMode fails { SessionIssue } {
-    match field_text(v, path)? {
+    let .Some(mode) = v.as_str() else { fail invalid_metadata(path, "INVALID_PRECISION") }
+    match mode {
         "DECIMAL" => .Decimal,
         "STANDARD" => .Standard,
         _ => fail invalid_metadata(path, "INVALID_PRECISION"),
@@ -60,6 +61,7 @@ priv fn decode_field(v: std.json.Value, path: str, mut layout: Layout, depth: u6
             "group" => {
                 let .Some(flag) = values.get(i).as_bool() else { fail invalid_metadata(path, "INVALID_GROUP_FIELD") }
                 field.group = flag
+                field.has_group = true
             },
             "precision" => { field.precision = decode_numeric_mode(values.get(i), path)? },
             "numericInput" => {

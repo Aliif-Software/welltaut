@@ -15,11 +15,12 @@ priv fn check_records(field: Declaration) -> std.json.Value {
 priv fn declaration_record(layout: Layout, field: Declaration) -> std.json.Value fails { SessionIssue } {
     let obj = std.json.object()
     if field.initial is .Some(value) {
-        let data = try { encode_result(value)? } catch { EvalIssue { .. } => fail invalid_field("value") }
+        let normalized = normalize_input("value", value.clone(), decimal_input(layout, field), layout.decimal, "COMPILE_INVALID_METADATA")?
+        let data = try { encode_result(normalized)? } catch { EvalIssue { .. } => fail invalid_field("value") }
         obj.push("value", data)
     }
     if field.rule is .Some(source) { obj.push("rule", std.json.Value.Str { value: source.clone() }) }
-    if field.group { obj.push("group", std.json.Value.Bool { value: true }) }
+    if field.group || field.has_group { obj.push("group", std.json.Value.Bool { value: field.group }) }
     if field.numeric { obj.push("numericInput", std.json.Value.Bool { value: true }) }
     if !(field.precision is NumericMode.Infer) {
         let tag = if field.precision is NumericMode.Decimal { "DECIMAL" } else { "STANDARD" }
