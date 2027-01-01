@@ -305,7 +305,7 @@ describe('WtForm O(1) stable WtEngineContext isolation', () => {
     expect(screen.getByLabelText('موافق')).toBeTruthy();
 
     // Selecting a valid value hides error and reveals the localized hint
-    fireEvent.change(screen.getByLabelText(/المذهب/), { target: { value: 'hanafi' } });
+    fireEvent.change(screen.getByLabelText(/المذهب/), { target: { value: 'string:hanafi' } });
     expect(screen.queryByText('مطلوب')).toBeNull();
     expect(screen.getByText('اختر المذهب')).toBeTruthy();
   });

@@ -60,6 +60,7 @@ priv fn valid_email(text: str) -> bool {
     let separator = units.len()
     for i in 0..units.len() {
         let cp = units[i]
+        if cp < 32 || cp == 127 || cp >= 128 && cp <= 159 { return false }
         for span in whitespace {
             if cp >= span.lo && cp <= span.hi { return false }
         }
@@ -70,8 +71,14 @@ priv fn valid_email(text: str) -> bool {
     }
     if units.is_empty() || separator >= units.len() - 1 { return false }
     if text.starts_with(".") || text.ends_with(".") || text.contains("..") || text.contains(".@") || text.contains("@.") { return false }
-    for i in separator + 1..units.len() { if units[i] == 46 { return true } }
-    false
+    let dot = false
+    let start = separator + 1
+    for i in separator + 1..units.len() {
+        if units[i] == 46 { dot = true; start = i + 1; continue }
+        if i - start >= 63 || units[i] == 95 { return false }
+        if units[i] == 45 && (i == start || i + 1 == units.len() || units[i + 1] == 46) { return false }
+    }
+    dot
 }
 
 priv fn required(value: Value) -> bool {
@@ -122,14 +129,18 @@ pub fn Session.validate_field(s: Session, path: str, candidate: Option<Value>) -
 
 priv fn evaluate_checks(s: Session, path: str, candidate: Option<Value>, context: ValidationContext) -> ValidationResult {
     let result = ValidationResult { path: path.clone() }
-    if candidate.is_none() && !s.is_visible(path) { return result }
+    if !s.is_visible(path) { return result }
     let .Some(checks) = s.validation.checks.get_view(path) else { return result }
     let .Some(field) = s.layout.fields.get_view(path) else { return result }
     let failed = candidate.is_none() && s.cells.get_view(path) is .Some(Cell.Failed { .. })
     for i in 0..checks.len() {
         if failed {
             let CompiledCheck.Test { rule } = checks[i] else { continue }
-            if rule.dependencies.contains(path) { continue }
+            if supplied_check(context, path, field.checks[i].source).is_some() || rule.dependencies.contains(path) { continue }
+            let reads_self = for dep in rule.dependencies {
+                if dep.contains("[*]") && matches_wildcard(dep, path) { break true }
+            } else { false }
+            if reads_self { continue }
         }
         let check = field.checks[i]
         let problem = ValidationMessage { message: check.message.clone(), rule: check.source.clone() }

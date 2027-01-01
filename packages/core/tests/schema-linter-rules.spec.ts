@@ -149,13 +149,19 @@ describe('lintSchema', () => {
     }
 
     it.each([
-      [FunctionName.Power, '2, -1'],
+      [FunctionName.Power, '3, -1'],
       [FunctionName.Sqrt, '2'],
       [FunctionName.Avg, '1, 2'],
     ] as const)('only warns about implicit division in the built-in %s', (name, args) => {
       const rule = `${name}(${args})`;
       expect(warnsAboutDivision(rule)).toBe(true);
       expect(warnsAboutDivision(rule, registryWithOverride(name))).toBe(false);
+    });
+
+    it('skips warnings for terminating negative powers and warns for wrapped decimal power overflow', () => {
+      expect(warnsAboutDivision(`${FunctionName.Power}(2, -1)`)).toBe(false);
+      expect(warnsAboutDivision(`${FunctionName.Power}(0.5, -1)`)).toBe(false);
+      expect(warnsAboutDivision(`${FunctionName.Power}(${FunctionName.Decimal}('0.1'), 37)`)).toBe(true);
     });
 
     it.each([

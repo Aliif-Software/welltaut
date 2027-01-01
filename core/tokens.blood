@@ -32,12 +32,18 @@ priv fn take(mut p: Parser, c: u8) -> bool {
     true
 }
 
+priv fn identifier_at(text: str, at: u64, first: bool) -> bool {
+    let c = text.byte(at)
+    if c < 128 { return identifier_start(c) || (!first && digit(c)) }
+    let cp = std.text.scalar_at(text, at)
+    if first { inside_property(ID_START, cp) } else { inside_property(ID_CONTINUE, cp) }
+}
+
 priv fn identifier(mut p: Parser) -> str fails { ParseIssue } {
     let start = p.pos
     while p.pos < p.source.len() {
         let c = peek(p)
-        if identifier_start(c) || digit(c) { p.pos += 1 }
-        else if c >= 128 && !js_space(std.text.scalar_at(p.source, p.pos)) { p.pos += std.text.scalar_len(c) }
+        if identifier_at(p.source, p.pos, p.pos == start) { p.pos += std.text.scalar_len(c) }
         else { break }
     }
     if start == p.pos { fail issue(p, "Expected identifier") }

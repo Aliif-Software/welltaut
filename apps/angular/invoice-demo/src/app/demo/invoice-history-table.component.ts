@@ -110,7 +110,9 @@ export class InvoiceHistoryTableComponent {
   });
 
   formatMoney(value: string): string {
-    return value === '' ? '—' : String(Reflect.apply(this.moneyFormat.format, undefined, [value]));
+    if (value === '' || !Number.isFinite(Number(value))) return '—';
+    const formatted = String(Reflect.apply(this.moneyFormat.format, undefined, [value]));
+    return formatted === 'NaN' || formatted === '∞' || formatted === '-∞' ? '—' : formatted;
   }
 
   readonly invoices = input.required<FinalizedInvoice[]>();

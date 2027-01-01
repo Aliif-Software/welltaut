@@ -172,7 +172,7 @@ priv fn precise_builtin(name: str, args: [Value], policy: DecimalPolicy) -> Valu
         return Value.Exact { value: parse_input_decimal(value, policy)? }
     }
     if name == "LEN" || name == "DATE_DIFF" {
-        let n = as_number(eager_builtin(name, args)?)?
+        let n = as_number(eager_builtin(name, args, policy)?)?
         let text = ""
         std.text.push_f64_shortest(mut text, n)
         return Value.Exact { value: decimal_result(text, policy)? }
@@ -206,7 +206,7 @@ priv fn precise_builtin(name: str, args: [Value], policy: DecimalPolicy) -> Valu
             else if args.len() == 3 { rounding_mode(args[2])? } else { policy.rounding }
         return Value.Exact { value: decimal_result(x.rounded(checked_places(places, policy)?, mode)?, policy)? }
     }
-    eager_builtin(name, args)?
+    eager_builtin(name, args, policy)?
 }
 
 test "exact builtins retain fractions, order independence and decimal ties" {

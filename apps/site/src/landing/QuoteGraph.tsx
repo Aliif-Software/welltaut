@@ -63,9 +63,14 @@ export function QuoteGraph() {
       setInputError(`Enter a non-negative decimal number for ${field}.`);
       return;
     }
-    setInputError(null);
-    setSelectedId(field);
-    setSnapshot(session.edit(field, trimmed));
+    try {
+      const next = session.edit(field, trimmed);
+      setInputError(null);
+      setSelectedId(field);
+      setSnapshot(next);
+    } catch (error) {
+      setInputError(error instanceof Error ? error.message : `Invalid decimal value for ${field}.`);
+    }
   }
 
   function commitSeats(raw: string) {

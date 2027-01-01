@@ -187,6 +187,7 @@ export function renamePath(state: ExportedEngineState, fromPath: string, toPath:
     const target = rename(path);
     if (target !== path) {
       assertUnused(state, target);
+      if (v1Shapes?.objects.has(toPath)) conflict(toPath);
       if (v1Shapes) assertLegacyTargetCompatible(v1Shapes, target);
     }
     return target;

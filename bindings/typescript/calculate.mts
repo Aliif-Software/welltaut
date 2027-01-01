@@ -22,7 +22,18 @@ function encode(request: Calculation | Command | FunctionCommand, limit = maxReq
 }
 
 function openModule(module: WebAssembly.Module, retire?: () => void) {
-  const { wasm, retired } = instantiate<EngineExports>(module, retire);
+  const listeners = new Set<() => void>();
+  const { wasm, retired } = instantiate<EngineExports>(module, () => {
+    retire?.();
+    for (const listener of [...listeners]) {
+      try {
+        listener();
+      } catch (error) {
+        console.error('Session retire listener failed', error);
+      }
+    }
+    listeners.clear();
+  });
   for (const name of [
     'blood_alloc',
     'blood_free',
@@ -51,7 +62,14 @@ function openModule(module: WebAssembly.Module, retire?: () => void) {
     return new Uint8Array(wasm.memory.buffer, ptr, size);
   }
 
-  return { wasm, retired, scratch, bytes };
+  function onRetire(listener: () => void) {
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+    };
+  }
+
+  return { wasm, retired, scratch, bytes, onRetire };
 }
 
 type ModuleState = ReturnType<typeof openModule>;
@@ -76,7 +94,7 @@ function calculator({ wasm, scratch, bytes }: ModuleState) {
   };
 }
 
-function sessions({ wasm, retired, scratch, bytes }: ModuleState, release?: (bytes: number) => void) {
+function sessions({ wasm, retired, scratch, bytes, onRetire }: ModuleState, release?: (bytes: number) => void) {
   // Abandoned sessions should not pin their arena in a long-lived module.
   // Hold only the numeric token. An explicit dispose always releases it now.
   const cleanup =
@@ -102,6 +120,7 @@ function sessions({ wasm, retired, scratch, bytes }: ModuleState, release?: (byt
     }
     const decodePending = (n: number) => decodeJson(take(n)) as SessionResult;
     let setRevision: ((next: number) => void) | undefined;
+    let detachRetire: (() => void) | undefined;
     const session: Session = transportSession(
       (input) => {
         const n = scratch(input.length, (ptr) => {
@@ -111,6 +130,8 @@ function sessions({ wasm, retired, scratch, bytes }: ModuleState, release?: (byt
         return take(n);
       },
       () => {
+        detachRetire?.();
+        detachRetire = undefined;
         cleanup?.unregister(session);
         if (retired()) return;
         if (wasm.wt_session_dispose_v1(handle) !== 1) throw new Error('Invalid session handle');
@@ -122,6 +143,7 @@ function sessions({ wasm, retired, scratch, bytes }: ModuleState, release?: (byt
       },
       retired,
     );
+    detachRetire = onRetire?.(() => session.dispose());
     session.reserveSchema = reserveSchema;
     if (compact)
       registerCompact(
@@ -218,8 +240,8 @@ function transportSession(
       return disposed || !!retired?.();
     },
     onRevision(listener) {
-      if (!disposed && retired?.()) {
-        dispose();
+      if (retired?.()) {
+        if (!disposed) dispose();
         throw new Error('Session is disposed because the runtime was retired');
       }
       if (disposed) throw new Error('Session is disposed');
@@ -229,8 +251,8 @@ function transportSession(
       };
     },
     execute<C extends Command | FunctionCommand>(command: C): SessionResult<C> {
-      if (!disposed && retired?.()) {
-        dispose();
+      if (retired?.()) {
+        if (!disposed) dispose();
         throw new Error('Session is disposed because the runtime was retired');
       }
       if (disposed) throw new Error('Session is disposed');

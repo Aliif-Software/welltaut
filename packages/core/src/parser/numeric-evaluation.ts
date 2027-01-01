@@ -201,7 +201,7 @@ export class NumericEvaluation {
       case FunctionName.SumIf: {
         const source = args[0] && this.#resolveExpressionPrecision(args[0], itemPrecision);
         if (source === null) return null;
-        return args[2] ? this.#resolveExpressionPrecision(args[2], source) : source;
+        return args[2] ? this.expressionPrecisions?.get(node) : source;
       }
       case FunctionName.If:
       case FunctionName.Coalesce:
@@ -266,8 +266,33 @@ export class NumericEvaluation {
     // Each iterator reuses one scope. Nested iterators shadow $item only in their own scope.
     const bindings = (this.#itemPrecisions ??= new WeakMap());
     if (bindings.has(scope)) return;
+    if (node.args[2]) (this.expressionPrecisions ??= new Map()).set(node, undefined);
     const source = argumentAt(node.args, 0);
     bindings.set(scope, this.#resolveExpressionPrecision(source, bindings.get(context)));
+  }
+
+  evaluateIteration(node: CallExpressionNode, arg: ASTNode, scope: EvalContext): EvalResult<RuntimeValue> {
+    if (!this.shouldCheckPrecision()) return this.evaluateChecked(arg, scope);
+    const cache = this.expressionPrecisions;
+    const branches = this.selectedBranches;
+    this.expressionPrecisions = undefined;
+    this.selectedBranches = undefined;
+    try {
+      const result = this.evaluateChecked(arg, scope);
+      if (result.ok && arg === node.args[2] && cache) {
+        cache.set(
+          node,
+          this.#combinePrecision(
+            cache.get(node),
+            this.#resolveExpressionPrecision(arg, this.#itemPrecisions?.get(scope)),
+          ),
+        );
+      }
+      return result;
+    } finally {
+      this.expressionPrecisions = cache;
+      this.selectedBranches = branches;
+    }
   }
 
   checkResultPrecision(
@@ -612,7 +637,7 @@ export class NumericEvaluation {
     if (this.shouldCheckPrecision()) this.bindIteratorPrecision(node, context, scope);
     for (const item of source.value) {
       scope['$item'] = encodeValue(item, arithmetic);
-      const predicate = this.evaluateChecked(argumentAt(node.args, 1), scope);
+      const predicate = this.evaluateIteration(node, argumentAt(node.args, 1), scope);
       if (!predicate.ok) return predicate;
       if (typeof predicate.value !== 'boolean') return failExpected(name, predicate.value, 'boolean');
       if (name === FunctionName.All && !predicate.value) return { ok: true, value: false };
@@ -622,7 +647,7 @@ export class NumericEvaluation {
       if (name === FunctionName.SumIf) {
         const selected =
           node.args.length === 3
-            ? this.evaluateChecked(argumentAt(node.args, 2), scope)
+            ? this.evaluateIteration(node, argumentAt(node.args, 2), scope)
             : { ok: true as const, value: item };
         if (!selected.ok) return selected;
         try {

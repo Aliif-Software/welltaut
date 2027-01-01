@@ -404,7 +404,7 @@ export class WtValidation {
     const status = this.getValidationStatus([path]);
     let validation = this.engine.isCompiled() ? status.results[0] : undefined;
     const active = this.engine.isCompiled() && !this.#disposed;
-    const response = active ? this.engine.readSession.execute({ read: [path] }) : undefined;
+    const node = active ? this.engine[internalHost].getRawBlackboardNode(path) : undefined;
     const visible = !active || this.engine.isFieldVisible(path);
     const missing =
       active &&
@@ -415,7 +415,7 @@ export class WtValidation {
     const draft = visible ? this.#drafts.get(path) : undefined;
     return {
       path,
-      value: response?.ok ? response.values[path] : undefined,
+      value: node?.kind === 'value' ? node.value : undefined,
       visible: missing || visible,
       validation,
       isValid: (validation?.valid ?? true) && !evaluationError,
@@ -431,7 +431,15 @@ export class WtValidation {
   }
   validateFieldValue(path: string, value: Input) {
     this.#assertReadable();
-    if (!this.engine.isCompiled()) return immutable({ path, valid: true, errors: [], warnings: [] });
+    if (this.#disposed || !this.engine.isCompiled()) return immutable({ path, valid: true, errors: [], warnings: [] });
+    if (typeof value === 'number' && !Number.isFinite(value)) {
+      return immutable({
+        path,
+        valid: false,
+        errors: [{ rule: 'numeric', message: 'Expected a finite number' }],
+        warnings: [],
+      });
+    }
     return immutable(
       request(this.engine.readSession, { validate: { path, value, context: this.#validators.context(path, value) } })
         .result,

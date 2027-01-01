@@ -104,11 +104,15 @@ export class InvoiceSummaryPanelComponent {
 
   formatMoney(value: string): string {
     if (!this.amountsReady()) return 'Unavailable';
-    return value === '' ? '—' : String(Reflect.apply(this.moneyFormat.format, undefined, [value]));
+    if (value === '' || !Number.isFinite(Number(value))) return '—';
+    const formatted = String(Reflect.apply(this.moneyFormat.format, undefined, [value]));
+    return formatted === 'NaN' || formatted === '∞' || formatted === '-∞' ? '—' : formatted;
   }
 
   formatPercent(value: string): string {
-    return value === '' ? '—' : String(Reflect.apply(this.percentFormat.format, undefined, [value]));
+    if (value === '' || !Number.isFinite(Number(value))) return '—';
+    const formatted = String(Reflect.apply(this.percentFormat.format, undefined, [value]));
+    return formatted === 'NaN%' || formatted === '∞%' || formatted === '-∞%' ? '—' : formatted;
   }
 
   readonly summary = input.required<InvoiceSummary>();

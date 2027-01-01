@@ -120,7 +120,14 @@ export class WtFieldComponent {
     return type === WtFieldType.Computed ? WtComputedControlComponent : WtTextControlComponent;
   });
 
-  readonly inputId = computed(() => `${this.formService.getFieldIdPrefix()}-wt-field-${this.controlName()}`);
+  readonly inputId = computed(
+    () =>
+      `${this.formService.getFieldIdPrefix()}-wt-field-${this.fieldName()
+        .replace(/_/g, '_u')
+        .replace(/\./g, '_d')
+        .replace(/\[/g, '_l')
+        .replace(/\]/g, '_r')}`,
+  );
   readonly errorId = computed(() => `${this.inputId()}-error`);
   readonly hintId = computed(() => `${this.inputId()}-hint`);
 

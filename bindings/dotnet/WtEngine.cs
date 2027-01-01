@@ -123,7 +123,10 @@ public sealed partial class WtEngine : IFunctionRegistry, IValidatorRegistry, ID
             return new(cell.GetProperty("exists").GetBoolean(), cell.GetProperty("visible").GetBoolean(), value, error);
         }
 
-        public JsonElement GetValue(string path) => IsCompiled ? GetCell(path).Value : default;
+        public JsonElement GetValue(string path)
+        {
+            lock (engine.gate) return IsCompiled ? GetCell(path).Value : default;
+        }
 
         public bool IsFieldVisible(string path)
         {

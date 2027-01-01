@@ -34,6 +34,11 @@ export function createLoadGuard() {
 
   return {
     reset,
+    cancelCompile() {
+      clearTimeout(timer);
+      timer = undefined;
+      pending = undefined;
+    },
     cancelRead() {
       generation++;
       resumeCompile();

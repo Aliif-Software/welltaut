@@ -2,7 +2,7 @@ import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { json } from '@codemirror/lang-json';
 import { EditorState } from '@codemirror/state';
 import { EditorView, keymap, lineNumbers } from '@codemirror/view';
-import { useCallback, useRef } from 'react';
+import { useCallback, useLayoutEffect, useRef } from 'react';
 
 import { playgroundCodeTheme } from '../../../shared/playground/code-editor-theme';
 
@@ -73,22 +73,22 @@ export function CodeEditor({ value, onChange, onSubmit, readOnly = false, ariaLa
   );
 
   // Sync external value updates (e.g., preset change, Sync from Form, read-only output)
-  // without useEffect or clobbering active typing.
-  const activeView = viewRef.current;
-  if (activeView && value !== lastEmittedRef.current) {
+  // after commit via useLayoutEffect to avoid render-time DOM mutation or useEffect.
+  useLayoutEffect(() => {
+    const activeView = viewRef.current;
+    if (!activeView || value === lastEmittedRef.current) return;
     const currentDoc = activeView.state.doc.toString();
-    if (currentDoc !== value) {
-      lastEmittedRef.current = value;
-      isSyncingRef.current = true;
-      try {
-        activeView.dispatch({
-          changes: { from: 0, to: currentDoc.length, insert: value },
-        });
-      } finally {
-        isSyncingRef.current = false;
-      }
+    if (currentDoc === value) return;
+    lastEmittedRef.current = value;
+    isSyncingRef.current = true;
+    try {
+      activeView.dispatch({
+        changes: { from: 0, to: currentDoc.length, insert: value },
+      });
+    } finally {
+      isSyncingRef.current = false;
     }
-  }
+  }, [ariaLabel, readOnly, value]);
 
   return (
     <div

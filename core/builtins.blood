@@ -17,7 +17,7 @@ priv fn standard_text(value: f64) -> str fails { EvalIssue } {
     if text.ends_with(".0") { text[..text.len() - 2].clone() } else { text }
 }
 
-priv fn eager_builtin(name: str, args: [Value]) -> Value fails { EvalIssue } {
+priv fn eager_builtin(name: str, args: [Value], policy: DecimalPolicy) -> Value fails { EvalIssue } {
     if name == "DECIMAL" { fail mismatch() }
     if name == "TO_NUMBER" {
         if args[0] is Value.Number { value } { return numeric(value)? }
@@ -57,11 +57,11 @@ priv fn eager_builtin(name: str, args: [Value]) -> Value fails { EvalIssue } {
             return Value.Boolean { value: includes_text(value, needle) }
         }
         if args[0] is Value.Packed { table } {
-            return Value.Boolean { value: contains_table_value(table, args[1])? }
+            return Value.Boolean { value: contains_table_value(table, args[1], policy)? }
         }
         let Value.Array { items } = args[0] else { fail mismatch() }
         for item in items {
-            if matches_value(item, args[1])? { return Value.Boolean { value: true } }
+            if matches_value(item, args[1], policy)? { return Value.Boolean { value: true } }
         }
         return Value.Boolean { value: false }
     }

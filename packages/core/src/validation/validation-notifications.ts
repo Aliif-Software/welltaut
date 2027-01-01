@@ -21,7 +21,7 @@ const WHITESPACE_CHAR_REGEX = /\s/;
 
 export function isValidEmailAddress(value: string): boolean {
   if (value.length === 0 || value.length > MAX_EMAIL_LENGTH) return false;
-  if (WHITESPACE_CHAR_REGEX.test(value)) return false;
+  if (WHITESPACE_CHAR_REGEX.test(value) || /\p{Cc}/u.test(value)) return false;
   const atIndex = value.indexOf('@');
   if (atIndex <= 0 || atIndex !== value.lastIndexOf('@')) return false;
   const local = value.slice(0, atIndex);
@@ -30,7 +30,7 @@ export function isValidEmailAddress(value: string): boolean {
   if (local.startsWith('.') || local.endsWith('.') || local.includes('..')) return false;
   const labels = domain.split('.');
   if (labels.length < 2) return false;
-  return labels.every((label) => label.length > 0);
+  return labels.every((label) => label.length > 0 && label.length <= 63 && !/^-|-$|_/.test(label));
 }
 
 /** Manages validation, status, draft, and edit-reset listener sets and safe notification dispatch. */

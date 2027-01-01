@@ -44,6 +44,7 @@ interface LifecycleObserver {
     schemaChanged?: boolean,
   ): void;
   onAfterImportCommit?(): void;
+  onAfterCommitEffects?(): void;
   onRollback?(): void;
   onDestroy?(): void;
 }

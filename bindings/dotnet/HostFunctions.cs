@@ -43,6 +43,7 @@ public sealed partial class Session
     {
         lock (gate)
         {
+            if (executing) throw new WellTautException("REENTRANT_TRANSACTION");
             var functions = new Message();
             foreach (var (name, function) in registry) functions.Add(name, function.Arity);
             var answers = new Dictionary<string, List<Message>>(StringComparer.Ordinal);
@@ -54,13 +55,21 @@ public sealed partial class Session
                 if (!result.TryGetProperty("calls", out var calls)) return result;
                 if (calls.GetArrayLength() == 0) throw new InvalidDataException("Empty extension request.");
                 data["revision"] = result.GetProperty("revision").GetUInt64();
-                foreach (var call in calls.EnumerateArray())
+                executing = true;
+                try
                 {
-                    var name = call.GetProperty("name").GetString()!;
-                    var scope = call.GetProperty("scope").GetString()!;
-                    if (!answers.TryGetValue(scope, out var values)) answers[scope] = values = [];
-                    var answer = registry[name].Evaluate(call.GetProperty("args"));
-                    values.Add(answer.Result);
+                    foreach (var call in calls.EnumerateArray())
+                    {
+                        var name = call.GetProperty("name").GetString()!;
+                        var scope = call.GetProperty("scope").GetString()!;
+                        if (!answers.TryGetValue(scope, out var values)) answers[scope] = values = [];
+                        var answer = registry[name].Evaluate(call.GetProperty("args"));
+                        values.Add(answer.Result);
+                    }
+                }
+                finally
+                {
+                    executing = false;
                 }
             }
         }

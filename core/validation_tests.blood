@@ -13,7 +13,7 @@ test "a direct hidden validation creates no host work or stale result after reve
     session.edit("show", Value.Boolean { value: true })?
     assert session.is_visible("name")
     assert session.verdict("name").is_none()
-    assert equal_values(session.read("name")?, Value.Text { value: "good" })?
+    assert equal_values(session.read("name")?, Value.Text { value: "good" }, DecimalPolicy {})?
 }
 
 test "superseded and hidden completions cannot overwrite valid evidence" {

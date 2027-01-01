@@ -141,11 +141,7 @@ export class EngineCommands {
     }
     this.tx.frameManager.ensureFullBackup(() => this.model.createStateBackup());
     const fieldExists = Object.hasOwn(this.model.schema, command.path);
-    if (
-      !fieldExists &&
-      (command.payload.value !== undefined || command.payload.rule !== undefined) &&
-      this.model.shape.hasDeclaredChildren(command.path)
-    ) {
+    if (!fieldExists && this.model.shape.hasDeclaredChildren(command.path)) {
       throw new WtProtocolError(
         ErrorCode.InvalidCommand,
         `Cannot replace object parent "${command.path}" with a scalar.`,

@@ -39,21 +39,40 @@ priv fn implicit_rounding(expr: Expression, custom: Set<str>, policy: DecimalPol
                 if builtin && (name == "SQRT" || (!exact && name == "AVG")) { return true }
                 if builtin && !exact && name == "POWER" {
                     if args.len() < 2 { return true }
-                    let .Number { raw } = expr.nodes[args[1]] else { return true }
-                    if raw.starts_with("-") { return true }
-                    let base_id = args[0]
-                    while expr.nodes[base_id] is Node.Unary { op, argument } {
-                        if op != "-" && op != "+" { break }
-                        base_id = argument
+                    let exponent = args[1]
+                    let negative = false
+                    if expr.nodes[exponent] is Node.Unary { op, argument } {
+                        negative = op == "-"
+                        exponent = argument
                     }
-                    if expr.nodes[base_id] is Node.Number { raw: base } {
-                        let rounds = try {
-                            let x = parse_input_decimal(base, policy)?
-                            let n = as_integer(parse_input_decimal(raw, policy)?)?
-                            n > 0 && x.scale > policy.scale.to_i64() / n
-                        } catch { EvalIssue { .. } => false }
-                        if rounds { return true }
+                    let .Number { raw } = expr.nodes[exponent] else { return true }
+                    let id = args[0]
+                    while expr.nodes[id] is Node.Unary { argument, .. } { id = argument }
+                    let wrapped = false
+                    if expr.nodes[id] is Node.Call { name: inner, args: input } {
+                        if inner == "DECIMAL" && !custom.contains(inner) && input.len() == 1 {
+                            id = input[0]
+                            wrapped = true
+                        }
                     }
+                    let base = match expr.nodes[id] {
+                        .Number { raw: text } => text.clone(),
+                        .Text { value } => if wrapped { value.clone() } else { "" },
+                        _ => "",
+                    }
+                    if base.is_empty() && (negative || raw.starts_with("-")) { return true }
+                    let rounds = try {
+                        let x = parse_input_decimal(base, policy)?
+                        let signed = as_integer(parse_input_decimal(raw, policy)?)?
+                        let is_negative = if negative { signed > 0 } else { signed < 0 }
+                        let count = if signed < 0 { -signed } else { signed }
+                        if count == 0 { false }
+                        else {
+                            let factor = if is_negative { arithmetic(from_count(1), "/", x, policy)? } else { x.clone() }
+                            factor.scale < 0 || factor.scale > policy.scale.to_i64() / count
+                        }
+                    } catch { EvalIssue { code } => code == "EVAL_INVALID_ARGUMENT" }
+                    if rounds { return true }
                 }
                 let rounding = builtin && (name == "ROUND" || name == "FLOOR" || name == "CEIL")
                 let retain = builtin && (name == "CONTAINS" || name == "IS_NULL" || (exact && preserves_ratio(name)))
@@ -87,7 +106,7 @@ priv fn lint_sources(layout: Layout, columns: Map<str, Vec<str>>, dependencies: 
                 }
             }
         }
-        if sources.len() == before {
+        if sources.len() == before || path == wildcard && path.contains("[*]") {
             if layout.fields.contains(path) { sources.push(path.clone()) }
             else { sources.push(move wildcard) }
         }

@@ -35,7 +35,8 @@ export function DocsSearchDialog({ openSignal, onClose }: DocsSearchDialogProps)
   const inputRef = useRef<HTMLInputElement | null>(null);
   const loadedBaseRef = useRef<string>('');
   const pendingSubmitRef = useRef(false);
-  const loadingRef = useRef(false);
+  const inFlightBaseRef = useRef<string>('');
+  const loadSeqRef = useRef(0);
   const [query, setQuery] = useState('');
   const [records, setRecords] = useState<readonly IndexedDocsSearchRecord[] | null>(null);
   const [editionLabel, setEditionLabel] = useState('');
@@ -58,12 +59,14 @@ export function DocsSearchDialog({ openSignal, onClose }: DocsSearchDialogProps)
 
   const ensureLoaded = (targetBase: string) => {
     if (loadedBaseRef.current === targetBase && records) return;
-    if (loadingRef.current) return;
-    loadingRef.current = true;
+    if (inFlightBaseRef.current === targetBase) return;
+    const seq = ++loadSeqRef.current;
+    inFlightBaseRef.current = targetBase;
     setStatus('Loading search...');
     void loadDocsSearchIndex(targetBase)
       .then((loaded) => {
-        loadingRef.current = false;
+        if (seq !== loadSeqRef.current) return;
+        inFlightBaseRef.current = '';
         loadedBaseRef.current = loaded.base;
         setActiveBase(loaded.base);
         setRecords(loaded.records);
@@ -81,7 +84,8 @@ export function DocsSearchDialog({ openSignal, onClose }: DocsSearchDialogProps)
         setStatus('');
       })
       .catch(() => {
-        loadingRef.current = false;
+        if (seq !== loadSeqRef.current) return;
+        inFlightBaseRef.current = '';
         pendingSubmitRef.current = false;
         setStatus('Could not load the search index. Reopen search to try again or use the chapter list.');
       });

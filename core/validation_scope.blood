@@ -37,9 +37,9 @@ priv fn select_scope(s: Session, mut selection: Selection, raw: std.json.Value) 
     let path = scope_text(raw, "path")?
     if parse_path(path, false).is_none() { fail bad_request(path) }
     let field = s.layout.fields.contains(path)
-    let collection = s.layout.rows.roots.contains(path) || s.shape.unregistered_rows.contains(path)
+    let collection = s.layout.fields.get_view(path) is .Some(Declaration { template: .Some(_), .. })
     let object = s.shape.children.contains(path)
-    let exists = field || collection || object
+    let exists = field || s.layout.rows.roots.contains(path) || s.shape.unregistered_rows.contains(path) || object
     if kind == "row" {
         let key = scope_text(raw, "rowKey")?
         if keys.len() != 3 || trim_space(key).is_empty() || exists && !collection { fail bad_request(path) }
@@ -73,6 +73,7 @@ priv fn scope_query(s: Session, request: std.json.Value) -> Vec<Selected> fails 
 
 priv fn collect_scope(s: Session, request: std.json.Value, report_offset: bool) -> Vec<Selected> fails { SessionIssue } {
     let selection = Selection {}
+    if request is .Null { walk_scope(s, mut selection, ""); return move selection.entries }
     let .Object { keys, .. } = request else { fail bad_request("scopes") }
     if keys.len() == 0 { walk_scope(s, mut selection, "") }
     else {

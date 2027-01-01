@@ -251,12 +251,26 @@ function validateSharePayload(value: unknown, source: 'link' | 'file'): ShareDec
       message: `Unsupported share payload version: ${describeTag(value.v)}. Expected v: ${SHARE_PAYLOAD_VERSION}.`,
     };
   }
+  if (value.schema !== undefined && !isPlainObject(value.schema)) {
+    return {
+      ok: false,
+      reason: 'invalid',
+      message: 'Shared payload schema must be a plain object.',
+    };
+  }
   const preset = typeof value.preset === 'string' ? value.preset : undefined;
   const matched = preset ? PLAYGROUND_PRESETS.find((entry) => entry.id === preset) : undefined;
   let schema: PlaygroundSchema | undefined;
   if (isPlainObject(value.schema)) {
     schema = value.schema;
   } else if (preset && matched) {
+    if (value.schemaFormat !== undefined && value.schemaFormat !== matched.schemaFormat) {
+      return {
+        ok: false,
+        reason: 'invalid',
+        message: `Schema format "${describeTag(value.schemaFormat)}" does not match preset "${preset}".`,
+      };
+    }
     schema = getPresetById(preset).schema;
   }
   if (!schema) {

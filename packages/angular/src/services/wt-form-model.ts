@@ -57,7 +57,14 @@ export function hasOptionValueCollision(options: readonly TypedOptionLike[] | un
   }
   const seen = new Set<string>();
   for (const opt of options) {
-    if (opt.value === null || Array.isArray(opt.value)) return true;
+    if (
+      opt.value === null ||
+      opt.value === '' ||
+      Array.isArray(opt.value) ||
+      (typeof opt.value === 'string' && (opt.value.startsWith('array:') || opt.value.startsWith('graph:')))
+    ) {
+      return true;
+    }
     const key = formatDisplayValue(opt.value);
     if (seen.has(key)) return true;
     seen.add(key);

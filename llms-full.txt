@@ -8779,6 +8779,64 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Preserved strict precision tracking across `SUM_IF`, `IF`, `COALESCE`, ternary,
+  and fused `ROUND`/`FLOOR`/`CEIL(SQRT(...))` expressions in both TypeScript Core
+  and Blood Core. Fixed order-dependent iterator mode checks and stale iterator
+  precision caches, plus `restoreSyntax` oversized-literal propagation.
+- Restricted identifiers in both parsers and Blood `checkFunction` to Unicode
+  `ID_Start` and `ID_Continue`. Updated `isValidEmailAddress` and Blood
+  `valid_email` to reject C0/C1 control characters and invalid DNS labels.
+- Rejected `PATCH_METADATA` patches targeting undeclared object or implicit
+  collection parents in both engines, stopped `StructuredShape.remove()` from
+  clearing intrinsic shape mismatches, rejected `constructor` and `prototype` in
+  standalone `SchemaTransform`, and aligned V1/V2 `renamePath`, leading-zero row
+  key sequences, and Blood `migrate` container validation.
+- Fixed Blood `displaced_cell` cycle rewinding (preserving skipped edits,
+  tolerating unrelated temporary compile errors, skipping deleted fields, and
+  avoiding phantom `PriorRule` records on failed deferred patches). Restored
+  pre-patch normalization of decimal defaults when adding a rule in
+  `core/metadata.blood` and captured `prior_input` before clearing `draft.inputs`.
+- Fixed Blood `lint_declarations` so unrelated syntax errors and concrete cycles
+  no longer suppress template-cycle checks. Updated both precision linters to
+  skip warnings for terminating negative `POWER` exponents (`POWER(2, -1)`,
+  `POWER(0.5, -1)`) and warn on overflowing `POWER(DECIMAL(...), n)`, while
+  preserving wildcard vs partially indexed aggregate override semantics.
+- Hardened Blood `equal_values` (custom decimal policies), `standard_binary`
+  (preserving `EVAL_NUMERIC_OVERFLOW`), decimal `SUM`/`SUM_IF` cancelling-sum
+  headroom, `validationView` with `query: null` in preview mode, `validate_candidate`
+  on computed decimal strings, custom validators on `Cell.Failed` fields, and
+  `checkpoint_layout` row key checks.
+- Fixed TypeScript Core `aggregateNumbers` sparse-hole handling and overflow
+  ordering, unsafe-integer `causePaths`, `overrideDecimalShape` cycle detection,
+  opaque async result merging, `validateFieldValue` visibility checks, and
+  post-destroy listener registration.
+- Fixed TypeScript SDK `scalar_engine` decimal reply bounds, `getFieldSlice`
+  custom blackboard reads, `validateFieldValue` non-finite and post-destroy
+  guards, raw `Engine` batch draft reset delivery, async batch error-node
+  discard, reentrant `dispatch` ordering, `destroy()` during derivation or clock
+  callbacks, single-read `captureAction`, built-in slot preservation in
+  `cloneData`, registry rollback validation, abort-listener error isolation, and
+  pooled WASM trap retirement notices.
+- Fixed C (`json.c` strict UTF-8, surrogate, and non-finite validation;
+  `validation.c` unknown `wt_verdict`; `async_validation.c` allocation and
+  rollback guards), .NET (reentrant `Session.Execute`/`Dispose` guard, lock
+  atomicity in `AsyncValidation` and `EngineView.GetValue`, explicit candidate
+  flag in `Validate`, return-type check placement), and Python (falsy `options`,
+  instance-assigned plugin hooks, return-type check placement, string `unset`
+  rejection, validator check ordering).
+- Fixed React and Angular canonical draft persistence across batches, remounts,
+  and path switches (adding optional `onDraftCanonicalChange` on `WtInputField`
+  so `onDraftChange` keeps its one-argument call shape), option encoding
+  collisions for `''`, `'array:'`, and `'graph:'`, injective Angular field DOM
+  IDs, and React `getCachedEngineSnapshot()` inside active transactions.
+- Fixed site, playground, invoice demo, and edge API bugs across `QuoteGraph`,
+  `DocsSearchDialog`, `usePlaygroundWorkspace`, `load-payload`, `share.ts`,
+  `CodeEditor` (`useLayoutEffect` sync), `enhance-article`, `SelectMenu`,
+  invoice formatting and finalized inspector state, and duplicate `invoiceDate`
+  and empty `timeZone` validation in `apps/edge/rules-api`.
+- Raised tight gzip consumer bundle limits in `scripts/consumer-bundles.mjs` by
+  0.25 to 0.75 KiB to cover the correctness fixes.
+
 - The Blood package now resolves the `module` condition under `require` to the
   CommonJS browser build. The import branch still selects ESM.
 

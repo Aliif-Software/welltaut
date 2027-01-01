@@ -186,7 +186,7 @@ priv fn scalar_node(expr: Expression, id: u64, cells: Map<str, Cell>, omitted: S
         let Value.Number { value: y } = b else { return .None }
         return try { .Some(numeric_binary(op, x, y)?) } catch { EvalIssue { .. } => .None }
     }
-    try { .Some(standard_binary(op, a, b)?) } catch {
+    try { .Some(standard_binary(op, a, b, DecimalPolicy {})?) } catch {
         EvalIssue { .. } => .None,
     }
 }

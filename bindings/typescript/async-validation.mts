@@ -153,8 +153,9 @@ export class AsyncValidationService {
           try {
             const current = request(this.#session, { lookup: path }).field;
             if (!current?.visible || !sameData(field.ancestors, current.ancestors)) return discard();
-            const after = engine.explain(path).value;
-            if (!sameData(before, after) && !sameData(input, after)) return discard();
+            const after = engine.getBlackboard().get(path);
+            if (after?.kind === 'error') return discard();
+            if (!sameData(before, after?.value) && !sameData(input, after?.value)) return discard();
             resolve(this.validateAsync(path, input));
           } catch (error) {
             reject(error);
@@ -189,7 +190,11 @@ export class AsyncValidationService {
     if (this.pendingValidations.get(path) !== job) return;
     if (this.#timeout > 0)
       job.timeout = setTimeout(() => {
-        job.controller.abort();
+        try {
+          job.controller.abort();
+        } catch (error) {
+          this.#owner?.engine.logError('Async validation abort listener failed', error);
+        }
         this.#finish(path, job, ['Async validation timed out']);
       }, this.#timeout);
     const errors: string[] = [];
@@ -242,7 +247,11 @@ export class AsyncValidationService {
     if (!job) return;
     this.#clear(path, job);
     job.resolve(neutral(path));
-    job.controller.abort();
+    try {
+      job.controller.abort();
+    } catch (error) {
+      this.#owner?.engine.logError('Async validation abort listener failed', error);
+    }
   }
 
   #cancel(path: string) {

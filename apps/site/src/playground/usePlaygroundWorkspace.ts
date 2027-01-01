@@ -188,7 +188,7 @@ export function usePlaygroundWorkspace({ initialPresetId, initialHash }: Playgro
         setCompiledState(nextState);
         setStagedCommands([]);
         const paths = collectSchemaFieldPaths(nextState.schemaObject);
-        if (paths.length > 0 && !paths.includes(selectedInspectPath)) {
+        if (!paths.includes(selectedInspectPath)) {
           setSelectedInspectPath(paths[0] ?? '');
         }
       } catch (error) {
@@ -210,8 +210,11 @@ export function usePlaygroundWorkspace({ initialPresetId, initialHash }: Playgro
     loads.scheduleCompile(() => runSchemaCompile(next));
   };
 
+  const shareSeqRef = useRef(0);
+
   const handleApplyData = () => {
     if (!wt.compiled) return;
+    loads.cancelCompile();
     let parsed: unknown;
     try {
       parsed = JSON.parse(dataText);
@@ -241,6 +244,7 @@ export function usePlaygroundWorkspace({ initialPresetId, initialHash }: Playgro
   };
 
   const handleSelectPreset = (nextPresetId: string) => {
+    shareSeqRef.current += 1;
     loads.reset();
     const preset = getPresetById(nextPresetId);
     const nextCompiled = compileInitialPreset(preset.schema, preset.schemaFormat);
@@ -310,12 +314,14 @@ export function usePlaygroundWorkspace({ initialPresetId, initialHash }: Playgro
   };
 
   const handleShareLink = async () => {
+    const seq = ++shareSeqRef.current;
     const payload = buildSharePayload();
     if (!payload) {
       setShareStatus({ kind: 'error', message: 'Compile a valid schema before sharing.' });
       return;
     }
     const encoded = await encodeSharePayload(payload);
+    if (seq !== shareSeqRef.current) return;
     if (!encoded.ok) {
       setShareStatus({
         kind: 'error',
@@ -335,6 +341,7 @@ export function usePlaygroundWorkspace({ initialPresetId, initialHash }: Playgro
         } catch {
           /* clipboard may be blocked in headless or HTTP contexts */
         }
+        if (seq !== shareSeqRef.current) return;
       }
     }
     setShareStatus({
@@ -358,6 +365,7 @@ export function usePlaygroundWorkspace({ initialPresetId, initialHash }: Playgro
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
+    shareSeqRef.current += 1;
     setShareStatus(null);
     const finishRead = loads.begin(wt.validation);
     const parsed = await readUploadedPayload(file);

@@ -56,7 +56,7 @@ export type { WtFormModel, WtFormStatus, WtFormValue, WtSignalField, WtSignalFor
 
 const READONLY_DISABLED_TYPES = new Set<string>([WtFieldType.Select, WtFieldType.Checkbox, WtFieldType.Radio]);
 
-type FieldEdit = { kind: 'value'; value: EngineValue } | { kind: 'draft'; draft: FieldDraft };
+type FieldEdit = { kind: 'value'; value: EngineValue } | { kind: 'draft'; draft: FieldDraft; canonical?: boolean };
 type ModelWrite = 'set' | 'update';
 
 /** Form-scoped providers. Provide on the host component that declares `<wt-form>`. */
@@ -370,7 +370,7 @@ export class WtFormService implements OnDestroy {
       return;
     }
     const edit = this.prepareEdit(canonicalPath, value);
-    if (edit.kind === 'draft') this.engineService.setDraft(canonicalPath, edit.draft);
+    if (edit.kind === 'draft') this.engineService.setDraft(canonicalPath, edit.draft, edit.canonical);
     else this.engineService.setValue(canonicalPath, edit.value);
   }
 
@@ -382,6 +382,7 @@ export class WtFormService implements OnDestroy {
         // Model writes include canonical engine values. Prefer decimal syntax
         // for these, while still accepting explicitly localized input.
         const normalize = this.textResolver?.numericInput;
+        const canonical = Boolean(field && normalize && hasDecimalSyntax(value));
         const parsed = parseNumericDraft(value, {
           exact: true,
           decimal: engine.getDecimalOptions(),
@@ -393,7 +394,7 @@ export class WtFormService implements OnDestroy {
         if (parsed.kind === 'value' || parsed.kind === 'empty') {
           return { kind: 'value', value: parsed.value };
         }
-        return { kind: 'draft', draft: { text: value, message: InvalidNumericDraftMessage } };
+        return { kind: 'draft', draft: { text: value, message: InvalidNumericDraftMessage }, canonical };
       }
     }
     return { kind: 'value', value: this.validation.coerceEngineValue(path, value) };
@@ -653,7 +654,7 @@ export class WtFormService implements OnDestroy {
   private syncToEngine(values: WtFormModel, write: ModelWrite): void {
     this.isSyncing = true;
     try {
-      const drafts = new Map<string, FieldDraft | undefined>();
+      const drafts = new Map<string, { draft: FieldDraft | undefined; canonical?: boolean | undefined }>();
       this.engineService.batch((dispatch) => {
         let hasEdits = false;
         for (const [path, value] of Object.entries(values)) {
@@ -661,7 +662,7 @@ export class WtFormService implements OnDestroy {
           hasEdits = true;
           const edit = this.prepareEdit(path, value);
           if (edit.kind === 'draft') {
-            drafts.set(path, edit.draft);
+            drafts.set(path, { draft: edit.draft, canonical: edit.canonical });
             continue;
           }
 
@@ -675,7 +676,7 @@ export class WtFormService implements OnDestroy {
         // unless the whole form was set or the update restored the committed model.
         if (write === 'set' || hasEdits === false) {
           for (const path of this.engineService.getValidation()?.getDrafts().keys() ?? []) {
-            if (Object.hasOwn(values, path) && drafts.has(path) === false) drafts.set(path, undefined);
+            if (Object.hasOwn(values, path) && drafts.has(path) === false) drafts.set(path, { draft: undefined });
           }
         }
       });
@@ -685,7 +686,7 @@ export class WtFormService implements OnDestroy {
         this.rawSetModel(this.model.buildModel());
         this.syncedVersion = version;
       }
-      for (const [path, draft] of drafts) this.engineService.setDraft(path, draft);
+      for (const [path, entry] of drafts) this.engineService.setDraft(path, entry.draft, entry.canonical);
     } finally {
       this.isSyncing = false;
     }

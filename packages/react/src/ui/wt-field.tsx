@@ -35,6 +35,8 @@ import { WtRadioField } from './wt-radio-field';
 import { WtSelectField } from './wt-select-field';
 import { WtTextareaField } from './wt-textarea-field';
 
+const canonicalDrafts = new WeakSet<FieldDraft>();
+
 export type { WtFieldProps, WtFieldType, WtSelectOption } from './wt-field.types';
 
 interface WtCustomFieldBridgeProps extends Omit<WtCustomFieldRendererProps, 'engine'> {
@@ -159,8 +161,23 @@ export function WtField({
   const isRequired = useSyncExternalStore(subscribeToField, getRequired, getRequired);
 
   const field = useWtField(rawEngine, path, validation);
+  const pendingCanonicalRef = useRef(false);
+  const onDraftCanonicalChange = useCallback((canonical: boolean) => {
+    pendingCanonicalRef.current = canonical;
+  }, []);
   const onDraftChange = useCallback(
-    (draft: FieldDraft | undefined) => validation?.setDraft(path, draft),
+    (draft: FieldDraft | undefined) => {
+      const canonical = pendingCanonicalRef.current;
+      pendingCanonicalRef.current = false;
+      validation?.setDraft(path, draft);
+      if (draft) {
+        const stored = validation?.getFieldSlice(path).draft;
+        if (stored) {
+          if (canonical) canonicalDrafts.add(stored);
+          else canonicalDrafts.delete(stored);
+        }
+      }
+    },
     [validation, path],
   );
   const numeric = type === 'number' || (decimalInput && (type === 'text' || type === 'textarea'));
@@ -439,8 +456,10 @@ export function WtField({
       }}
       rawDraft={rawDraft}
       draft={field.draft}
+      draftCanonical={field.draft ? canonicalDrafts.has(field.draft) : false}
       onRawDraftChange={setRawDraft}
       onDraftChange={onDraftChange}
+      onDraftCanonicalChange={onDraftCanonicalChange}
       onInteract={onInteract}
       onBlur={onBlur}
       controlRef={controlRef}

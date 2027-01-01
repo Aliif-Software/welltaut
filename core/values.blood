@@ -61,12 +61,12 @@ priv fn as_boolean(v: Value) -> bool fails { EvalIssue } {
     value
 }
 
-priv fn equal_values(a: Value, b: Value) -> bool fails { EvalIssue } {
+priv fn equal_values(a: Value, b: Value, policy: DecimalPolicy) -> bool fails { EvalIssue } {
     if a is Value.Null { return b is Value.Null }
     if b is Value.Null { return false }
     if (a is Value.Exact { .. } && b is Value.Number { .. }) || (a is Value.Number { .. } && b is Value.Exact { .. }) {
-        let x = exact_number(a, DecimalPolicy {})?
-        let y = exact_number(b, DecimalPolicy {})?
+        let x = exact_number(a, policy)?
+        let y = exact_number(b, policy)?
         return x.numerator.mul(y.denominator) == y.numerator.mul(x.denominator)
     }
     match a {
@@ -80,13 +80,13 @@ priv fn equal_values(a: Value, b: Value) -> bool fails { EvalIssue } {
             let Value.Text { value: other } = b else { fail mismatch() }
             value == other
         },
-        Value.Packed { table } => equal_table_value(table, b)?,
+        Value.Packed { table } => equal_table_value(table, b, policy)?,
         Value.Array { items } => {
-            if b is Value.Packed { table } { return equal_table_value(table, a)? }
+            if b is Value.Packed { table } { return equal_table_value(table, a, policy)? }
             let Value.Array { items: other } = b else { fail mismatch() }
             if items.len() != other.len() { return false }
             for i in 0..items.len() {
-                if !matches_value(items[i], other[i])? { return false }
+                if !matches_value(items[i], other[i], policy)? { return false }
             }
             true
         },
@@ -111,15 +111,18 @@ priv fn apply_binary(op: str, left: Value, right: Value, runtime: Runtime) -> Va
             } }
         }
     }
-    standard_binary(op, left, right)?
+    standard_binary(op, left, right, runtime.policy)?
 }
 
 // Scalar evaluation never needs the decimal policy or the callback context.
-priv fn standard_binary(op: str, left: Value, right: Value) -> Value fails { EvalIssue } {
+priv fn standard_binary(op: str, left: Value, right: Value, policy: DecimalPolicy) -> Value fails { EvalIssue } {
     if op == "==" || op == "!=" {
-        let equal = try { equal_values(left, right)? } catch {
-            EvalIssue { .. } => fail EvalIssue {
+        let equal = try { equal_values(left, right, policy)? } catch {
+            issue => {
+                if issue.code != "EVAL_TYPE_MISMATCH" { fail issue }
+                fail EvalIssue {
                 code: "EVAL_TYPE_MISMATCH", message: "Cannot compare ${value_type(left)} with ${value_type(right)} using $op"
+                }
             },
         }
         return Value.Boolean { value: equal == (op == "==") }
@@ -154,8 +157,8 @@ priv fn numeric_binary(op: str, a: f64, b: f64) -> Value fails { EvalIssue } {
 
 // Membership treats different types as unequal. Numeric conversion
 // failures must still reach the expression that requested the comparison.
-priv fn matches_value(a: Value, b: Value) -> bool fails { EvalIssue } {
-    try { equal_values(a, b)? } catch {
+priv fn matches_value(a: Value, b: Value, policy: DecimalPolicy) -> bool fails { EvalIssue } {
+    try { equal_values(a, b, policy)? } catch {
         issue => {
             if issue.code != "EVAL_TYPE_MISMATCH" { fail issue }
             false
@@ -164,5 +167,5 @@ priv fn matches_value(a: Value, b: Value) -> bool fails { EvalIssue } {
 }
 
 priv fn same_value(a: Value, b: Value) -> bool {
-    try { equal_values(a, b)? } catch { EvalIssue { .. } => false }
+    try { equal_values(a, b, DecimalPolicy {})? } catch { EvalIssue { .. } => false }
 }

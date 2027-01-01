@@ -67,6 +67,8 @@ const source =
     caseTable('LOWERCASE', (text) => text.toLowerCase()),
     boundaries('CASED', /\p{Cased}/u),
     boundaries('CASE_IGNORABLE', /\p{Case_Ignorable}/u),
+    boundaries('ID_START', /\p{ID_Start}/u),
+    boundaries('ID_CONTINUE', /\p{ID_Continue}/u),
     boundaries('SPACE', /\s/u),
   ].join('\n\n') + '\n';
 

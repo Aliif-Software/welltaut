@@ -271,6 +271,7 @@ export class EngineEvents {
             this.#update({ fields: result, imported, schemaChanged, effective: !!effective && !silent, actions });
           }
           if (frame) for (const effect of frame.effects) this.deliver(effect.commit);
+          this.lifecycle.notify((o) => o.onAfterCommitEffects?.());
         },
         imported ? 'all' : declarations,
       );

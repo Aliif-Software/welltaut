@@ -70,6 +70,6 @@ priv fn output_decimal(x: Decimal, policy: DecimalPolicy) -> Decimal fails { Eva
 
 priv fn aggregate_policy(policy: DecimalPolicy, count: u64) -> DecimalPolicy {
     let wide = policy
-    wide.intermediate_digits += "$count".len()
+    wide.intermediate_digits += "$count".len() + policy.scale
     wide
 }

@@ -9,7 +9,7 @@ import type {
   FieldVisibilityRule,
   PrecisionMode,
 } from '../core/model';
-import { isValidDeclarationPath, parseTemplatePath } from '../core/path';
+import { hasForbiddenProtoSegment, isValidDeclarationPath, parseTemplatePath } from '../core/path';
 import { setOwnProperty } from '../core/transaction-values';
 
 /** Authoring schema with version and rich UI/structural metadata. */
@@ -81,10 +81,9 @@ export interface SchemaTransformOptions {
 }
 
 const PATH_SEPARATOR = '.';
-const FORBIDDEN_PROTO_KEY = '__proto__';
 
 function assertSafeAuthoringKey(key: string, currentPath: string): void {
-  if (key === FORBIDDEN_PROTO_KEY) {
+  if (hasForbiddenProtoSegment(key)) {
     throw new WtProtocolError(
       ErrorCode.CompileInvalidMetadata,
       `Forbidden prototype field key "${key}" at path "${currentPath}".`,

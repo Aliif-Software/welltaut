@@ -192,8 +192,14 @@ bool wt_engine_validate_async(wt_engine *engine, const char *path, json_object *
     json_object_put(reply);
     bool ok = true;
     if (field->request) {
-        field->candidate = candidate;
         field->messages = json_object_new_array();
+        if (!field->messages) {
+            json_object_put(candidate);
+            wt_fail(engine, "WT_ALLOCATION_FAILED");
+            wt_leave(engine, false);
+            return false;
+        }
+        field->candidate = candidate;
         ok = schedule(engine, field, field->first);
         if (ok) *ticket = field->ticket;
     } else json_object_put(candidate);
@@ -242,16 +248,23 @@ static json_object *resolve(wt_engine *engine, uint64_t ticket, json_object *err
             wt_fail(engine, "WT_INVALID_VALIDATION_MESSAGES");
             return NULL;
         }
+    size_t added = 0;
     for (size_t i = 0; i < count; ++i) {
         json_object *message = json_object_array_get_idx(errors, i);
-        json_object_array_add(field->messages,
-            json_object_new_string_len(json_object_get_string(message), json_object_get_string_len(message)));
+        json_object *copy = json_object_new_string_len(json_object_get_string(message), json_object_get_string_len(message));
+        if (!copy || json_object_array_add(field->messages, copy) != 0) {
+            json_object_put(copy);
+            if (added) json_object_array_del_idx(field->messages, json_object_array_length(field->messages) - added, added);
+            wt_fail(engine, "WT_ALLOCATION_FAILED");
+            return NULL;
+        }
+        added += 1;
     }
     if (field->current->next)
         return schedule(engine, field, field->current->next) ? incomplete(true) : NULL;
     json_object *reply = finish(engine, field);
     if (reply) forget(engine, field);
-    else if (count) json_object_array_del_idx(field->messages, json_object_array_length(field->messages) - count, count);
+    else if (added) json_object_array_del_idx(field->messages, json_object_array_length(field->messages) - added, added);
     return reply;
 }
 

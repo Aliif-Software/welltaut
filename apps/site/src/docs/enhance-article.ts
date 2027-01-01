@@ -179,8 +179,13 @@ function wireWrapping(container: HTMLElement, cleanups: (() => void)[]): void {
     button.addEventListener('click', onClick);
     cleanups.push(() => button.removeEventListener('click', onClick));
   }
-  cleanups.push(() => observer.disconnect());
+  let disposed = false;
+  cleanups.push(() => {
+    disposed = true;
+    observer.disconnect();
+  });
   void document.fonts?.ready.then(() => {
+    if (disposed) return;
     container.querySelectorAll<HTMLElement>('.code pre').forEach(update);
   });
 }

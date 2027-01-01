@@ -99,6 +99,7 @@ pub fn LegacyPaths.rename_plan(paths: LegacyPaths, source: str, destination: str
     for path in paths.collections { let _ = occupied.insert(path.clone()) }
     for path in occupied.items_view() {
         if !under_root(path, source) { continue }
+        if roles.objects.contains(destination) { fail MigrationConflict { path: destination.clone() } }
         let target = destination.clone()
         target.push(path[source.len()..])
         if occupied.contains(target) { fail MigrationConflict { path: move target } }

@@ -416,7 +416,7 @@ export function parseEvaluateBody(raw: unknown): ParseResult<EvaluateRequestBody
 
   let timeZone: string | undefined;
   if (raw['timeZone'] !== undefined) {
-    const parsedTimeZone = validateBoundedString(raw['timeZone'], 'timeZone', true);
+    const parsedTimeZone = validateBoundedString(raw['timeZone'], 'timeZone');
     if (!parsedTimeZone.ok) return parsedTimeZone;
     timeZone = parsedTimeZone.value;
   }
@@ -426,6 +426,15 @@ export function parseEvaluateBody(raw: unknown): ParseResult<EvaluateRequestBody
     const parsedPrefix = validateBoundedString(raw['idPrefix'], 'idPrefix');
     if (!parsedPrefix.ok) return parsedPrefix;
     idPrefix = parsedPrefix.value;
+  }
+
+  if (invoiceDate !== undefined && inputs !== undefined && Object.hasOwn(inputs, 'invoiceDate')) {
+    return {
+      ok: false,
+      status: HttpStatus.BadRequest,
+      code: ApiErrorCode.InvalidPayload,
+      message: 'Specify "invoiceDate" either at the top level or inside "inputs", not both',
+    };
   }
 
   return {

@@ -9,6 +9,7 @@ import {
   type EngineValue,
   type FunctionDefinition,
 } from './model';
+import { isLargeSparseArray, ownArrayIndices } from './transaction-values';
 
 function extreme(args: readonly EngineValue[], name: string): EvalResult<EngineValue> {
   // Repeated subtrees cannot change an extremum. Keep only the winning leaf.
@@ -127,11 +128,20 @@ function aggregateNumbers(args: readonly unknown[], operation: string): EvalResu
       }
       continue;
     }
+    if (!Object.hasOwn(frame.items, frame.next)) {
+      frame.next++;
+      continue;
+    }
     const value = frame.items[frame.next];
     if (Array.isArray(value)) {
       const child = memo.get(value);
       if (!child) {
-        const created = { items: value, next: 0, total: 0, count: 0 };
+        const created = {
+          items: isLargeSparseArray(value) ? ownArrayIndices(value).map((i) => value[i]) : value,
+          next: 0,
+          total: 0,
+          count: 0,
+        };
         memo.set(value, created);
         stack.push(created);
         continue;
@@ -146,6 +156,7 @@ function aggregateNumbers(args: readonly unknown[], operation: string): EvalResu
         frame.total += value;
       }
     }
+    if (!Number.isFinite(frame.total)) return numericResult(frame.total);
     if (!Number.isSafeInteger(frame.count))
       return {
         ok: false,

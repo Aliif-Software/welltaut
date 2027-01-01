@@ -371,6 +371,9 @@ export class Engine {
     if (functions.length || plugins.length || this.#registry) {
       // Discovery must not assign builtin semantics before the registry resolves aliases.
       const { functionNames } = request(fnHost, { discover: compile });
+      if (functions.length && this.#registry && !this.#registry.captureRegistrationRollback) {
+        throw new WtProtocolError('WT_INVALID_COMMAND', '', 'Custom registry lacks rollback support.');
+      }
       const rollback = fnHost.checkpoint();
       try {
         for (const fn of functions)
@@ -678,14 +681,16 @@ export class Engine {
       this.assertWritable();
       this.assertCompiled();
       if (this.#events.emitting) {
+        const identity = this.#events.start();
         this.#events.enqueue(command);
-        return emptyChange(this.#events.start());
+        return emptyChange(identity);
       }
       if (!this.#events.plugins.derives && !this.#events.trace) {
         // Run clock and idGenerator before scalar mutation so a throw preserves state.
         // Callbacks may inspect the engine (e.g. getSchema()) and promote it, so
         // re-check this.#scalar after start().
         const identity = this.#events.start();
+        if (this.#disposed) throw new WtProtocolError('WT_ENGINE_NOT_COMPILED', '', 'Engine not compiled');
         const action = captureAction(command);
         if (
           this.#scalar &&

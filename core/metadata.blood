@@ -135,19 +135,26 @@ priv fn displaced_cell(move before: Draft, path: str, source: Session) -> Option
     while retry {
         retry = false
         try {
+            before.layout.unresolved = true
             let staged = compile_draft(before.clone(), source)?
             return staged.cells.lookup(path)
         } catch {
             issue => {
                 if issue.code != "COMPILE_CYCLE_DETECTED" { fail issue.clone() }
+                let skipped = Vec.new<PriorRule>()
                 while edits.try_pop() is .Some(edit) {
-                    if !issue.cycle.is_empty() && !issue.cycle.contains(edit.path) { continue }
+                    if !before.layout.fields.contains(edit.path) { continue }
+                    if !issue.cycle.is_empty() && !issue.cycle.contains(edit.path) {
+                        skipped.push(edit.clone())
+                        continue
+                    }
                     before.layout.fields.insert(edit.path.clone(), edit.field.clone())
                     if edit.input is .Some(input) { before.inputs.insert(edit.path.clone(), input.clone()) }
                     else { let _ = before.inputs.remove(edit.path) }
                     retry = true
                     break
                 }
+                while skipped.try_pop() is .Some(saved) { edits.push(saved.clone()) }
             },
         }
     }
@@ -155,21 +162,28 @@ priv fn displaced_cell(move before: Draft, path: str, source: Session) -> Option
 }
 
 priv fn patch_metadata(mut draft: Draft, path: str, updates: Map<str, std.json.Value>, unset: [str], source: Session) fails { SessionIssue } {
-    if !draft.layout.fields.contains(path) && (updates.contains("rule") || updates.contains("value")) {
+    if !draft.layout.fields.contains(path) {
+        if draft.layout.rows.roots.contains(path) { fail bad_request(path) }
         let prefix = "${path}."
         for name in draft.layout.fields.keys_view() {
-            if name.starts_with(prefix) { fail bad_request(path) }
+            if name.starts_with(prefix) || name.starts_with("${path}[") { fail bad_request(path) }
         }
     }
     restore_declaration_order(mut draft)
     materialize_patch(mut draft, path)?
     let field = draft.layout.fields.lookup(path) ?? Declaration {}
-    // Preserve the input or formula displaced by each rule edit.
-    // A later removal can break a cycle introduced by that edit.
-    if updates.contains("rule") {
-        draft.prior_rules.push(PriorRule { path: path.clone(), field: field.clone(), input: draft.inputs.lookup(path) })
-    }
+    let prior = field.clone()
+    let prior_input = draft.inputs.lookup(path)
     let calculated = field.rule.is_some()
+    let resets_value = for name in unset {
+        if name == "value" || name == "precision" { break true }
+    } else { false }
+    if decimal_input(draft.layout, field) && !updates.contains("value") && !updates.contains("precision") && !resets_value {
+        if field.initial is .Some(initial) {
+            let normalized = normalize_input(path, initial.clone(), true, draft.layout.decimal, "WT_INVALID_COMMAND")?
+            field.initial = .Some(input_from_cell(normalized, path)?)
+        }
+    }
     let removed = Set.new<str>()
     for name in unset {
         if updates.contains(name) || !removed.insert(name.clone()) { fail bad_request(path) }
@@ -207,6 +221,11 @@ priv fn patch_metadata(mut draft: Draft, path: str, updates: Map<str, std.json.V
             include_parents(mut draft.layout.present, path)
         }
     } else { let _ = draft.inputs.remove(path) }
+    // Preserve the input or formula displaced by each rule edit.
+    // A later removal can break a cycle introduced by that edit.
+    if updates.contains("rule") {
+        draft.prior_rules.push(PriorRule { path: path.clone(), field: prior, input: move prior_input })
+    }
     draft.layout.fields.insert(path.clone(), move field)
 }
 

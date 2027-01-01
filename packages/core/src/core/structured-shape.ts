@@ -136,10 +136,11 @@ export class StructuredShape {
         else if (indexed && !owner && expected?.item) node.item = expected.item;
       }
       const actual = kind(node);
+      const intrinsic = !validKey(name) || node.item?.invalid !== undefined || (expected && actual !== kind(expected));
+      if (intrinsic) this.intrinsic.add(node);
+      else this.intrinsic.delete(node);
       const incompatible =
-        !validKey(name) ||
-        node.item?.invalid !== undefined ||
-        (expected && actual !== kind(expected)) ||
+        intrinsic ||
         (indexed && (!node.item || (node.field && !node.field.collection))) ||
         (!last && !indexed && actual !== 'object') ||
         (node.children?.size && actual !== 'object') ||
@@ -167,8 +168,10 @@ export class StructuredShape {
     return node;
   }
 
+  private readonly intrinsic = new WeakSet<Shape>();
   hasDeclaredChildren(path: string): boolean {
-    return !!this.concreteNode(path)?.children?.size;
+    const node = this.concreteNode(path);
+    return !!(node?.children?.size || node?.rows?.size);
   }
 
   removeRow(path: string, index: number, paths: readonly string[], wholeRow = true): void {
@@ -204,7 +207,8 @@ export class StructuredShape {
         delete parent.names;
         parent.children?.delete(key);
       } else parent.rows?.delete(key);
-      if (this.issues.has(parent) && !parent.children?.size && !parent.rows?.size) this.issues.delete(parent);
+      if (this.issues.has(parent) && !this.intrinsic.has(parent) && !parent.children?.size && !parent.rows?.size)
+        this.issues.delete(parent);
       node = parent;
     }
   }

@@ -283,6 +283,8 @@ export class WtValidation {
   }
 
   validateFieldValue(path: string, value: EngineValue): ValidationResult {
+    if (this.inputs.disposed || !this.engine.isCompiled() || !this.engine.isFieldVisible(path))
+      return createValidResult(path);
     this.#reader.assertCommittedRead();
     if (typeof value === 'number' && !Number.isFinite(value)) {
       return withIssue(createValidResult(path), ValidationRuleName.Numeric, 'Expected a finite number');
@@ -518,6 +520,7 @@ export class WtValidation {
   /** Subscribe to changes to committed validation, evaluation, or pending async work. */
   subscribeToValidationStatus(listener: () => void): () => void {
     this.#assertWritable();
+    if (this.inputs.disposed) return () => {};
     this.listeners.status.add(listener);
     return () => {
       this.#assertWritable();
@@ -614,6 +617,7 @@ export class WtValidation {
 
   subscribeToValidations(listener: (results: readonly ValidationResult[]) => void): () => void {
     this.#assertWritable();
+    if (this.inputs.disposed) return () => {};
     this.listeners.validation.add(listener);
     return () => {
       this.#assertWritable();
@@ -719,14 +723,16 @@ export class WtValidation {
     const fieldResult = this.validateField(path);
     if (this.engine.isCompiled() && !this.engine.isFieldVisible(path)) return fieldResult;
     const draft = this.inputs.drafts.get(path);
-    const syncResult =
-      draft === undefined ? fieldResult : withIssue(fieldResult, ValidationRuleName.Draft, draft.message, draft.code);
+    let result = fieldResult;
     const resolved = this.inputs.asyncIndex?.resolved;
-    const asyncForPath = resolved
-      ? resolved.get(path)
-      : this.inputs.asyncValidationSource?.getResolvedResults().find((result) => result.path === path);
-    if (!asyncForPath) return syncResult;
-    return mergeResults(syncResult, asyncForPath);
+    if (resolved) {
+      const entry = resolved.get(path);
+      if (entry) result = mergeResults(result, entry);
+    } else
+      for (const entry of this.inputs.asyncValidationSource?.getResolvedResults() ?? []) {
+        if (entry.path === path) result = mergeResults(result, entry);
+      }
+    return draft === undefined ? result : withIssue(result, ValidationRuleName.Draft, draft.message, draft.code);
   }
 
   #runValidations(): void {

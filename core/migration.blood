@@ -106,7 +106,7 @@ priv fn rename_state(mut state: Snapshot, source: str, destination: str) fails {
         let present = Set.new<str>()
         for path in state.containers {
             let target = renamed(path, source, destination)
-            if !present.insert(move target) { fail migration_error(destination) }
+            if !present.insert(target.clone()) { fail migration_error(target) }
         }
         for path in state.containers { include_parents(mut present, renamed(path, source, destination)) }
         for path in moves.values_view() { add_parents(state, mut present, path)? }
@@ -148,6 +148,11 @@ priv fn migrate_request(request: std.json.Value, status: str) -> str fails { Ses
     let .Some(steps) = request.get_view("steps") else { fail bad_request("steps") }
     let .List { items } = steps else { fail bad_request("steps") }
     let state = decode_snapshot(source)?
+    let previous = ""
+    for path in state.containers {
+        if !(compare_names(path, previous) is std.Ordering.Greater) { fail migration_error(path) }
+        previous = path.clone()
+    }
     for i in 0..items.len() {
         let action = items.get(i)
         let kind = checked_property(action, "type", "steps")?

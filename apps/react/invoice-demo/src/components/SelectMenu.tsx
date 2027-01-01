@@ -28,7 +28,7 @@ export function SelectMenu({
   const [open, setOpen] = useState(false);
   const labelId = useId();
   const valueId = useId();
-  const selected = options.find((opt) => opt.value === value) ?? options[0];
+  const selected = options.find((opt) => opt.value === value);
   const fontClass = mono ? 'font-mono' : '';
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -42,9 +42,15 @@ export function SelectMenu({
         return;
       }
       const idx = options.findIndex((opt) => opt.value === value);
-      if (idx === -1 || options.length === 0) return;
+      if (options.length === 0) return;
       const nextIdx =
-        event.key === 'ArrowDown' ? (idx + 1) % options.length : (idx - 1 + options.length) % options.length;
+        idx === -1
+          ? event.key === 'ArrowDown'
+            ? 0
+            : options.length - 1
+          : event.key === 'ArrowDown'
+            ? (idx + 1) % options.length
+            : (idx - 1 + options.length) % options.length;
       const next = options[nextIdx];
       if (next) onChange(next.value);
     }

@@ -61,17 +61,19 @@ public sealed partial class WtEngine
     }
 
     /// <summary>Check a stored field against its rules.</summary>
-    public ValidationResult Validate(string path) => ValidateField(path, default);
+    public ValidationResult Validate(string path) => ValidateField(path, default, false);
 
     /// <summary>Check an explicit candidate value, including null.</summary>
     public ValidationResult Validate(string path, object? value) =>
-        ValidateField(path, Protocol.Element(value));
+        ValidateField(path, Protocol.Element(value), true);
 
-    private ValidationResult ValidateField(string path, JsonElement value) => Operation(() =>
+    private ValidationResult ValidateField(string path, JsonElement value, bool hasCandidate) => Operation(() =>
     {
+        if (hasCandidate && value.ValueKind == JsonValueKind.Undefined)
+            throw new ArgumentException("Candidate value cannot be undefined.", nameof(value));
         var context = Context(path, value);
         var validate = new Message { ["path"] = path, ["context"] = context };
-        if (value.ValueKind != JsonValueKind.Undefined) validate.Add("value", value);
+        if (hasCandidate) validate.Add("value", value);
         return ValidationResult.Read(Request(new("validate", validate)));
     });
 
@@ -101,7 +103,7 @@ public sealed partial class WtEngine
             if (!remote.TryGetValue(path, out var validator)) return (null, (long?)null);
             return (validator, session.BeginValidation(path, candidate));
         });
-        if (handlers == null) return ValidateField(path, candidate);
+        if (handlers == null) return ValidateField(path, candidate, true);
         if (ticket == null) return ValidationResult.Ignored(path);
 
         try

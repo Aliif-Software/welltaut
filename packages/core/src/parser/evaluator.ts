@@ -323,6 +323,24 @@ export class Evaluator implements IEvaluator {
                     isExactNumericOrFiniteNumber(right),
                   )
                 : undefined;
+          if (error.code === ErrorCode.EvalNumericOverflow) {
+            if (
+              typeof left === 'number' &&
+              Number.isFinite(left) &&
+              Number.isInteger(left) &&
+              !Number.isSafeInteger(left)
+            ) {
+              return failDecimal(error, [node.left]);
+            }
+            if (
+              typeof right === 'number' &&
+              Number.isFinite(right) &&
+              Number.isInteger(right) &&
+              !Number.isSafeInteger(right)
+            ) {
+              return failDecimal(error, [node.right]);
+            }
+          }
           return failDecimal(error, bad);
         }
       }
@@ -350,10 +368,8 @@ export class Evaluator implements IEvaluator {
       case '==':
       case '!=': {
         if (
-          left !== null &&
-          right !== null &&
-          (typeof left === 'number' || isExactNumeric(left)) &&
-          (typeof right === 'number' || isExactNumeric(right))
+          (Array.isArray(left) && Array.isArray(right)) ||
+          ((typeof left === 'number' || isExactNumeric(left)) && (typeof right === 'number' || isExactNumeric(right)))
         ) {
           const precisionError = this.#numeric.checkNumericPrecision(node, context);
           if (precisionError) return precisionError;
@@ -481,11 +497,15 @@ export class Evaluator implements IEvaluator {
             } else if (arg !== node.args[0]) this.#numeric.selectBranch(node, arg);
             return result as EvalResult<EngineValue>;
           }
-          return this.evaluate(arg, context);
+          return bindItem
+            ? (this.#evaluateChecked(arg, context) as EvalResult<EngineValue>)
+            : this.evaluate(arg, context);
         },
         evaluateIn: (arg, scope) => {
           if (bindItem) this.#numeric.bindIteratorPrecision(node, context, scope);
-          return this.evaluate(arg, scope);
+          return bindItem
+            ? (this.#numeric.evaluateIteration(node, arg, scope) as EvalResult<EngineValue>)
+            : this.evaluate(arg, scope);
         },
       });
     } else {

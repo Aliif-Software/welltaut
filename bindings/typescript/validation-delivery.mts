@@ -16,12 +16,16 @@ export class ValidationDelivery {
   readonly #send: (notice: Pending) => void;
   readonly #engine: Engine;
   readonly #owner: object;
+  readonly #detach: () => void;
 
   constructor(engine: Engine, owner: object, send: (notice: Pending) => void) {
     this.#engine = engine;
     this.#owner = owner;
     this.#send = send;
     engine[internalHost].adapters?.attach(owner);
+    this.#detach = engine[internalHost].attachLifecycleObserver({
+      onAfterCommitEffects: () => this.finishReset(),
+    });
   }
 
   publish(status: boolean, results: boolean, paths?: Iterable<string>, draft?: FieldDraftChange) {
@@ -47,8 +51,8 @@ export class ValidationDelivery {
       paths: paths ? new Set(paths) : undefined,
       draft,
       notify: () => {
-        this.#pending = undefined;
         this.#send(notice);
+        if (this.#pending === notice) this.#pending = undefined;
       },
     };
     this.#pending = notice;
@@ -57,12 +61,17 @@ export class ValidationDelivery {
     else notice.notify();
   }
 
+  finishReset() {
+    if (this.#pending && !this.#engine[internalHost].adapters) this.#pending = undefined;
+  }
+
   resetting(path: string) {
     const draft = this.#pending?.draft;
     return draft?.kind === 'reset' && (!draft.paths || draft.paths.has(path));
   }
 
   destroy() {
+    this.#detach();
     this.#pending = undefined;
     this.#engine[internalHost].adapters?.detach(this.#owner);
   }

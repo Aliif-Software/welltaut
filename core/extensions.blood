@@ -5,9 +5,11 @@ namespace welltaut
 priv fn check_function(live: LiveSession, request: std.json.Value) -> str fails { SessionIssue } {
     let name = scope_text(request, "name")?
     if live.revision != 0 { fail SessionIssue { code: "WT_REGISTRY_FROZEN", path: move name } }
-    if name.is_empty() || !identifier_start(name.byte(0)) { fail bad_request("name") }
-    for i in 1..name.len() {
-        if !identifier_start(name.byte(i)) && !digit(name.byte(i)) { fail bad_request("name") }
+    if name.is_empty() { fail bad_request("name") }
+    let i: u64 = 0
+    while i < name.len() {
+        if !identifier_at(name, i, i == 0) { fail bad_request("name") }
+        i += std.text.scalar_len(name.byte(i))
     }
     if builtin_accepts(name, 0).is_some() {
         fail SessionIssue { code: "WT_DUPLICATE_FUNCTION", path: move name }

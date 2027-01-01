@@ -8,8 +8,16 @@ const percentFormat = new Intl.NumberFormat('en-US', {
   maximumFractionDigits: 2,
 });
 
+export function formatCurrency(value: unknown): string {
+  const money = fmtMoney(value);
+  if (money === '—') return money;
+  return money.startsWith('-') ? `-$${money.slice(1)}` : `$${money}`;
+}
+
 function formatPercent(rate: string): string {
-  return rate === '' ? '—' : String(Reflect.apply(percentFormat.format, undefined, [rate]));
+  if (rate === '' || !Number.isFinite(Number(rate))) return '—';
+  const formatted = String(Reflect.apply(percentFormat.format, undefined, [rate]));
+  return formatted === 'NaN%' || formatted === '∞%' || formatted === '-∞%' ? '—' : formatted;
 }
 
 export function InvoiceSummaryPanel({

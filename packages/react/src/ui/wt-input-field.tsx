@@ -28,12 +28,14 @@ export interface WtInputFieldProps {
   onValueChange: (value: EngineValue) => void;
   rawDraft: string | null;
   draft?: FieldDraft | undefined;
+  draftCanonical?: boolean | undefined;
   draftOptions?: NumericDraftOptions;
   draftPath?: string;
   showIncompleteDraftError?: boolean;
   gateErrors?: boolean;
   onRawDraftChange: (draft: string | null, parsedValue?: string | number | null) => void;
   onDraftChange?: (draft: FieldDraft | undefined) => void;
+  onDraftCanonicalChange?: (canonical: boolean) => void;
   onInteract: () => void;
   onBlur?: FocusEventHandler<HTMLInputElement> | undefined;
   controlRef?: ((element: HTMLElement | null) => void) | undefined;
@@ -56,12 +58,14 @@ export function WtInputField({
   onValueChange,
   rawDraft,
   draft,
+  draftCanonical,
   draftOptions,
   draftPath,
   showIncompleteDraftError,
   gateErrors = false,
   onRawDraftChange,
   onDraftChange,
+  onDraftCanonicalChange,
   onInteract,
   onBlur,
   controlRef,
@@ -77,7 +81,15 @@ export function WtInputField({
     setBlurredDraft(null);
   }
   const numeric = type === 'number';
-  const [canonical, setCanonical] = useState(false);
+  const [canonicalState, setCanonicalState] = useState<{
+    readonly path: string | undefined;
+    readonly value: boolean;
+  } | null>(null);
+  const canonical = draft
+    ? Boolean(draftCanonical)
+    : canonicalState && canonicalState.path === draftPath
+      ? canonicalState.value
+      : false;
   const mode = draft || rawDraft !== null ? canonical : undefined;
   const { normalize: _normalize, ...canonicalOptions } = draftOptions ?? {};
   const parsed = numeric && draft ? parseNumericDraft(draft.text, mode ? canonicalOptions : draftOptions) : null;
@@ -137,11 +149,12 @@ export function WtInputField({
           }
           const { raw, inserted } = transfer.read(event.target.value, event.nativeEvent as InputEvent | undefined);
           const { parsed: next, canonical } = parseNumericEdit(raw, displayValue, value, mode, draftOptions, inserted);
-          setCanonical(canonical);
+          setCanonicalState({ path: draftPath, value: canonical });
           setBlurredDraft(null);
           if (next.kind === 'value' || next.kind === 'empty') {
             try {
               onValueChange(next.value);
+              onDraftCanonicalChange?.(false);
               onDraftChange?.(undefined);
               onRawDraftChange(raw, next.value);
               return;
@@ -150,6 +163,7 @@ export function WtInputField({
             }
           }
           onRawDraftChange(null);
+          onDraftCanonicalChange?.(canonical);
           onDraftChange?.({ text: raw, message: InvalidNumericDraftMessage });
         }}
         required={required}

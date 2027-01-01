@@ -24,7 +24,11 @@ priv fn checkpoint_path(path: str, source: Rows, target: Rows) -> Option<str> {
 
 priv fn checkpoint_rows(mut rows: Rows, name: str, slots: [Row]) fails { SessionIssue } {
     let _ = ensure_collection(mut rows, name)
-    for slot in slots { register_row(mut rows, name, slot.index, slot.key)? }
+    for i in 0..slots.len() {
+        let slot = slots[i]
+        if trim_space(slot.key).is_empty() || i > 0 && slots[i - 1].index >= slot.index { fail bad_request(name) }
+        register_row(mut rows, name, slot.index, slot.key)?
+    }
 }
 
 priv fn checkpoint_layout(current: Layout, request: std.json.Value, state: Snapshot) -> Layout fails { SessionIssue } {

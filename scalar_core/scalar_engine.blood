@@ -617,7 +617,7 @@ priv fn compile_buffer(input: [u8]) -> Option<Engine> {
                 e.has_decimal = true
                 scale = value.scale
                 num = value.n
-                bound += 128
+                bound += if 6 * len > 128 { 6 * len } else { 128 }
             } else if tag == 5 {
                 kind = KIND_TEXT
                 bound += 6 * len
@@ -701,6 +701,11 @@ priv fn compile_buffer(input: [u8]) -> Option<Engine> {
                 return .None
             }
             if val.kind == KIND_TEXT { return .None }
+            if val.kind == KIND_DECIMAL {
+                // Allow for the quoted, escaped decimal in the full session reply.
+                bound += 6 * (val.scale.to_u64() + 20)
+                if bound > reply_limit { return .None }
+            }
             store_val(mut e, slot, val)
             let edge = e.slots[slot.to_u64()].dep_head
             while edge != NO_EDGE {

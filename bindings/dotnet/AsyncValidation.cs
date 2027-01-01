@@ -43,27 +43,31 @@ public sealed partial class Session
 
     internal void CancelValidation(string path, long ticket, Exception original)
     {
-        if (IsClosed) return;
-        try { AsyncCommand(new() { ["type"] = "cancel", ["path"] = path, ["ticket"] = ticket }); }
-        catch (Exception cleanup) { original.Data["WellTaut.CancelValidation"] = cleanup; }
+        lock (gate)
+        {
+            if (IsClosed) return;
+            try { AsyncCommand(new() { ["type"] = "cancel", ["path"] = path, ["ticket"] = ticket }); }
+            catch (Exception cleanup) { original.Data["WellTaut.CancelValidation"] = cleanup; }
+        }
     }
 
     internal static async Task<IReadOnlyList<string>> AwaitMessages(
         Func<Task<IReadOnlyList<string>>> validate, CancellationToken cancellationToken)
     {
+        IReadOnlyList<string> errors;
         try
         {
-            var errors = await validate().WaitAsync(cancellationToken).ConfigureAwait(false);
+            errors = await validate().WaitAsync(cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
-            if (errors is null || errors.Any(message => message is null))
-                throw new InvalidDataException("An async validator must return a list of messages.");
-            return errors;
         }
         catch (Exception ex)
         {
             cancellationToken.ThrowIfCancellationRequested();
             return [$"Async validation error: {ex.Message}"];
         }
+        if (errors is null || errors.Any(message => message is null))
+            throw new InvalidDataException("An async validator must return a list of messages.");
+        return errors;
     }
 
     /// <summary>Run a host check only when Blood issues a ticket. Late replies cannot replace current evidence.</summary>
@@ -82,11 +86,14 @@ public sealed partial class Session
         {
             var errors = await AwaitMessages(() => validate(candidate, cancellationToken), cancellationToken)
                 .ConfigureAwait(false);
-            if (IsClosed) return ValidationResult.Ignored(path);
-            return ValidationResult.Resolved(path, AsyncCommand(new()
+            lock (gate)
             {
-                ["type"] = "resolve", ["path"] = path, ["ticket"] = ticket, ["errors"] = errors.ToArray()
-            }));
+                if (IsClosed) return ValidationResult.Ignored(path);
+                return ValidationResult.Resolved(path, AsyncCommand(new()
+                {
+                    ["type"] = "resolve", ["path"] = path, ["ticket"] = ticket, ["errors"] = errors.ToArray()
+                }));
+            }
         }
         catch (Exception error)
         {

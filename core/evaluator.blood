@@ -253,6 +253,7 @@ priv fn evaluate_call(expr: Expression, cells: Map<str, Cell>, omitted: Set<str>
         if expr.nodes[args[0]] is Node.Call { name: inner, args: source } {
             if inner == "SQRT" && source.len() == 1 {
                 let x = evaluate_node(expr, cells, omitted, runtime, mut frame, binding, source[0])?
+                if runtime.promotion.is_some() { select_mode(mut frame, args[0], source[0]) }
                 let radicand = exact_number(x, runtime.policy)?
                 if radicand.numerator.is_neg() { fail invalid_argument() }
                 if name != "ROUND" {
@@ -273,7 +274,7 @@ priv fn evaluate_call(expr: Expression, cells: Map<str, Cell>, omitted: Set<str>
     if name == "MATCH" { return match_result(mut frame.patterns, values)? }
     try {
         if runtime.decimal { precise_builtin(name, values, runtime.policy)? }
-        else { eager_builtin(name, values)? }
+        else { eager_builtin(name, values, runtime.policy)? }
     } catch { problem => fail call_failure(problem, expr, name, args) }
 }
 
@@ -287,6 +288,7 @@ priv fn filtered(expr: Expression, cells: Map<str, Cell>, omitted: Set<str>, run
     let exact = from_count(0)
     let size = array_length(source)?
     let wide = aggregate_policy(runtime.policy, size)
+    let mode = OperandMode.Neutral
     for i in 0..size {
         let item = [array_item(source, i)?]
         let predicate = evaluate_node(expr, cells, omitted, runtime, mut frame, item, args[1])?
@@ -299,6 +301,9 @@ priv fn filtered(expr: Expression, cells: Map<str, Cell>, omitted: Set<str>, run
         if name == "COUNT_IF" { total += 1.0 }
         if name == "SUM_IF" {
             let term = if args.len() == 3 { evaluate_node(expr, cells, omitted, runtime, mut frame, item, args[2])? } else { item[0].clone() }
+            if args.len() == 3 && runtime.promotion is .Some(p) {
+                mode = combine_modes(p, mode, frame.modes.lookup(args[2]) ?? OperandMode.Neutral)
+            }
             if runtime.decimal {
                 exact = arithmetic(exact, "+", exact_number(term, runtime.policy)?, wide)?
                 continue
@@ -307,6 +312,7 @@ priv fn filtered(expr: Expression, cells: Map<str, Cell>, omitted: Set<str>, run
             total += value
         }
     }
+    if args.len() == 3 && runtime.promotion.is_some() { frame.modes.insert(args[2], mode) }
     if name == "ALL" || name == "ANY" { return Value.Boolean { value: name == "ALL" } }
     if runtime.decimal {
         if name == "COUNT_IF" { return Value.Exact { value: decimal_result("${total.to_u64()}", runtime.policy)? } }

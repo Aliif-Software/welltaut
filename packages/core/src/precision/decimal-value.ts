@@ -140,7 +140,10 @@ export function overrideDecimalShape(
     let byShape = byPrevious.get(priorItems);
     if (!byShape) byPrevious.set(priorItems, (byShape = new Map()));
     const cached = byShape.get(shape);
-    if (cached) return cached.result;
+    if (cached) {
+      if (stack.includes(cached)) throw new DecimalError(ErrorCode.EvalTypeMismatch, 'Cyclic array');
+      return cached.result;
+    }
     const frame: Frame = { value: items, previous: priorItems, shape, index: 0 };
     byShape.set(shape, frame);
     stack.push(frame);

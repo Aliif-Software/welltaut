@@ -53,6 +53,8 @@ def reset(
 
 
 def patch_metadata(path: str, patch: Record, *, unset: Sequence[str] = ()) -> Command:
+    if isinstance(unset, (str, bytes)):
+        raise TypeError("unset must be a sequence of metadata field names")
     command: Command = {"type": "PATCH_METADATA", "path": path, "payload": patch}
     if unset:
         command["unset"] = tuple(unset)
@@ -60,7 +62,7 @@ def patch_metadata(path: str, patch: Record, *, unset: Sequence[str] = ()) -> Co
 
 
 def append_item(path: str, fields: Mapping[str, Value] | None = None) -> Command:
-    return {"type": "APPEND_ITEM", "path": path, "payload": dict(fields or {})}
+    return {"type": "APPEND_ITEM", "path": path, "payload": dict({} if fields is None else fields)}
 
 
 def remove_item(path: str, row: int | str) -> Command:

@@ -248,6 +248,7 @@ export class Transactions {
         for (let i = next.length - 1; i >= 0; i--) pending.push({ action: next[i], depth: depth + 1 });
         const child = pending.pop();
         if (!child) return;
+        frame.check();
         depth = child.depth;
         current = this.#applyOne(frame, child.action, false);
       }
@@ -266,8 +267,9 @@ export class Transactions {
     this.assertWritable();
     this.#owner.assertCompiled();
     if (this.#events.emitting) {
+      const identity = this.#events.start();
       this.#events.enqueue(command);
-      return emptyChange(this.#events.start());
+      return emptyChange(identity);
     }
     // Blood validates and reserves one append atomically. Without a plugin
     // that can derive more edits, a nested copy of the whole form is redundant.

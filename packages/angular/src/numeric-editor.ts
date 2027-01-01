@@ -9,7 +9,7 @@ import {
 import { canClearNumericEdit, parseNumericEdit } from '@welltaut/internal-focus';
 
 import { formatDisplayValue } from './format-display-value';
-import { OBSERVE_EDIT_RESET } from './services/edit-reset';
+import { canonicalDrafts, OBSERVE_EDIT_RESET } from './services/edit-reset';
 import type { WtEngineService, WtPathSource } from './services/wt-engine.service';
 
 export interface WtNumericEditorOptions {
@@ -66,7 +66,12 @@ export function createWtNumericEditor(
       const exact = activeEngine?.isDecimalInput(fieldPath) ?? false;
       const decimal = exact ? activeEngine?.getDecimalOptions() : undefined;
       const edit = buffer();
-      const mode = draft() || edit?.text != null ? (edit?.canonical ?? false) : undefined;
+      const activeDraft = draft();
+      const mode = activeDraft
+        ? (edit?.canonical ?? canonicalDrafts.has(activeDraft))
+        : edit?.text != null
+          ? edit.canonical
+          : undefined;
       const { parsed, canonical } = parseNumericEdit(
         raw,
         text(),

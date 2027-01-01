@@ -217,26 +217,48 @@ function hasImplicitDecimalDivision(
       if (isBuiltinEvaluator(node.callee, registry.get(node.callee)?.evaluate) === false) {
         return node.args.some((arg) => hasImplicitDecimalDivision(arg, registry, maxScale));
       }
-      const exponent = node.args[1];
-      if (
-        exactContext === false &&
-        node.callee === FunctionName.Power &&
-        (exponent?.type !== AstNodeType.Literal || typeof exponent.value !== 'number' || exponent.value < 0)
-      ) {
-        return true;
-      }
-      let base = node.args[0];
-      while (base?.type === AstNodeType.UnaryExpression && base.operator === '-') base = base.argument;
-      if (
-        !exactContext &&
-        node.callee === FunctionName.Power &&
-        base?.type === AstNodeType.Literal &&
-        typeof base.value === 'number' &&
-        exponent?.type === AstNodeType.Literal &&
-        typeof exponent.value === 'number'
-      ) {
-        const x = parseNormalizedDecimal(base.raw ?? String(base.value), undefined, maxScale);
-        if (typeof x === 'object' && x.scale * exponent.value > maxScale) return true;
+      if (!exactContext && node.callee === FunctionName.Power) {
+        let exponent = node.args[1];
+        const negative = exponent?.type === AstNodeType.UnaryExpression && exponent.operator === '-';
+        if (exponent?.type === AstNodeType.UnaryExpression && exponent.operator === '-') exponent = exponent.argument;
+        if (exponent?.type !== AstNodeType.Literal || typeof exponent.value !== 'number') return true;
+        const n = negative ? -exponent.value : exponent.value;
+        if (n === 0) return false;
+        if (!Number.isInteger(n)) return true;
+        let base = node.args[0];
+        while (base?.type === AstNodeType.UnaryExpression && base.operator === '-') base = base.argument;
+        const wrapped =
+          base?.type === AstNodeType.CallExpression &&
+          base.callee === FunctionName.Decimal &&
+          base.args.length === 1 &&
+          isBuiltinEvaluator(base.callee, registry.get(base.callee)?.evaluate);
+        if (
+          base?.type === AstNodeType.CallExpression &&
+          base.callee === FunctionName.Decimal &&
+          base.args.length === 1 &&
+          isBuiltinEvaluator(base.callee, registry.get(base.callee)?.evaluate)
+        ) {
+          base = base.args[0];
+        }
+        if (base?.type !== AstNodeType.Literal || (!wrapped && typeof base.value !== 'number')) return n < 0;
+        const rawBase = typeof base.value === 'string' ? base.value : (base.raw ?? String(base.value));
+        const x = parseNormalizedDecimal(rawBase, undefined, maxScale);
+        if (typeof x === 'object') {
+          if (n > 0) return x.scale * n > maxScale;
+          let c = BigInt(x.coefficient);
+          if (c === 0n) return false;
+          let scale = 0;
+          for (const factor of [2n, 5n]) {
+            let count = 0;
+            while (c % factor === 0n) {
+              count += 1;
+              c /= factor;
+            }
+            scale = Math.max(scale, count - x.scale);
+          }
+          return c !== 1n || -n * scale > maxScale;
+        }
+        return n < 0;
       }
       if (node.callee === FunctionName.Sqrt || (exactContext === false && node.callee === FunctionName.Avg)) {
         return true;
@@ -288,7 +310,11 @@ function resolveLintSources(
   const matcher = column && wildcard !== dependency ? wildcardMatcher(dependency) : null;
   const matches = matcher ? column?.filter(matcher) : column;
   // A template may promote an aggregate as soon as its first matching row is added.
-  return matches?.length ? matches : [fields.has(dependency) ? dependency : wildcard];
+  return matches?.length
+    ? dependency === wildcard && fields.has(wildcard)
+      ? [...matches, wildcard]
+      : matches
+    : [fields.has(dependency) ? dependency : wildcard];
 }
 
 function resolveDecimalLintPaths(

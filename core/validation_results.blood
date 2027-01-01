@@ -41,6 +41,7 @@ priv fn computed_candidate(value: Value, policy: DecimalPolicy) -> Value {
 }
 
 priv fn validate_candidate(s: Session, path: str, move value: Value, context: ValidationContext) -> ValidationResult {
+    if !s.is_visible(path) { return ValidationResult { path: path.clone() } }
     if decimal_input_path(s.layout, path) && !(value is Value.Null) {
         let Value.Text { value: text } = value else {
             return candidate_error(path, "Decimal inputs require a decimal string or null")

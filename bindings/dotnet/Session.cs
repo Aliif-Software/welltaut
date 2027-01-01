@@ -9,6 +9,7 @@ public sealed partial class Session : IDisposable
     private readonly ulong handle;
     private readonly object gate = new();
     private volatile bool closed;
+    private bool executing;
 
     internal Session(WtRuntime owner, ulong handle)
     {
@@ -24,6 +25,7 @@ public sealed partial class Session : IDisposable
     {
         lock (gate)
         {
+            if (executing) throw new WellTautException("REENTRANT_TRANSACTION");
             ObjectDisposedException.ThrowIf(IsClosed, this);
             if (request.Length > 134_217_728) throw new ArgumentOutOfRangeException(nameof(request));
             try { return owner.Execute(handle, request); }
@@ -41,6 +43,7 @@ public sealed partial class Session : IDisposable
     {
         lock (gate)
         {
+            if (executing) throw new WellTautException("REENTRANT_TRANSACTION");
             ObjectDisposedException.ThrowIf(IsClosed, this);
             try { return owner.TryEditScalar(handle, path, value, mode, out reply); }
             catch (Exception error)
@@ -57,6 +60,7 @@ public sealed partial class Session : IDisposable
     {
         lock (gate)
         {
+            if (executing) throw new WellTautException("REENTRANT_TRANSACTION");
             if (closed) return;
             closed = true;
             owner.Close(handle);

@@ -104,8 +104,14 @@ function getCachedEngineSnapshot(engine: WtEngine): Readonly<Record<string, unkn
   if (cached && cached.version === version) {
     return cached.value;
   }
+  if (engine.isInTransaction()) {
+    throw new WtProtocolError(
+      ErrorCode.TransactionAlreadyActive,
+      'Read snapshot in committed state before the batch or preview.',
+    );
+  }
   const value = engine.getBlackboard().snapshot() as Readonly<Record<string, unknown>>;
-  if (!engine.isInTransaction()) cachedSnapshots.set(engine, { version, value });
+  cachedSnapshots.set(engine, { version, value });
   return value;
 }
 

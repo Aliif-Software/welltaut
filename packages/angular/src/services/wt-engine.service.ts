@@ -353,7 +353,22 @@ export class WtEngineService implements OnDestroy {
   }
 
   public batch<Result>(fn: BatchCallback<Result>): void {
-    this.requireEngine().batch<Result>(fn);
+    const outer = this.pendingCanonical === null;
+    if (outer) this.pendingCanonical = new Map();
+    try {
+      this.requireEngine().batch<Result>(fn);
+      if (outer && this.pendingCanonical) {
+        for (const [path, canonical] of this.pendingCanonical) {
+          const stored = this.validation?.getFieldSlice(path).draft;
+          if (stored) {
+            if (canonical) canonicalDrafts.add(stored);
+            else canonicalDrafts.delete(stored);
+          }
+        }
+      }
+    } finally {
+      if (outer) this.pendingCanonical = null;
+    }
   }
 
   public withPreview<Result>(commands: ActionCommand[], project: PreviewCallback<Result>): Result {
@@ -434,8 +449,17 @@ export class WtEngineService implements OnDestroy {
     return this.validation?.getValidationStatus(paths) ?? null;
   }
 
+  private pendingCanonical: Map<string, boolean> | null = null;
+
   public setDraft(path: string, draft: FieldDraft | undefined, canonical = false): void {
     this.validation?.setDraft(path, draft);
+    if (this.engine?.isInTransaction()) {
+      if (this.pendingCanonical) {
+        if (draft) this.pendingCanonical.set(path, canonical);
+        else this.pendingCanonical.delete(path);
+      }
+      return;
+    }
     if (draft) {
       const stored = this.validation?.getFieldSlice(path).draft;
       if (stored) {

@@ -64,12 +64,16 @@ export interface LazyArguments {
 
 export function restoreSyntax(records: readonly SyntaxNode[]): ASTNode[] {
   const nodes: ASTNode[] = [];
+  const overflow = Symbol.for('welltaut.oversized');
+  let oversized = false;
   function child(id: number) {
     const node = nodes[id];
     if (!node) throw new TypeError('Invalid expression node reference');
+    oversized ||= Reflect.get(node, overflow) === true;
     return node;
   }
   for (const record of records) {
+    oversized = false;
     switch (record.type) {
       case 'Number':
         nodes.push(
@@ -104,6 +108,10 @@ export function restoreSyntax(records: readonly SyntaxNode[]): ASTNode[] {
       case 'WildcardExpression':
         nodes.push({ ...record, object: child(record.object) });
         break;
+    }
+    const node = nodes[nodes.length - 1];
+    if (node && (oversized || (node.type === 'Literal' && node.numericOverflow))) {
+      Object.defineProperty(node, overflow, { value: true });
     }
   }
   return nodes;

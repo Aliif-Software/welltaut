@@ -16,19 +16,20 @@ import { StateVersion } from './state-version';
 import { cloneEvalError, cloneValue, setOwnProperty } from './transaction';
 
 const MAX_ROW_KEY_DIGITS = String(Number.MAX_SAFE_INTEGER).length;
+const MAX_SAFE_KEY_SEQUENCE = BigInt(Number.MAX_SAFE_INTEGER);
 
 /** The final safe sequence is restorable even though no further key can follow it. */
 export function importedRowKeySequence(key: string): number {
   const digits = key.match(/#(\d+)$/)?.[1];
   if (digits === undefined) return 0;
-  const sequence = Number(digits);
-  if (digits.length > MAX_ROW_KEY_DIGITS || Number.isSafeInteger(sequence) === false) {
+  const trimmed = digits.replace(/^0+/, '') || '0';
+  if (trimmed.length > MAX_ROW_KEY_DIGITS || BigInt(trimmed) > MAX_SAFE_KEY_SEQUENCE) {
     throw new WtProtocolError(ErrorCode.InvalidCommand, 'Imported row key sequence exceeds safe integer range.', {
       operation: 'importState',
       reason: 'stateOrder',
     });
   }
-  return sequence;
+  return Number(trimmed);
 }
 
 /** Build a serializable state snapshot from blackboard value and error nodes. */

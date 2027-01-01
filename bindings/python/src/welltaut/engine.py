@@ -209,8 +209,12 @@ class WtEngine:
 
     def compile(self, schema: Record, *, options: Record | None = None) -> Record:
         with self._operation():
-            observers = [p.on_compile for p in self._plugins if type(p).on_compile is not Plugin.on_compile]
-            request = {"schema": schema, "options": options or {}}
+            observers = [
+                p.on_compile
+                for p in self._plugins
+                if getattr(p.on_compile, "__func__", p.on_compile) is not Plugin.on_compile
+            ]
+            request = {"schema": schema, "options": {} if options is None else options}
             # Capture once before a host function or observer can change the
             # caller's schema. The last observer can keep the private copy.
             if observers:
@@ -231,7 +235,7 @@ class WtEngine:
         if change.revision != self._revision:
             self._revision = change.revision
             for plugin in self._plugins:
-                if type(plugin).after_transaction is not Plugin.after_transaction:
+                if getattr(plugin.after_transaction, "__func__", plugin.after_transaction) is not Plugin.after_transaction:
                     self._notify(plugin.after_transaction, change._for_listener(), self._view)
             for listener in list(self._listeners.values()):
                 self._notify(listener, change._for_listener())
@@ -350,12 +354,16 @@ class WtEngine:
 
     def import_state(self, state: Record, *, options: Record | None = None) -> ChangeSet:
         with self._operation():
-            request = {"state": state, "options": options or {}}
+            request = {"state": state, "options": {} if options is None else options}
             return self._publish(self._request({"import": request}))
 
     def lint(self, schema: Record, *, options: Record | None = None) -> Record:
         with self._operation():
-            request = {"schema": schema, "options": options or {}, "custom": self._functions.names}
+            request = {
+                "schema": schema,
+                "options": {} if options is None else options,
+                "custom": self._functions.names,
+            }
             return cast(Record, self._send({"lint": request})["lint"])
 
     def migrate(self, state: Record, steps: Sequence[Record]) -> Record:
@@ -411,15 +419,16 @@ class WtEngine:
             for handler in handlers:
                 try:
                     messages = await handler(_snapshot(candidate), ValidatorContext(path, self._view))
+                except Exception as error:  # noqa: BLE001 - report user errors, propagate cancellation
+                    errors.append(f"Async validation error: {error}")
+                else:
                     if (
                         not isinstance(messages, Sequence)
-                        or isinstance(messages, str)
+                        or isinstance(messages, (str, bytes))
                         or not all(isinstance(item, str) for item in messages)
                     ):
                         raise TypeError("An async validator must return a sequence of messages")
                     errors.extend(messages)
-                except Exception as error:  # noqa: BLE001 - report user errors, propagate cancellation
-                    errors.append(f"Async validation error: {error}")
                 if self._session.closed:
                     return ignored
                 with self._operation():

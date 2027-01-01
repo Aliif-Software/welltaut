@@ -23,7 +23,7 @@ export {
 
 const oversized = new WeakSet<ASTNode>();
 export function hasOversizedLiteral(ast: ASTNode): boolean {
-  return oversized.has(ast);
+  return oversized.has(ast) || Reflect.get(ast, Symbol.for('welltaut.oversized')) === true;
 }
 
 export class Parser {
@@ -230,7 +230,7 @@ export class Parser {
   private parsePrimary(): ASTNode {
     this.skipWhitespace();
 
-    if (this.isIdentifierStart(this.peek())) {
+    if (this.isIdentifierStart()) {
       return this.parseIdentifierLike();
     }
 
@@ -393,10 +393,10 @@ export class Parser {
     let result = '';
 
     while (this.position < this.input.length) {
-      const char = this.peek();
-      if (this.isIdentifierStart(char) || this.isDigit(char)) {
+      const char = String.fromCodePoint(this.input.codePointAt(this.position) ?? 0);
+      if (result ? /[$_\p{ID_Continue}]/u.test(char) : this.isIdentifierStart()) {
         result += char;
-        this.position++;
+        this.position += char.length;
       } else {
         break;
       }
@@ -556,8 +556,8 @@ export class Parser {
     return /[a-zA-Z]/.test(char);
   }
 
-  private isIdentifierStart(char: string): boolean {
-    return /[a-zA-Z_$]/.test(char) || (char.charCodeAt(0) >= 128 && !/\s/.test(char));
+  private isIdentifierStart(): boolean {
+    return /[$_\p{ID_Start}]/u.test(String.fromCodePoint(this.input.codePointAt(this.position) ?? 0));
   }
 
   private isDigit(char: string): boolean {

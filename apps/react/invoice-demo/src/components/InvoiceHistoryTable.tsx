@@ -1,4 +1,5 @@
-import { fmtMoney, type FinalizedInvoice } from '../invoice.models';
+import type { FinalizedInvoice } from '../invoice.models';
+import { formatCurrency } from './InvoiceSummaryPanel';
 
 export function InvoiceHistoryTable({
   invoices,
@@ -45,8 +46,8 @@ export function InvoiceHistoryTable({
                 <td className="px-4 py-3 font-medium text-foreground">{invoice.customerName}</td>
                 <td className="px-4 py-3 text-muted">{invoice.invoiceDate}</td>
                 <td className="px-4 py-3 text-right font-mono">{invoice.itemCount}</td>
-                <td className="px-4 py-3 text-right font-mono">${fmtMoney(invoice.subtotal)}</td>
-                <td className="px-4 py-3 text-right font-mono font-medium">${fmtMoney(invoice.total)}</td>
+                <td className="px-4 py-3 text-right font-mono">{formatCurrency(invoice.subtotal)}</td>
+                <td className="px-4 py-3 text-right font-mono font-medium">{formatCurrency(invoice.total)}</td>
                 <td className="px-4 py-3 text-right">
                   <button
                     type="button"

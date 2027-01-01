@@ -29,7 +29,7 @@ import {
 import { normalizeInvoiceNumericInput } from '../../../shared/invoice-schema';
 import { deriveValidationBannerError, invoiceCalculationPaths } from '../../../shared/invoice-validation';
 import { focusIssueTarget } from '../../../shared/issue-focus';
-import { PresetId, SHARE_PAYLOAD_VERSION, SchemaFormat, ShareMode } from '../../../shared/playground/constants';
+import { SHARE_PAYLOAD_VERSION, SchemaFormat, ShareMode } from '../../../shared/playground/constants';
 import { encodeSharePayload } from '../../../shared/playground/share';
 import { EngineStatePanel } from './components/EngineStatePanel';
 import { InvoiceHistoryTable } from './components/InvoiceHistoryTable';
@@ -275,7 +275,6 @@ function InvoiceWorkspaceBody({
                       v: SHARE_PAYLOAD_VERSION,
                       mode: ShareMode.Inputs,
                       schemaFormat: SchemaFormat.WellTaut,
-                      preset: PresetId.NativeInvoice,
                       schema: invoiceSchema,
                       data: data as Record<string, unknown>,
                     });
@@ -381,7 +380,11 @@ function InvoiceWorkspaceBody({
                 }
               }}
             />
-            <EngineStatePanel engine={wt.engine} state={displayedEngineState} version={wt.schemaVersion} />
+            <EngineStatePanel
+              engine={isFinalized ? undefined : wt.engine}
+              state={displayedEngineState}
+              version={wt.schemaVersion}
+            />
           </div>
         </aside>
       </div>

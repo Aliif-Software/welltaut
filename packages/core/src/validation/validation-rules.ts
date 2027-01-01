@@ -5,6 +5,7 @@ import type { EngineLifecycleObserver } from '../core/engine-internal';
 import { previewMutation, WtProtocolError } from '../core/errors';
 import { IndexedDependencies } from '../core/indexed-dependencies';
 import type { ChangeSet, WtField, WtSchema, EngineValue } from '../core/model';
+import { wildcardMatcher } from '../core/path';
 import { normalizeToWildcard, PartialWildcards, rowSegments, rowScopeForPath, ROW_WILDCARD } from '../core/path';
 import { RelativeBindingIndex } from '../core/relative-binding-index';
 import { RowMap } from '../core/row-index';
@@ -172,10 +173,12 @@ export class ValidationRules {
       const alias = bindsValidationValue(path, schema);
       rules = rules.filter((rule) => {
         if (validators.has(rule.rule.trim())) return false;
-        const deps = rule.rawDependencies ?? [];
+        const parsed = rule.ast ?? this.host.parseExpression(rule.rule);
+        const deps = rule.rawDependencies ?? (parsed.ok ? extractDependencies(parsed.node) : []);
         if (alias && deps.some((dep) => dep === 'value' || indexedArrayBase(dep) === 'value')) return false;
         return !bindExpression(path, deps, schema, scope).paths.some(
-          (dep) => dep === path || indexedArrayBase(dep) === path,
+          (dep) =>
+            dep === path || indexedArrayBase(dep) === path || (dep.includes('[*]') && wildcardMatcher(dep)(path)),
         );
       });
     }

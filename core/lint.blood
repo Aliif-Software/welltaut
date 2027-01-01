@@ -248,18 +248,54 @@ priv fn lint_declarations(mut report: LintReport, request: std.json.Value) fails
     let graph = Graph.new()
     for i in 0..edges.len() { graph.register_fresh(edges.keys_view()[i], edges.values_view()[i]) }
     let groups = graph.cycles()
+    let seen_nodes = Set.new<str>()
     for group in groups {
         lint_error(mut report, group[0], "CYCLE_DETECTED", "Cycles detected: ${std.text.join(group, " -> ")}")
+        for member in group {
+            let _ = seen_nodes.insert(member.clone())
+            let _ = seen_nodes.insert(wildcard_column(member))
+        }
     }
-    if !groups.is_empty() { return }
-    // Still look for independent feedback when a rule references a missing
-    // field. A staged compile builds bindings without executing any formula.
+    // Clear invalid expressions and validations on a copy so unrelated syntax
+    // errors do not suppress template-cycle detection across valid declarations.
+    let bad = Set.new<str>()
+    for issue in report.issues {
+        if issue.severity == "error" && !issue.path.is_empty() && issue.code != "CYCLE_DETECTED" {
+            let _ = bad.insert(issue.path.clone())
+        }
+    }
+    for i in 0..layout.fields.len() {
+        let name = layout.fields.keys_view()[i].clone()
+        let field = layout.fields.values_view()[i].clone()
+        field.checks = []
+        if bad.contains(name) {
+            field.rule = .None
+            field.visibility = .None
+        }
+        layout.fields.insert(move name, move field)
+    }
+    for t in 0..layout.templates.len() {
+        let row = layout.templates[t].clone()
+        for i in 0..row.len() {
+            let name = row.keys_view()[i].clone()
+            let field = row.values_view()[i].clone()
+            field.checks = []
+            row.insert(move name, move field)
+        }
+        layout.templates[t] = move row
+    }
     layout.unresolved = true
     try { let _ = compile_candidate(move layout, .None, .None, HostFunctions { definitions: report.definitions.clone() }, true)? } catch {
         SessionIssue { code, path, cycle, .. } => {
             if code == "COMPILE_CYCLE_DETECTED" {
                 if cycle.is_empty() { lint_error(mut report, path, "CYCLE_DETECTED", "Dependency cycle detected") }
-                else { lint_error(mut report, cycle[0], "CYCLE_DETECTED", "Cycles detected: ${std.text.join(cycle, " -> ")}") }
+                else {
+                    let message = "Cycles detected: ${std.text.join(cycle, " -> ")}"
+                    let seen = for member in cycle {
+                        if seen_nodes.contains(member) || seen_nodes.contains(wildcard_column(member)) { break true }
+                    } else { false }
+                    if !seen { lint_error(mut report, cycle[0], "CYCLE_DETECTED", message) }
+                }
             }
         },
     }

@@ -15,10 +15,13 @@ test "lint examines each rule without changing a live session" {
 
 test "lint handles callback boundaries, signed exponents and padded validator names" {
     let s = new_live_session()
-    let schema = "{\"required\":{\"rule\":\"POWER(2, -1)\",\"precision\":\"DECIMAL\"},\"x\":{\"validations\":[{\"rule\":\" required \",\"message\":\"missing\"}]}}"
+    let schema = "{\"required\":{\"rule\":\"POWER(3, -1)\",\"precision\":\"DECIMAL\"},\"x\":{\"validations\":[{\"rule\":\" required \",\"message\":\"missing\"}]}}"
     let report = execute_command(mut s, "{\"lint\":{\"schema\":${schema}}}")?
     assert report.contains("UNROUNDED_DECIMAL_DIVISION")
     assert report.contains("UNUSED_COMPUTED")
+    assert !execute_command(mut s, "{\"lint\":{\"schema\":{\"p\":{\"rule\":\"POWER(2, -1)\",\"precision\":\"DECIMAL\"}}}}")?.contains("UNROUNDED_DECIMAL_DIVISION")
+    assert !execute_command(mut s, "{\"lint\":{\"schema\":{\"p\":{\"rule\":\"POWER(0.5, -1)\",\"precision\":\"DECIMAL\"}}}}")?.contains("UNROUNDED_DECIMAL_DIVISION")
+    assert execute_command(mut s, "{\"lint\":{\"schema\":{\"p\":{\"rule\":\"POWER(DECIMAL(\\\"0.1\\\"), 37)\",\"precision\":\"DECIMAL\"}}}}")?.contains("UNROUNDED_DECIMAL_DIVISION")
     let custom = execute_command(mut s, "{\"lint\":{\"schema\":${schema},\"custom\":[\"POWER\"],\"impure\":[\"POWER\"]}}")?
     assert !custom.contains("UNROUNDED_DECIMAL_DIVISION")
     assert custom.contains("IMPURE_FUNCTION_CALL")

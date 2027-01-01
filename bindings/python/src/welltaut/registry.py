@@ -94,9 +94,9 @@ class Validators:
         self._handlers: dict[str, Validator] = {}
 
     def register(self, name: str, validate: Validator) -> None:
-        name = self._request({"validatorName": name})["name"]
         if not callable(validate) or inspect.iscoroutinefunction(validate):
             raise TypeError("A named validator must be synchronous")
+        name = self._request({"validatorName": name})["name"]
         self._handlers[name] = validate
 
     def clear(self) -> None:

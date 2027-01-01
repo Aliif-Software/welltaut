@@ -22,7 +22,14 @@ export function hasOptionStringCollision(options: readonly Option[] | undefined)
   }
   const seen = new Set<string>();
   for (const option of options) {
-    if (option.value === null || Array.isArray(option.value)) return true;
+    if (
+      option.value === null ||
+      option.value === '' ||
+      Array.isArray(option.value) ||
+      (typeof option.value === 'string' && (option.value.startsWith('array:') || option.value.startsWith('graph:')))
+    ) {
+      return true;
+    }
     const key = formatDisplayValue(option.value);
     if (seen.has(key)) return true;
     seen.add(key);

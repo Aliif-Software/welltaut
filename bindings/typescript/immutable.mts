@@ -20,6 +20,16 @@ export function cloneData<T>(value: T, command = false): T {
   function copy(item: unknown): unknown {
     if (!command && (typeof item === 'symbol' || typeof item === 'function')) return structuredClone(item);
     if (!item || typeof item !== 'object') return item;
+    if (
+      command &&
+      (ArrayBuffer.isView(item) ||
+        item instanceof Date ||
+        item instanceof RegExp ||
+        item instanceof Map ||
+        item instanceof Set)
+    ) {
+      return item;
+    }
     const existing = seen.get(item);
     if (existing) return existing;
     const array = Array.isArray(item);

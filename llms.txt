@@ -31,8 +31,12 @@ The `main` branch builds SDK 0.0.1 as local packages. Its behavior includes the 
 ## Unreleased behavior on main
 
 - See the [upgrade notes](CHANGELOG.md#unreleased) before migrating schemas or saved paths. The [consolidated documentation](llms-full.txt) includes the API and design contracts.
-- Field names support Unicode. Reject whitespace anywhere in a path segment and reserve `__proto__`, `constructor` and `prototype` at every level. Update references and saved paths together when renaming fields.
-- Strict precision follows the selected result of `IF`, `?:` and `COALESCE`. Standard numeric literals must be finite even in skipped branches.
+- Field names support Unicode. Identifiers in expressions and Blood `checkFunction` follow Unicode `ID_Start` and `ID_Continue`. Reject whitespace anywhere in a path segment and reserve `__proto__`, `constructor` and `prototype` at every level (including `SchemaTransform`). Update references and saved paths together when renaming fields.
+- `PATCH_METADATA` rejects writes targeting undeclared object or implicit collection parents in both engines.
+- `email` validation rejects C0/C1 control characters and invalid DNS labels.
+- Strict precision follows the selected result of `IF`, `?:` and `COALESCE`, including inside `SUM_IF`. Standard numeric literals must be finite even in skipped branches and restored ASTs.
+- Precision linting skips `UNROUNDED_DECIMAL_DIVISION` for terminating negative `POWER` exponents and warns on overflowing `POWER(DECIMAL(...), n)`. Fully wildcarded aggregates include template rows while partially indexed aggregates honor concrete overrides.
+- React and Angular option encoding uses typed mode when an option value is `''` or starts with `'array:'` or `'graph:'`.
 - `SUM`, `AVG`, `COUNT`, `MIN` and `MAX` visit nested array leaves and skip nulls. Array equality compares elements in order.
 - Reset on hide clears inputs. Hidden computed fields keep evaluating their rules.
 - A warning-level `MATCH` rule allows submission on both a nonmatch and a dynamic pattern failure. The latter reports `EVAL_INVALID_ARGUMENT` in `warnings`. Use error severity to block submission.
