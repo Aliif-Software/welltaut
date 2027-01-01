@@ -7,17 +7,17 @@ import subprocess
 import tarfile
 from pathlib import Path
 
-VERSION = "0.0.25"
+VERSION = "0.0.30"
 ARCHIVES = {
-    "linux-arm64": ("linux-arm64.tar.gz", "68a0dd09f4386ee8a39c4120857e015fc94afa1830ca98341bb7a0fb294b2249"),
-    "linux-x64": ("linux-x86_64.tar.gz", "0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84"),
+    "linux-arm64": ("linux-arm64.tar.gz", "db755c912a1de54152ba1cb7bebcc0cf7266356416df4f29e650df3bae96a387"),
+    "linux-x64": ("linux-x86_64.tar.gz", "634709a5df3dcea0b6922ad6d48c426cfe92987f1457c4a13e678ab4915cf1ab"),
     "darwin-arm64": (
         "macos-arm64.tar.gz",
-        "d480f13c805a11a829297fd5dcc9cb0cef71fbcbbacae87725dd3edaabdbe566",
+        "302e8fa1c7cdf15822870f8c4577eb7fd1f4796f06beedba6f545f2ac55007ed",
     ),
-    "windows-x64": ("windows-x86_64.zip", "5a1b0c39c73243f5371d05e60f9f9880255f1d8e3b5069a86c4c77f4bf81b914"),
+    "windows-x64": ("windows-x86_64.zip", "cd2afe5aeeb4a63d72cf7800b27bb349a99b069ddbae7592852778dbf9fddbec"),
 }
-INSTALLER_SHA256 = "d9d321a1b85fa34f6dd2ba8ebcf2ab4229d657381c043e84cebd7d6b281574df"
+INSTALLER_SHA256 = "65312de2da87419dd4a60c38e50d41441c3e292e21a97235ced05e5b0eee9c50"
 
 
 def download(url: str, destination: Path, expected: str) -> None:

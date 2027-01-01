@@ -2,6 +2,7 @@ import { encodeJson, decodeJson } from './array-transport.mts';
 import { createCompactTransport, registerCompact } from './compact.mts';
 import type { Calculation, Command, FunctionCommand, Result, Runtime, Session, SessionResult } from './protocol.mjs';
 import { scalarTransport } from './scalar.mts';
+import { instantiate } from './wasm-instance.mts';
 
 export type * from './protocol.mjs';
 
@@ -23,8 +24,9 @@ function encode(request: Calculation | Command | FunctionCommand, limit = maxReq
 export function createRuntime(
   module: WebAssembly.Module,
   release?: (bytes: number) => void,
+  retire?: () => void,
 ): Runtime & { reserveSchema(fields: number, rules: number): void } {
-  const wasm = new WebAssembly.Instance(module).exports as EngineExports;
+  const { wasm, retired } = instantiate<EngineExports>(module, retire);
   for (const name of [
     'blood_alloc',
     'blood_free',
@@ -76,6 +78,7 @@ export function createRuntime(
   const cleanup =
     typeof FinalizationRegistry === 'function'
       ? new FinalizationRegistry<bigint>((handle) => {
+          if (retired()) return;
           wasm.wt_session_dispose_v1(handle);
           release?.(wasm.memory.buffer.byteLength);
         })
@@ -105,6 +108,7 @@ export function createRuntime(
       },
       () => {
         cleanup?.unregister(session);
+        if (retired()) return;
         if (wasm.wt_session_dispose_v1(handle) !== 1) throw new Error('Invalid session handle');
         release?.(wasm.memory.buffer.byteLength);
       },

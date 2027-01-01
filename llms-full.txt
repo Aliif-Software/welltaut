@@ -2752,6 +2752,8 @@ A zero result without a trap allows the equivalent JSON operation, such as `{"st
 
 Instantiate `welltaut.wasm` without imports. The module uses SIMD, bulk memory and 64-bit integers. Call `__wasm_call_ctors` once per instance when exported. Allocate scratch space with `blood_alloc(length, 16)` and return it with `blood_free(pointer, length)`. Recreate memory views after allocations and calls that can grow linear memory. Preserve 64-bit tokens exactly, using `bigint` in JavaScript. A session belongs to its creating module instance.
 
+If a WebAssembly call traps, discard the instance and all its sessions. Do not call `blood_free` or dispose handles on that instance, even during cleanup. Create a fresh instance for new work. Never replay a command that may have committed. Python closes the affected `Runtime`. The JavaScript session pool removes the instance, so new sessions can use a fresh one.
+
 The SDK includes a transport that implements these rules. The packaged JavaScript engine can grow the instance before compiling large schemas. Its 160 MiB reservation target applies to that optimization only. Raw ABI hosts choose their own growth policy, and the command and reply limits still apply independently.
 
 ```js
@@ -3519,7 +3521,7 @@ With workspace dependencies installed, run `pnpm run docs:dev` and open the docu
 
 ## Run an invoice
 
-Use Python 3.11 or newer, Node 24.15 or newer in the 24.x line, pnpm 11.0.9, Blood 0.0.25, a native C toolchain, Clang with a wasm32 target and `wasm-ld`. The workspace also supports Node 26. The lockfile pins Binaryen for the final WASM optimization pass. Set `WASM_CC` and `BLOOD_WASM_LD` to absolute paths if the default tools lack WebAssembly support.
+Use Python 3.11 or newer, Node 24.15 or newer in the 24.x line, pnpm 11.0.9, Blood 0.0.30, a native C toolchain, Clang with a wasm32 target (Clang 18+ or Apple Clang 17+ for non-Windows ARM64 builds) and `wasm-ld`. The workspace also supports Node 26. The lockfile pins Binaryen for the final WASM optimization pass. Set `WASM_CC` and `BLOOD_WASM_LD` to absolute paths if the default tools lack WebAssembly support.
 
 ```sh
 pnpm install --frozen-lockfile

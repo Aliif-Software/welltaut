@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Self
 
-from wasmtime import Func, Instance, Memory, Module, Store
+from wasmtime import Func, Instance, Memory, Module, Store, Trap, WasmtimeError
 
 from .contracts import Record
 
@@ -112,7 +112,6 @@ class Runtime:
         # each call (~37 us for 7 arguments). Cache the unchecked C call when
         # the pinned binding layout is available and fall back otherwise.
         try:
-            from wasmtime import Trap, WasmtimeError
             from wasmtime import _bindings as bindings
 
             raw_call = bindings._wasmtime_func_call_unchecked
@@ -159,17 +158,26 @@ class Runtime:
             raise TypeError(f"Expected a WASM function at {name}")
         return export
 
+    def _call(self, function: Func, *args: int | float) -> int:
+        try:
+            return function(self.store, *args)
+        except (Trap, WasmtimeError):
+            # Blood retires the instance, including its allocator and sibling sessions.
+            self.close()
+            raise
+
     @contextmanager
     def _buffer(self, size: int) -> Iterator[int]:
         # The ABI takes lengths in bytes and does not require a terminator.
         size = max(size, 1)
-        pointer = self._allocate(self.store, size, 16)
+        pointer = self._call(self._allocate, size, 16)
         if not pointer:
             raise MemoryError("WASM allocation failed")
         try:
             yield pointer
         finally:
-            self._free(self.store, pointer, size)
+            if not self.closed:
+                self._call(self._free, pointer, size)
 
     def _reply(self, pointer: int, size: int) -> Record:
         # A call may grow memory. Read a fresh copy after the call returns.
@@ -190,7 +198,7 @@ class Runtime:
             self.memory.write(self.store, request, src)
             for _ in range(2):
                 with self._buffer(size) as dst:
-                    count = self._calculate(self.store, src, len(request), dst, size)
+                    count = self._call(self._calculate, src, len(request), dst, size)
                     if 0 < count <= size:
                         return self._reply(dst, count)
                     if not size < -count <= 4_194_304:
@@ -206,19 +214,19 @@ class Runtime:
     def _execute(self, handle: int, command: bytes) -> Record:
         with self._buffer(len(command)) as src:
             self.memory.write(self.store, command, src)
-            size = self._submit(self.store, handle, src, len(command))
+            size = self._call(self._submit, handle, src, len(command))
         # A write may already have committed. Never resubmit to resize the reply.
         if not 0 < size <= 134_217_728:
             raise RuntimeError(f"Session submission failed ({size})")
         with self._buffer(size) as dst:
-            count = self._take(self.store, handle, dst, size)
+            count = self._call(self._take, handle, dst, size)
             if count != size:
                 raise RuntimeError("Cannot retrieve session result")
             return self._reply(dst, count)
 
     def _ensure_scratch(self) -> int:
         if not self._scratch_ptr:
-            pointer = self._allocate(self.store, _SCRATCH_SIZE, 16)
+            pointer = self._call(self._allocate, _SCRATCH_SIZE, 16)
             if not pointer:
                 raise MemoryError("WASM allocation failed")
             self._scratch_ptr = pointer
@@ -246,13 +254,15 @@ class Runtime:
             trap.value = None  # type: ignore[attr-defined]
             error = raw_call(ctx, func_ref, args, 7, trap_ref)  # type: ignore[operator]
             if error:
+                self.close()
                 raise error_type._from_ptr(error)  # type: ignore[attr-defined]
             if trap:
+                self.close()
                 raise trap_type._from_ptr(trap)  # type: ignore[attr-defined]
             count = args[0].i32
         else:
             self.memory.write(self.store, path, scratch)
-            count = self._edit_v2(self.store, handle, scratch, len(path), number, mode, out, _SCRATCH_OUT)
+            count = self._call(self._edit_v2, handle, scratch, len(path), number, mode, out, _SCRATCH_OUT)
         if count == 0:
             return None
         if count < -3:
@@ -260,12 +270,12 @@ class Runtime:
             if size > 134_217_728:
                 raise RuntimeError(f"Session submission failed ({count})")
             if size <= _SCRATCH_OUT:
-                taken = self._take(self.store, handle, out, size)
+                taken = self._call(self._take, handle, out, size)
                 if taken != size:
                     raise RuntimeError("Cannot retrieve session result")
                 return self._reply(out, size)
             with self._buffer(size) as dst:
-                taken = self._take(self.store, handle, dst, size)
+                taken = self._call(self._take, handle, dst, size)
                 if taken != size:
                     raise RuntimeError("Cannot retrieve session result")
                 return self._reply(dst, size)
@@ -294,7 +304,7 @@ class _Session:
         self.runtime._ensure_open()
         if self._handle:
             raise RuntimeError("The session is already open")
-        self._handle = self.runtime._create(self.runtime.store)
+        self._handle = self.runtime._call(self.runtime._create)
         if not self._handle:
             raise RuntimeError("Cannot create session")
         return self
@@ -304,7 +314,7 @@ class _Session:
 
     def close(self) -> None:
         handle, self._handle = self._handle, 0
-        if handle and not self.runtime.closed and self.runtime._dispose(self.runtime.store, handle) != 1:
+        if handle and not self.runtime.closed and self.runtime._call(self.runtime._dispose, handle) != 1:
             raise RuntimeError("Cannot dispose session")
 
     def __call__(self, command: bytes) -> Record:

@@ -18,7 +18,7 @@ import { loadScalarModule } from './wasm-scalar';
 // first instance warm when idle. The compiled module remains reusable.
 function sessionPool<T>(
   module: WebAssembly.Module,
-  create: (module: WebAssembly.Module, release: (bytes: number) => void) => { createSession(): T },
+  create: (module: WebAssembly.Module, release: (bytes: number) => void, retire: () => void) => { createSession(): T },
 ) {
   type Slot = { active: number; app: { createSession(): T } };
   const slots = new Set<Slot>();
@@ -26,9 +26,13 @@ function sessionPool<T>(
     const primary = slots.size === 0;
     const slot: Slot = {
       active: 0,
-      app: create(module, (bytes) => {
-        if (--slot.active === 0 && (!primary || bytes > 64 * 1024 * 1024)) slots.delete(slot);
-      }),
+      app: create(
+        module,
+        (bytes) => {
+          if (--slot.active === 0 && (!primary || bytes > 64 * 1024 * 1024)) slots.delete(slot);
+        },
+        () => slots.delete(slot),
+      ),
     };
     slots.add(slot);
     return slot;

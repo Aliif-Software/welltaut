@@ -12,6 +12,40 @@ const defaultOptions = {
   maxHiddenResetPasses: 10,
 };
 
+// Exercise the packaged pool before any engine has warmed its first instance.
+{
+  const Instance = WebAssembly.Instance;
+  let instances = 0;
+  try {
+    WebAssembly.Instance = class extends Instance {
+      get exports() {
+        const wasm = super.exports;
+        if (!wasm.wt_scalar_compile_v1 || ++instances !== 1) return wasm;
+        return {
+          ...wasm,
+          wt_scalar_compile_v1(handle, _ptr, length, out, capacity) {
+            return wasm.wt_scalar_compile_v1(handle, wasm.memory.buffer.byteLength, length, out, capacity);
+          },
+        };
+      }
+    };
+    const schema = { amount: { value: 42 } };
+    const first = new WtEngine();
+    const sibling = new WtEngine();
+    assert.throws(() => first.compile(schema), WebAssembly.RuntimeError);
+    assert.throws(() => sibling.compile(schema), /retired/);
+    const fresh = new WtEngine();
+    fresh.compile(schema);
+    assert.equal(fresh.exportState().values.amount, 42);
+    assert.equal(instances, 2);
+    first.destroy();
+    sibling.destroy();
+    fresh.destroy();
+  } finally {
+    WebAssembly.Instance = Instance;
+  }
+}
+
 function encodeCompile(entries, options = defaultOptions) {
   let total = 32;
   for (const entry of entries) {

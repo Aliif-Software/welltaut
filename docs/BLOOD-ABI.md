@@ -101,6 +101,8 @@ A zero result without a trap allows the equivalent JSON operation, such as `{"st
 
 Instantiate `welltaut.wasm` without imports. The module uses SIMD, bulk memory and 64-bit integers. Call `__wasm_call_ctors` once per instance when exported. Allocate scratch space with `blood_alloc(length, 16)` and return it with `blood_free(pointer, length)`. Recreate memory views after allocations and calls that can grow linear memory. Preserve 64-bit tokens exactly, using `bigint` in JavaScript. A session belongs to its creating module instance.
 
+If a WebAssembly call traps, discard the instance and all its sessions. Do not call `blood_free` or dispose handles on that instance, even during cleanup. Create a fresh instance for new work. Never replay a command that may have committed. Python closes the affected `Runtime`. The JavaScript session pool removes the instance, so new sessions can use a fresh one.
+
 The SDK includes a transport that implements these rules. The packaged JavaScript engine can grow the instance before compiling large schemas. Its 160 MiB reservation target applies to that optimization only. Raw ABI hosts choose their own growth policy, and the command and reply limits still apply independently.
 
 ```js

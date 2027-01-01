@@ -78,7 +78,48 @@ function checkCleanup(module) {
   }
 }
 
+// Force a real Blood trap while scratch cleanup and session disposal are pending.
+function checkTrap(module) {
+  const Instance = WebAssembly.Instance;
+  let retirements = 0;
+  let cleanupCalls = 0;
+  let runtime;
+  try {
+    WebAssembly.Instance = class extends Instance {
+      get exports() {
+        const wasm = super.exports;
+        return {
+          ...wasm,
+          wt_session_submit_v1(handle, _ptr, length) {
+            return wasm.wt_session_submit_v1(handle, wasm.memory.buffer.byteLength, length);
+          },
+          blood_free() {
+            cleanupCalls++;
+          },
+          wt_session_dispose_v1() {
+            cleanupCalls++;
+            return 1;
+          },
+        };
+      }
+    };
+    runtime = createRuntime(module, undefined, () => retirements++);
+  } finally {
+    WebAssembly.Instance = Instance;
+  }
+  const session = runtime.createSession();
+  const sibling = runtime.createSession();
+  assert.throws(() => session.execute({ read: null }), WebAssembly.RuntimeError);
+  assert.throws(() => sibling.execute({ read: null }), /retired/);
+  assert.throws(() => runtime.createSession(), /retired/);
+  sibling.dispose();
+  assert.equal(retirements, 1);
+  assert.equal(cleanupCalls, 0);
+  createRuntime(module).createSession().dispose();
+}
+
 export function checkHandles(module) {
+  checkTrap(module);
   checkCleanup(module);
   const wasm = new WebAssembly.Instance(module).exports;
   wasm.__wasm_call_ctors?.();

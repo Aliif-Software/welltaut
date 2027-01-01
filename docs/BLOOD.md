@@ -10,7 +10,7 @@ With workspace dependencies installed, run `pnpm run docs:dev` and open the docu
 
 ## Run an invoice
 
-Use Python 3.11 or newer, Node 24.15 or newer in the 24.x line, pnpm 11.0.9, Blood 0.0.25, a native C toolchain, Clang with a wasm32 target and `wasm-ld`. The workspace also supports Node 26. The lockfile pins Binaryen for the final WASM optimization pass. Set `WASM_CC` and `BLOOD_WASM_LD` to absolute paths if the default tools lack WebAssembly support.
+Use Python 3.11 or newer, Node 24.15 or newer in the 24.x line, pnpm 11.0.9, Blood 0.0.30, a native C toolchain, Clang with a wasm32 target (Clang 18+ or Apple Clang 17+ for non-Windows ARM64 builds) and `wasm-ld`. The workspace also supports Node 26. The lockfile pins Binaryen for the final WASM optimization pass. Set `WASM_CC` and `BLOOD_WASM_LD` to absolute paths if the default tools lack WebAssembly support.
 
 ```sh
 pnpm install --frozen-lockfile

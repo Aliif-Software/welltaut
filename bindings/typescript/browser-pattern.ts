@@ -1,6 +1,7 @@
 import type { PatternResult } from './protocol.mjs';
 import { bindPatternTools } from './standalone.mts';
 import { decode } from './wasm-decode';
+import { instantiate } from './wasm-instance.mts';
 
 declare const WELLTAUT_PATTERN_BASE64: string;
 
@@ -24,7 +25,9 @@ let matcher: Matcher | undefined;
 function run(pattern: string, input?: string): PatternResult {
   if (!matcher) {
     const module = new WebAssembly.Module(decode(WELLTAUT_PATTERN_BASE64));
-    const wasm = new WebAssembly.Instance(module).exports as Matcher;
+    const { wasm } = instantiate<Matcher>(module, () => {
+      matcher = undefined;
+    });
     wasm.__wasm_call_ctors?.();
     matcher = wasm;
   }
@@ -54,7 +57,7 @@ function run(pattern: string, input?: string): PatternResult {
     const reply = new Uint8Array(matcher.memory.buffer, ptr + length, n);
     return { ok: false, reason: String.fromCharCode(...reply.subarray(2)), offset: reply[0]! | (reply[1]! << 8) };
   } finally {
-    matcher.blood_free(ptr, length + capacity);
+    matcher?.blood_free(ptr, length + capacity);
   }
 }
 

@@ -102,8 +102,8 @@ jobs:
             -v "$GITHUB_WORKSPACE:/project:ro" -v "$RUNNER_TEMP/blood:/compiler:ro" \
             -v "$RUNNER_TEMP/native:/out" debian:bookworm-slim sh -ec '
               apt-get update -q
-              apt-get install -qy --no-install-recommends clang-16 gcc libc6-dev python3
-              export PATH="/compiler:/usr/lib/llvm-16/bin:$PATH"
+              apt-get install -qy --no-install-recommends clang-19 lld-19 gcc libc6-dev python3
+              export PATH="/compiler:/usr/lib/llvm-19/bin:$PATH"
               python3 scripts/blood-native.py /out --target "$TARGET"
             '
       - name: Build both macOS libraries with the Apple silicon compiler

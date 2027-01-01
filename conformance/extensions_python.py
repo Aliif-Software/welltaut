@@ -52,6 +52,27 @@ class Extensions(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(self.engine.close)
         install(self.engine, self.engine)
 
+    def test_trap_retires_runtime_and_preserves_original_error(self):
+        from unittest.mock import patch
+
+        from wasmtime import Trap, TrapCode
+
+        with Runtime() as runtime, runtime.session() as sibling:
+            calculate = runtime._calculate
+
+            def invalid_input(store, src, length, dst, capacity):
+                return calculate(store, runtime.memory.data_len(store), length, dst, capacity)
+
+            with patch.object(runtime, "_calculate", invalid_input), patch.object(runtime, "_free") as free:
+                with self.assertRaises(Trap) as caught:
+                    runtime.calculate(b"{}")
+                self.assertEqual(caught.exception.trap_code, TrapCode.MEMORY_OUT_OF_BOUNDS)
+                free.assert_not_called()
+            self.assertTrue(runtime.closed)
+            self.assertTrue(sibling.closed)
+            with self.assertRaisesRegex(RuntimeError, "closed"):
+                runtime.session()
+
     def test_runtime_ownership(self):
         with Runtime() as runtime:
             with WtEngine(runtime) as engine:

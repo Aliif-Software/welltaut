@@ -105,7 +105,7 @@ const groups = [
   ['constants', /[/\\]constants\.ts$/],
   ['decimal', /[/\\]precision[/\\](decimal-input|numeric-draft)\.ts$/],
   ['language', /[/\\]schema-transform\.ts$/],
-  ['helpers', /[/\\]bindings[/\\]typescript[/\\](errors|immutable|request)\.mts$/],
+  ['helpers', /[/\\]bindings[/\\]typescript[/\\](errors|immutable|request|wasm-instance)\.mts$/],
   ['structured', /[/\\]bindings[/\\]typescript[/\\]structured\.ts$/],
   ['history', /[/\\]core[/\\]history\.ts$/],
   ['extras', /[/\\]src[/\\](core|validation|schema|precision|parser|graph)[/\\]/],

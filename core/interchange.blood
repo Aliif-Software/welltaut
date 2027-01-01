@@ -221,7 +221,7 @@ pub fn calculate_json(input: [u8]) -> str fails { SessionIssue } {
 }
 
 priv fn render_failure(issue: SessionIssue) -> str {
-    let SessionIssue { code, path, reason, message } = issue
+    let SessionIssue { code, path, reason, message, .. } = issue
     let result = "{\"ok\":false,\"code\":${std.json.encode(code)},\"path\":${std.json.encode(path)}"
     if !(issue.details is std.json.Value.Null) { result.push(",\"details\":${issue.details.encode()}") }
     if !reason.is_empty() { result.push(",\"reason\":${std.json.encode(reason)}") }

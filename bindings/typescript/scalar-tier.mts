@@ -1,6 +1,7 @@
 import { encodeCompactSchema, decodeExportBuffer, EXPORT_HEADER, type EncodedCompact } from './compact.mts';
 import type { ValueNode } from './engine-options.mjs';
 import type { Calculation, Mutation, OrderedSnapshot, Schema, Updates } from './protocol.mjs';
+import { instantiate } from './wasm-instance.mts';
 
 type ScalarExports = typeof import('./wasm-scalar-exports.mjs') & WebAssembly.Exports;
 
@@ -35,8 +36,9 @@ export interface ScalarSession {
 export function createScalarRuntime(
   module: WebAssembly.Module,
   release?: (bytes: number) => void,
+  retire?: () => void,
 ): { createSession(): ScalarSession } {
-  const wasm = new WebAssembly.Instance(module).exports as ScalarExports;
+  const { wasm, retired } = instantiate<ScalarExports>(module, retire);
   for (const name of [
     'blood_alloc',
     'blood_free',
@@ -86,6 +88,7 @@ export function createScalarRuntime(
   const cleanup =
     typeof FinalizationRegistry === 'function'
       ? new FinalizationRegistry<bigint>((handle) => {
+          if (retired()) return;
           wasm.wt_scalar_dispose_v1(handle);
           release?.(wasm.memory.buffer.byteLength);
         })
@@ -302,6 +305,7 @@ export function createScalarRuntime(
         savedCompile = undefined;
         dirtyValues.clear();
         cleanup?.unregister(session);
+        if (retired()) return;
         wasm.wt_scalar_dispose_v1(handle);
         release?.(wasm.memory.buffer.byteLength);
       },
