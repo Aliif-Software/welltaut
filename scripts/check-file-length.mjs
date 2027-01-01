@@ -11,9 +11,21 @@ const sources = [
   'apps/*/*/*',
   'apps/*/*/{src,tests,cypress}/**/*',
   'apps/shared/**/*',
+  'apps/docs/*',
+  'apps/docs/{client,styles,src,tests}/**/*',
   'scripts/**/*',
+  'bindings/typescript/*',
+  'conformance/**/*',
+  'examples/blood/*',
+  'packages/*/{blood-tests,blood-benchmarks}/**/*',
 ];
-const files = globSync(sources.map((source) => `${source}.${extensions}`));
+const files = globSync(
+  sources.map((source) => `${source}.${extensions}`),
+  {
+    // Dependency directories and Cypress screenshot folders can end in .js or .ts.
+    exclude: ['**/node_modules/**', '**/dist/**', '**/cypress/{screenshots,videos,downloads}/**'],
+  },
+);
 let overTarget = 0;
 let violations = 0;
 

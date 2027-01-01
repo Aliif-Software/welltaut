@@ -1,0 +1,103 @@
+namespace welltaut
+
+test "a write-only callback borrows no declaration table and commits one reversible delta" {
+    let s = new_live_session()
+    let _ = execute_command(mut s, "{\"compile\":{\"schema\":{\"n\":{\"value\":3},\"y\":{\"rule\":\"n * 3\"},\"empty.z\":{}}}}")?
+    let before = execute_command(mut s, "{\"export\":null}")?
+    let _ = execute_command(mut s, "{\"stage\":{\"begin\":null}}")?
+    assert issue_code(mut s, "{\"stage\":{\"apply\":{\"path\":\"y\",\"value\":9}}}") == "WT_READONLY_COMPUTED_FIELD"
+    for i in 0..64 {
+        let _ = execute_command(mut s, "{\"stage\":{\"apply\":{\"path\":\"n\",\"value\":$i}}}")?
+    }
+    let _ = execute_command(mut s, "{\"stage\":{\"apply\":{\"path\":\"empty.z\",\"value\":1}}}")?
+    assert s.stages[0].state.layout.fields.is_empty() && s.stages[0].writes.len() == 65
+    let seal = execute_command(mut s, "{\"stage\":{\"seal\":null}}")?
+    assert seal.contains("\"y\":189") && seal.contains("\"presenceChangedPaths\":[\"empty\"]")
+    assert s.stages[0].state.graph.declarations.is_empty() && s.stages[0].writes.is_empty()
+    assert execute_command(mut s, "{\"stage\":{\"read\":{\"read\":[\"y\"]}}}")?.contains("\"y\":189")
+    assert execute_command(mut s, "{\"export\":null}")? == before
+    let reply = execute_command(mut s, "{\"stage\":{\"commit\":null}}")?
+    assert reply.contains("\"y\":189") && s.past.len() == 1 && s.past[0] is HistoryEntry.Values
+    assert execute_command(mut s, "{\"undo\":null}")?.contains("\"y\":9")
+    assert !s.engine.layout.present.contains("empty")
+    assert execute_command(mut s, "{\"redo\":null}")?.contains("\"y\":189")
+}
+
+test "staged reads, structural writes and savepoints materialize normalized inputs exactly once" {
+    let s = new_live_session()
+    let _ = execute_command(mut s, "{\"compile\":{\"schema\":{\"x\":{\"value\":\"1.25\",\"precision\":\"DECIMAL\"},\"y\":{\"rule\":\"x * 2\"},\"rows\":{\"collection\":{\"itemSchema\":{}}}}}}")?
+    let _ = execute_command(mut s, "{\"stage\":{\"begin\":false}}")?
+    let _ = execute_command(mut s, "{\"stage\":{\"apply\":{\"path\":\"x\",\"value\":\"2.5\"}}}")?
+    assert issue_code(mut s, "{\"stage\":{\"apply\":{\"path\":\"x\",\"value\":\"not a number\"}}}") == "WT_INVALID_COMMAND"
+    let _ = execute_command(mut s, "{\"stage\":{\"begin\":null}}")?
+    assert execute_command(mut s, "{\"stage\":{\"read\":{\"read\":[\"y\"]}}}")?.contains("\"y\":\"5\"")
+    let _ = execute_command(mut s, "{\"stage\":{\"apply\":{\"path\":\"x\",\"value\":\"5\"}}}")?
+    let _ = execute_command(mut s, "{\"stage\":{\"discard\":null}}")?
+    let _ = execute_command(mut s, "{\"stage\":{\"apply\":{\"type\":\"APPEND_ITEM\",\"path\":\"rows\"}}}")?
+    assert execute_command(mut s, "{\"stage\":{\"seal\":null}}")?.contains("\"y\":\"5\"")
+    let _ = execute_command(mut s, "{\"stage\":{\"commit\":null}}")?
+    assert s.engine.layout.rows.count == 1
+}
+
+test "discard after a sealed visibility reset, pattern compilation and failed size check" {
+    let s = new_live_session()
+    let _ = execute_command(mut s, "{\"compile\":{\"schema\":{\"input\":{\"value\":\"a\"},\"ok\":{\"rule\":\"MATCH('test',input)\"},\"memo\":{\"value\":\"visible\",\"visibility\":{\"rule\":\"input == 'a'\",\"onHide\":\"reset\"}}}}}")?
+    let before = execute_command(mut s, "{\"export\":null}")?
+    let stats = s.engine.patterns.stats
+    let _ = execute_command(mut s, "{\"stage\":{\"begin\":null}}")?
+    let _ = execute_command(mut s, "{\"stage\":{\"apply\":{\"path\":\"input\",\"value\":\"test\"}}}")?
+    let limit = s.engine.layout.reply_limit
+    s.engine.layout.reply_limit = 8
+    assert issue_code(mut s, "{\"stage\":{\"seal\":null}}") == "WT_RESPONSE_TOO_LARGE"
+    s.engine.layout.reply_limit = limit
+    assert s.engine.patterns.stats.entries == stats.entries && s.engine.frames.is_empty()
+    let result = execute_command(mut s, "{\"stage\":{\"seal\":null}}")?
+    assert result.contains("\"memo\":null") && result.contains("\"ok\":true")
+    assert s.engine.patterns.stats.entries == stats.entries
+    assert s.stages[0].state.patterns.stats.entries > stats.entries
+    let _ = execute_command(mut s, "{\"stage\":{\"discard\":null}}")?
+    assert execute_command(mut s, "{\"export\":null}")? == before
+}
+
+test "finish and commit both leave an oversized value reply available for retry" {
+    for prepared in [false, true] {
+        let s = new_live_session()
+        let _ = execute_command(mut s, "{\"compile\":{\"schema\":{\"x\":{\"value\":1},\"y\":{\"rule\":\"x*2\"}}}}")?
+        let _ = execute_command(mut s, "{\"stage\":{\"begin\":null}}")?
+        let _ = execute_command(mut s, "{\"stage\":{\"apply\":{\"path\":\"x\",\"value\":7}}}")?
+        if prepared { let _ = execute_command(mut s, "{\"stage\":{\"seal\":null}}")? }
+        let publish = if prepared { "{\"stage\":{\"commit\":null}}" } else { "{\"stage\":{\"finish\":null}}" }
+        let limit = s.engine.layout.reply_limit
+        s.engine.layout.reply_limit = 8
+        assert issue_code(mut s, publish) == "WT_RESPONSE_TOO_LARGE"
+        assert s.engine.frames.is_empty() && s.stages.len() == 1
+        assert s.past.is_empty() && s.revision == 1
+        assert as_number(s.engine.read("x")?)? == 1.0
+        s.engine.layout.reply_limit = limit
+        assert execute_command(mut s, publish)?.contains("\"y\":14")
+        assert s.stages.is_empty() && s.engine.frames.is_empty() && s.revision == 2
+        assert execute_command(mut s, "{\"undo\":null}")?.contains("\"y\":2")
+        let _ = execute_command(mut s, "{\"stage\":{\"begin\":null}}")?
+        let _ = execute_command(mut s, "{\"stage\":{\"apply\":{\"path\":\"x\",\"value\":1}}}")?
+        let _ = execute_command(mut s, "{\"stage\":{\"finish\":null}}")?
+        assert s.stages.is_empty() && s.revision == 3 && s.past.is_empty()
+        assert execute_command(mut s, "{\"redo\":null}")?.contains("\"y\":14")
+    }
+}
+
+test "a structural finish does not consume a traced draft when the reply is too large" {
+    let s = new_live_session()
+    let _ = execute_command(mut s, "{\"compile\":{\"schema\":{\"x\":{\"value\":1},\"y\":{\"rule\":\"x*2\"}}}}")?
+    let _ = execute_command(mut s, "{\"stage\":{\"begin\":true}}")?
+    let _ = execute_command(mut s, "{\"stage\":{\"apply\":{\"path\":\"x\",\"value\":7}}}")?
+    let limit = s.stages[0].state.layout.reply_limit
+    s.stages[0].state.layout.reply_limit = 8
+    assert issue_code(mut s, "{\"stage\":{\"finish\":null}}") == "WT_RESPONSE_TOO_LARGE"
+    assert s.stages.len() == 1 && s.revision == 1 && s.past.is_empty()
+    assert as_number(s.engine.read("y")?)? == 2.0
+    s.stages[0].state.layout.reply_limit = limit
+    let reply = execute_command(mut s, "{\"stage\":{\"finish\":null}}")?
+    assert reply.contains("\"evaluatedPaths\":[\"y\"]") && reply.contains("\"y\":14")
+    assert s.stages.is_empty() && s.revision == 2 && s.engine.frames.is_empty()
+    assert !s.engine.trace.enabled && s.past.len() == 1
+}

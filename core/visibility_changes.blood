@@ -1,0 +1,44 @@
+namespace welltaut
+
+priv fn visibility_changes(s: Session, before: Map<str, Visibility>, after: Map<str, Visibility>, mut changes: StructuralChanges) {
+    for i in 0..after.len() {
+        let path = after.keys_view()[i]
+        let next = after.values_view()[i]
+        let prior = before.lookup(path) ?? Visibility {}
+        if prior.visible != next.visible { changes.visibility.insert(path.clone(), next.visible) }
+        if !same_failure(prior.issue, next.issue) {
+            let error = if next.issue is .Some(issue) { issue_record(s, path, issue, "visibility") }
+                        else { std.json.Value.Null }
+            changes.visibility_errors.insert(path.clone(), move error)
+        }
+    }
+    for i in 0..before.len() {
+        let path = before.keys_view()[i]
+        if after.contains(path) { continue }
+        let prior = before.values_view()[i]
+        if prior.issue.is_some() { changes.visibility_errors.insert(path.clone(), std.json.Value.Null) }
+        if !prior.visible && s.graph.has_path(path) { changes.visibility.insert(path.clone(), true) }
+    }
+}
+
+priv fn select_paths(s: Session, request: std.json.Value) -> Vec<str> fails { SessionIssue } {
+    if request is std.json.Value.Null { return s.layout.fields.keys() }
+    let paths = json_strings(request, "paths")?
+    for path in paths {
+        if !s.graph.has_path(path) { fail bad_request(path) }
+    }
+    paths
+}
+
+priv fn render_visibility(live: LiveSession, selection: std.json.Value) -> str fails { SessionIssue } {
+    let states = Map.new<str, bool>()
+    let errors = Map.new<str, std.json.Value>()
+    for path in select_paths(live.engine, selection)? {
+        states.insert(path.clone(), live.engine.is_visible(path))
+        if live.engine.visibility_issue(path) is .Some(issue) {
+            errors.insert(path.clone(), issue_record(live.engine, path, issue, "visibility"))
+        }
+    }
+    let status = live_status(live)
+    check_reply(live.engine.layout.reply_limit, "{\"ok\":true,\"visibility\":${std.json.encode(states)},\"visibilityErrors\":${std.json.encode(errors)}${status}}")?
+}

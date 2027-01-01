@@ -75,7 +75,12 @@ export function EngineStatePanel({
         </div>
       ) : null}
 
-      <div className="mt-3 bg-inset border border-line rounded-lg overflow-hidden max-h-56 overflow-y-auto">
+      <div
+        role="region"
+        aria-label="Engine state values"
+        tabIndex={0}
+        className="mt-3 bg-inset border border-line rounded-lg overflow-hidden max-h-56 overflow-y-auto"
+      >
         <table className="w-full text-xs font-mono">
           <thead className="bg-surface border-b border-line">
             <tr>

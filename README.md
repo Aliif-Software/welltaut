@@ -2,7 +2,7 @@
 
 WellTaut is a deterministic calculation and rules engine for forms and APIs.
 Define calculations, validation and visibility once and run them in a browser,
-a Node.js service or an edge worker.
+a service or an edge worker.
 
 [![CI](https://github.com/aliif-software/welltaut/actions/workflows/ci.yml/badge.svg)](https://github.com/aliif-software/welltaut/actions/workflows/ci.yml)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25613563.svg)](https://doi.org/10.5281/zenodo.25613563)
@@ -11,6 +11,21 @@ WellTaut tracks which rules depend on each input. Edit a line item and the
 engine recalculates its subtotal and the invoice total. You can preview a
 different quantity without changing the saved order. Core has no runtime
 dependencies and parses expressions without `eval` or the `Function` constructor.
+
+## Try the cross-language SDK
+
+The `blood` branch builds the **0.0.1 SDK preview** for WebAssembly and native hosts. The SDK uses local packages and implements the 0.3.1 behavior described below. Use the [build guide](./docs/BLOOD.md#build-and-verify-the-sdk) to create an archive.
+
+Start with the same invoice in [TypeScript](./bindings/typescript/README.md), [Python](./bindings/python/README.md), [.NET](./bindings/dotnet/README.md) or [C](./bindings/c/README.md). Each program calculates two units at 12.49, then changes the quantity to three. See the [SDK guide](./bindings/SDK.md) for extracted archives, the [ABI reference](./docs/BLOOD-ABI.md) for direct JSON calls, the [NuGet release guide](./docs/BLOOD-NUGET.md) for .NET packaging, and the [SDK release guide](./docs/BLOOD-RELEASE.md) for publishing steps.
+
+To read the [documentation site](./apps/docs/README.md) locally, run the following from the repository root with Node 24.15+ or 26 and pnpm 11.0.9.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm run docs:dev
+```
+
+Open [the first calculation](http://127.0.0.1:4300/docs) or [the 0.3.1 npm guide](http://127.0.0.1:4300/docs/0.3.1). The site and playground work without the Blood toolchain.
 
 [API reference](./API.md) | [0.3 migration guide](./docs/MIGRATION-0.3.md) | [Benchmarks](./docs/BENCHMARKS.md) | [Comparison with alternatives](./docs/COMPARISON.md)
 
@@ -192,7 +207,18 @@ engine.exportState().values.total; // '0.3'
 - Run `pnpm run benchmark:report` to measure edits on graphs up to 50,000 fields,
   compare 4,000 price updates with and without a sum, and measure appends and
   state imports at 4,000 and 16,000 rows.
-- See [Benchmarks](./docs/BENCHMARKS.md) for measured results.
+- See the [TypeScript benchmark history](./docs/BENCHMARKS.md) and the
+  [Blood and TypeScript comparison](./docs/BLOOD-BENCHMARKS.md). In five earlier runs
+  on an Apple M3 Pro, Blood had lower medians in 61 of 61 Core cases and
+  11 of 12 JSON Schema cases. Editing a 10,000-row decimal invoice took
+  0.170 ms with Blood and 3.264 ms with TypeScript. Blood led on eight of
+  nine JSON Schema compilation cases. Both use the same string checker.
+  In Node, import through the first invoice took 6.316 ms
+  with Blood and 11.129 ms with TypeScript. Median resident memory grew by
+  5.797 MiB and 5.984 MiB respectively in nine fresh processes per engine.
+- Compare [Node, Python, C and C#](./docs/BLOOD-BENCHMARKS.md#sdk-language-comparison)
+  on numeric and decimal invoices and documents up to 50,000 fields. The
+  report separates the first 100 edits from the next 1,000 on each document.
 
 ## Edge, Server, and UI Reference Apps
 
@@ -295,13 +321,24 @@ both module formats. Node 22 is in maintenance until
 ## Workspace Scripts
 
 ```bash
+pnpm run docs:dev          # Preview the documentation and playground on :4300
+pnpm run docs:build        # Build the static documentation site
+pnpm run docs:test         # Run documentation site tests
+pnpm run docs:test:sdk     # Verify documentation examples against the extracted SDK
 pnpm run demo:angular      # Start Angular invoice demo on :4200
 pnpm run demo:react        # Start React invoice demo on :4201
 pnpm run check             # Run typecheck, lint, format:check, tests, benchmarks, build, verify:pack, docs:check, and verify:release
 pnpm run test              # Run unit and integration tests across packages, edge API, and React invoice demo
 pnpm run benchmark         # Enforce Core, React and JSON Schema benchmark budgets
-pnpm run benchmark:report  # Run scale benchmark suite and print measured tables
+pnpm run benchmark:report  # Measure the TypeScript reference
+pnpm run benchmark:blood          # Check Blood operation counts and scaling
+pnpm run benchmark:blood:report   # Measure the packaged WebAssembly engine
+pnpm run benchmark:blood:startup  # Compare first use, repeated invoices and memory
 pnpm run build             # Build all packages and apps
+pnpm run build:blood       # Build the Blood WebAssembly and native artifacts
+pnpm run check:blood       # Run Blood lint, conformance tests, and SDK verification
+pnpm run sdk:blood         # Pack and check the cross-language SDK archive
+pnpm run verify:blood      # Verify the SDK archive and consumer packages
 ```
 
 ## Repository Layout
@@ -310,8 +347,13 @@ pnpm run build             # Build all packages and apps
 apps/shared/invoice-schema.ts      Shared invoice schema executed across edge, Angular, and React
 apps/shared/invoice-validation.ts  Shared deriveValidationBannerError() helper used by Angular and React demos
 apps/edge/rules-api                Cloudflare Workers + Hono stateless rules API reference app
+apps/docs                          Static documentation and published example checks
 apps/angular/invoice-demo          Angular 22 invoice demo application
 apps/react/invoice-demo            React 19 invoice demo application
+core                               Blood implementation of the WellTaut engine and ABI
+bindings                           TypeScript, Python, .NET, and C SDK bindings
+conformance                        Cross-language conformance tests and SDK checks
+examples/blood                     Cross-language invoice and extension examples
 packages/core                      Zero-dependency deterministic computation and rules runtime
 packages/json-schema               Closed JSON Schema compiler and instance checks
 packages/welltaut                  Unscoped convenience package re-exporting @welltaut/core
@@ -322,6 +364,12 @@ packages/react                     React hooks, form context, and headless primi
 ## Documentation
 
 - [API Reference](./API.md)
+- [SDK Guide](./bindings/SDK.md)
+- [Blood SDK Guide](./docs/BLOOD.md)
+- [Blood and TypeScript Benchmarks](./docs/BLOOD-BENCHMARKS.md)
+- [Blood ABI Reference](./docs/BLOOD-ABI.md)
+- [NuGet Release Guide](./docs/BLOOD-NUGET.md)
+- [SDK Release Guide](./docs/BLOOD-RELEASE.md)
 - [Design Contract](./DESIGN.md)
 - [Comparison with Alternatives](./docs/COMPARISON.md)
 - [Benchmarks](./docs/BENCHMARKS.md)

@@ -1,0 +1,128 @@
+namespace welltaut
+
+priv fn eager_builtin(name: str, args: [Value]) -> Value fails { EvalIssue } {
+    if name == "DECIMAL" { fail mismatch() }
+    if name == "TO_NUMBER" {
+        if args[0] is Value.Number { value } { return numeric(value)? }
+        let Value.Text { value: text } = args[0] else { fail mismatch() }
+        let canonical = parse_decimal_limited(text, 1000, 1000, 1000)?
+        if canonical.canonical()? != text { fail mismatch() }
+        return parse_numeric(text)?
+    }
+    if name == "DATE_ADD" || name == "DATE_DIFF" { return date_operation(name, args)? }
+    if args.is_empty() { fail EvalIssue { code: "EVAL_INVALID_ARGUMENTS" } }
+    if name == "SUM" || name == "AVG" || name == "MIN" || name == "MAX" || name == "COUNT" {
+        return aggregate(name, args)?
+    }
+    if name == "POWER" || name == "MOD" || name == "ROUND" {
+        if args.len() != 2 { fail EvalIssue { code: "EVAL_INVALID_ARGUMENTS" } }
+        let Value.Number { value: x } = args[0] else { fail mismatch() }
+        let Value.Number { value: y } = args[1] else { fail mismatch() }
+        if name == "ROUND" { return standard_round(x, y)? }
+        if name == "POWER" { return numeric(x.pow(y))? }
+        if y == 0.0 { fail EvalIssue { code: "EVAL_DIVISION_BY_ZERO", message: "Modulo by zero" } }
+        let magnitude = x.abs().rem_euclid(y.abs())
+        return numeric(if x < 0.0 { -magnitude } else { magnitude })?
+    }
+    if name == "CONTAINS" {
+        if args.len() != 2 { fail EvalIssue { code: "EVAL_INVALID_ARGUMENTS" } }
+        if args[0] is Value.Text { value } {
+            let Value.Text { value: needle } = args[1] else { fail mismatch() }
+            return Value.Boolean { value: includes_text(value, needle) }
+        }
+        if args[0] is Value.Packed { table } {
+            return Value.Boolean { value: contains_table_value(table, args[1]) }
+        }
+        let Value.Array { items } = args[0] else { fail mismatch() }
+        for item in items {
+            if same_value(item, args[1]) { return Value.Boolean { value: true } }
+        }
+        return Value.Boolean { value: false }
+    }
+    if name == "CONCAT" {
+        let text = ""
+        for arg in args {
+            let Value.Text { value } = arg else { fail EvalIssue { code: "EVAL_TYPE_MISMATCH", message: "CONCAT expected strings, got ${value_type(arg)}" } }
+            text.push(value)
+        }
+        return Value.Text { value: restore_units(move text, UnitOutput.Text) }
+    }
+    if args.len() != 1 { fail EvalIssue { code: "EVAL_INVALID_ARGUMENTS" } }
+    if name == "IS_NULL" { return Value.Boolean { value: args[0] is Value.Null } }
+    if name == "LEN" {
+        if is_array(args[0]) { return numeric(array_length(args[0])?.to_f64())? }
+        let Value.Text { value } = args[0] else { fail mismatch() }
+        return numeric(utf16_length(value).to_f64())?
+    }
+    if name == "TEXT" {
+        let text = match args[0] {
+            Value.Text { value } => value.clone(),
+            Value.Number { value } => {
+                let text = ""
+                std.text.push_f64_shortest(mut text, value)
+                if text.ends_with(".0") { text[..text.len() - 2].clone() } else { text }
+            },
+            Value.Boolean { value } => "$value",
+            _ => fail mismatch(),
+        }
+        return Value.Text { value: move text }
+    }
+    if name == "TRIM" || name == "UPPER" || name == "LOWER" {
+        let Value.Text { value } = args[0] else { fail mismatch() }
+        let result = if name == "TRIM" { trim_space(value) } else { change_case(value, name == "UPPER") }
+        return Value.Text { value: move result }
+    }
+    if args[0] is Value.Null { fail mismatch() }
+    let x = as_number(args[0])?
+    match name {
+        "ABS" => numeric(x.abs())?,
+        "CEIL" => numeric(x.ceil())?,
+        "FLOOR" => numeric(x.floor())?,
+        "SQRT" => {
+            if x < 0.0 { fail EvalIssue { code: "EVAL_INVALID_ARGUMENT", message: "SQRT cannot take a negative number" } }
+            numeric(x.sqrt())?
+        },
+        _ => fail EvalIssue { code: "EVAL_UNKNOWN_FUNCTION" },
+    }
+}
+
+@derive(Copy)
+priv struct StandardAggregate {
+    result: f64 = 0.0
+    count: u64 = 0
+}
+
+priv fn StandardAggregate.add(mut acc: StandardAggregate, name: str, term: Value) fails { EvalIssue } {
+    if term is Value.Null { return }
+    acc.count += 1
+    if name == "COUNT" { return }
+    let Value.Number { value: x } = term else {
+        fail EvalIssue { code: "EVAL_TYPE_MISMATCH", message: "$name expected numbers, got ${value_type(term)}" }
+    }
+    if name == "MIN" {
+        if acc.count == 1 || x < acc.result { acc.result = x }
+    } else if name == "MAX" {
+        if acc.count == 1 || x > acc.result { acc.result = x }
+    } else { acc.result += x }
+}
+
+// Standard aggregates flatten just the top level. A nested array is one
+// non-null COUNT term and a type error for the numeric operations.
+priv fn aggregate(name: str, args: [Value]) -> Value fails { EvalIssue } {
+    let acc = StandardAggregate {}
+    for arg in args {
+        if arg is Value.Array { items } {
+            for item in items { acc.add(name, item)? }
+        } else if arg is Value.Packed { table } {
+            for slot in table.rows[table.rows.len() - 1] {
+                if slot is ArraySlot.Scalar { value } { acc.add(name, value)? }
+                else if name == "COUNT" { acc.count += 1 }
+                else { fail EvalIssue { code: "EVAL_TYPE_MISMATCH", message: "$name expected numbers, got object" } }
+            }
+        } else { acc.add(name, arg)? }
+    }
+    if name == "COUNT" { return numeric(acc.count.to_f64())? }
+    if acc.count == 0 && name != "SUM" { return Value.Null }
+    if name == "AVG" { acc.result /= acc.count.to_f64() }
+    numeric(acc.result)?
+}

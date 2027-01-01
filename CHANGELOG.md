@@ -7,6 +7,53 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Performance
+
+- Node and browser builds can calculate exact decimal invoices and edit
+  integer quantities without loading the full engine. The full engine
+  handles wider values, repeating quotients and custom decimal policies.
+- Blood reduces Node startup memory by escaping Unicode literals in
+  the JavaScript bundle. Simple formulas can use `welltaut-scalar.wasm`
+  before the engine needs `welltaut.wasm`. Keep both files beside the
+  Node entry. The browser entry compresses the full engine and starts
+  simple documents on the scalar module. Use `@welltaut/core/external`
+  to serve the full module separately. Standalone pattern checks now
+  use a small build of the same Blood matcher.
+- Blood binds plain field names directly in eligible formulas and reuses
+  graph dependencies for decimal inference. The first invoice can skip
+  unrelated session handlers.
+- Blood skips dependency graph construction when linting a schema with no
+  rules. It still checks declarations, template limits and decimal defaults.
+- Blood builds field dictionaries directly and scans expression operators
+  with at most one byte of lookahead. The compiler can index input cells
+  and their terminal rules for scalar writes. Compact commits skip
+  structural checks while preserving history and listener delivery.
+- Blood evaluates short arithmetic expressions and eligible visibility
+  changes without allocating a full evaluator frame. Single dispatches
+  reuse captured actions. Undo and redo avoid copying the schema twice
+  when the checkpoint has no rows.
+- Blood checks the expected cell in regular wildcard columns to avoid
+  repeated path lookups during `SUM`. Sparse and reordered columns keep
+  their numeric evaluation order.
+- Blood reuses validated row paths when appending items and evaluates eligible
+  staged subtotals directly from the row inputs. Callback batches can open
+  and finish through an optional compact session call.
+- The Blood preview sends eligible edits and numeric batches through optional
+  compact session calls. Existing JSON clients remain compatible.
+- Compilation indexes dependencies by declaration order. Callback batches
+  reuse row template checks and can prepare independent numeric results
+  before publication. Flat numeric history restores can reuse compiled rules.
+- The WebAssembly build groups similar function bodies before compression.
+  The standalone module keeps its 384 KiB gzip budget.
+
+- The Blood SDK preview sums eligible numeric and exact decimal columns directly
+  and reuses dependency order for independent outputs and linear chains.
+- Value-only commits with session history disabled avoid copying cells for
+  replay. JavaScript history reads changed values from the commit reply.
+- Large JavaScript schemas can grow WebAssembly memory before compilation.
+  The [benchmark report](docs/BLOOD-BENCHMARKS.md) compares startup, memory,
+  Core and JSON Schema with the TypeScript reference.
+
 ### Fixed
 
 - `apps/edge/rules-api` `resolveAuthoringField()` traverses nested object group

@@ -1,5 +1,9 @@
 # WellTaut Benchmarks
 
+This page records TypeScript measurements. See [Blood and TypeScript benchmarks](BLOOD-BENCHMARKS.md)
+for the December 30 comparison of the SDK preview and the 0.3.1 reference,
+including startup, memory and all 73 Core and JSON Schema timing results.
+
 In the December 23 pre-release build, a batch of 4,000 price edits with a
 shared sum took 5.451 ms at the median. The engine can evaluate the sum
 once at commit. Reading it after every edit adds a scan of the column

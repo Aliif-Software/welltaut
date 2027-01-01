@@ -1,0 +1,103 @@
+namespace welltaut
+
+// Discover from changed inputs only. Count a static + dynamic edge once.
+pub fn Graph.plan(g: Graph, changed: [str]) -> Option<Vec<str>> {
+    let degree = Map.new<str, u64>()
+    for path in changed { degree.insert(path.clone(), 0) }
+    let i: u64 = 0
+    while i < degree.len() {
+        let targets = g.consumers(degree.keys_view()[i])
+        for target in targets {
+            let count = degree.lookup(target) ?? 0
+            degree.insert(target.clone(), count + 1)
+        }
+        i += 1
+    }
+
+    let queue = Vec.new<str>()
+    for j in 0..degree.len() {
+        if degree.values_view()[j] == 0 { queue.push(degree.keys_view()[j].clone()) }
+    }
+    let head: u64 = 0
+    while head < queue.len() {
+        let targets = g.consumers(queue[head])
+        for target in targets {
+            let count = degree.lookup(target) ?? 0
+            degree.insert(target.clone(), count - 1)
+            if count == 1 { queue.push(target.clone()) }
+        }
+        head += 1
+    }
+    if queue.len() != degree.len() { return .None }
+    .Some(move queue)
+}
+
+// A read follows dirty ancestors only. Build local reverse edges so unrelated
+// subscribers of a shared input cannot affect traversal work or tie order.
+pub fn Graph.targeted_plan(g: Graph, target: str, dirty: Set<str>) -> Option<Vec<str>> {
+    let selected = Map.new<str, bool>()
+    selected.insert(target.clone(), true)
+    let local = Graph.new()
+    let i: u64 = 0
+    while i < selected.len() {
+        let path = selected.keys_view()[i].clone()
+        let parents = Vec.new<str>()
+        for dep in g.dependencies(path) {
+            if dirty.contains(dep) {
+                selected.insert(dep.clone(), true)
+                parents.push(dep.clone())
+            }
+        }
+        local.register(path, parents)
+        i += 1
+    }
+    if selected.len() == 1 { return .Some(selected.keys()) }
+    local.plan(selected.keys_view())
+}
+
+// Compilation plans start with every declaration exactly once. Store the
+// same ordered edges as consumers(), using declaration indices throughout
+// both passes of Kahn's algorithm. No per-node sets or copied edge names.
+priv fn full_plan(g: Graph) -> Option<Vec<str>> {
+    let names = g.declarations.keys_view()
+    if g.direct.edges.is_empty() && g.expanded.edges.is_empty() { return .Some(names.to_vec()) }
+    let degree = Vec.filled<u64>(names.len(), 0)
+    let ends = Vec.with_capacity<u64>(names.len())
+    let targets = Vec.with_capacity<u64>(g.direct.edges.len() + g.expanded.edges.len())
+    for name in names {
+        let direct = g.direct.edges.get_view(name)
+        if direct is .Some(edges) {
+            for path in edges.keys_view() {
+                let .Some(id) = g.declarations.index_of_opt(path) else { return g.plan(names) }
+                degree[id] += 1
+                targets.push(id)
+            }
+        }
+        if g.expanded.edges.get_view(name) is .Some(dynamic) {
+            for path in dynamic.keys_view() {
+                if direct is .Some(edges) { if edges.contains(path) { continue } }
+                let .Some(id) = g.declarations.index_of_opt(path) else { return g.plan(names) }
+                degree[id] += 1
+                targets.push(id)
+            }
+        }
+        ends.push(targets.len())
+    }
+    let queue = Vec.with_capacity<u64>(names.len())
+    for i in 0..names.len() { if degree[i] == 0 { queue.push(i) } }
+    let head = 0u64
+    let plan = Vec.with_capacity<str>(names.len())
+    while head < queue.len() {
+        let index = queue[head]
+        plan.push(names[index].clone())
+        let start = if index == 0 { 0 } else { ends[index - 1] }
+        for j in start..ends[index] {
+            let child = targets[j]
+            degree[child] -= 1
+            if degree[child] == 0 { queue.push(child) }
+        }
+        head += 1
+    }
+    if plan.len() != names.len() { return .None }
+    .Some(move plan)
+}

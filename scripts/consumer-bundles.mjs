@@ -35,35 +35,70 @@ const budgets = [
   ],
 ];
 
-export function verifyConsumerBundles(consumerDir) {
+// Gzip allowances for the compressed engine, standalone matcher, and the
+// optional scalar entry. Host-only helpers keep the original JS limits.
+const embeddedModuleKiB = 330;
+function loadsModule(pkg, names) {
+  if (pkg === '@welltaut/json-schema') return true;
+  if (pkg === '@welltaut/react') return names !== 'WtField';
+  if (pkg === '@welltaut/angular/runtime') return names.startsWith('WtEngineService');
+  return /^(?:WtEngine|lintSchema|checkPattern|testPattern)\b/.test(names);
+}
+
+export function verifyConsumerBundles(consumerDir, { blood = false } = {}) {
   const failures = [];
-  for (const [pkg, names, limit] of budgets) {
-    const result = buildSync({
-      absWorkingDir: consumerDir,
-      stdin: { contents: `export { ${names} } from '${pkg}';`, resolveDir: consumerDir },
-      bundle: true,
-      write: false,
-      platform: 'browser',
-      format: 'esm',
-      target: 'es2022',
-      treeShaking: true,
-      minify: true,
-      legalComments: 'none',
-      define: { 'process.env.NODE_ENV': '"production"', ngDevMode: 'false' },
-      external: [
-        'react',
-        'react-dom',
-        '@angular/core',
-        '@angular/common',
-        '@angular/platform-browser',
-        'rxjs',
-        'zone.js',
-      ],
-    });
-    const bytes = gzipSync(result.outputFiles[0].contents, { level: 9 }).length;
-    const measurement = `${pkg} (${names}) ${(bytes / 1024).toFixed(2)} KiB gzip, limit ${limit} KiB`;
-    console.log(`[consumer-bundles] ${measurement}`);
-    if (bytes > limit * 1024) failures.push(measurement);
+  for (const external of blood ? [false, true] : [false]) {
+    const entries = external ? [...budgets, ['@welltaut/core/external', 'WtEngine, preloadWasm', 52]] : budgets;
+    for (const [pkg, names, jsLimit] of entries) {
+      const wasm = blood && loadsModule(pkg, names);
+      const pattern = names === 'checkPattern' || names === 'testPattern';
+      const includesMatcher = pkg === '@welltaut/json-schema';
+      let limit = jsLimit;
+      if (wasm) {
+        if (pattern) limit = 18;
+        else if (external) limit = Math.max(includesMatcher ? 54 : 24, jsLimit);
+        else if (names === 'WtEngine') limit = 384;
+        else limit += embeddedModuleKiB + (includesMatcher ? 18 : 0);
+      }
+      const label = external ? pkg + ' [external]' : pkg;
+      const result = buildSync({
+        absWorkingDir: consumerDir,
+        stdin: { contents: `export { ${names} } from '${pkg}';`, resolveDir: consumerDir },
+        bundle: true,
+        write: false,
+        platform: 'browser',
+        conditions: external ? ['welltaut-external'] : undefined,
+        format: 'esm',
+        target: 'es2022',
+        treeShaking: true,
+        minify: true,
+        legalComments: 'none',
+        define: { 'process.env.NODE_ENV': '"production"', ngDevMode: 'false' },
+        external: [
+          'react',
+          'react-dom',
+          '@angular/core',
+          '@angular/common',
+          '@angular/platform-browser',
+          'rxjs',
+          'zone.js',
+        ],
+      });
+      if (blood) {
+        const source = result.outputFiles[0].text;
+        // Check the base64 signatures of the WASM and Zstandard headers.
+        const modules = source.split('AGFzbQEAAAA').length - 1;
+        const full = /KLUv\/[A-Za-z0-9+/]{32}/.test(source);
+        const expectFull = wasm && !pattern && !external;
+        const expectSmall = wasm && names !== 'lintSchema';
+        if (modules !== Number(expectSmall) || full !== expectFull)
+          failures.push(label + ' (' + names + ') unexpected WASM inclusion or omission');
+      }
+      const bytes = gzipSync(result.outputFiles[0].contents, { level: 9 }).length;
+      const measurement = `${label} (${names}) ${(bytes / 1024).toFixed(2)} KiB gzip, limit ${limit} KiB`;
+      console.log(`[consumer-bundles] ${measurement}`);
+      if (bytes > limit * 1024) failures.push(measurement);
+    }
   }
   if (failures.length) throw new Error(`Consumer bundle budgets exceeded\n${failures.join('\n')}`);
 }

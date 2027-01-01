@@ -1,0 +1,151 @@
+namespace welltaut
+
+pub enum Value {
+    Null
+    Array { items: Vec<Value> }
+    Packed { table: ArrayTable }
+    Number { value: f64 }
+    Exact { value: Decimal }
+    Boolean { value: bool }
+    Text { value: str }
+}
+
+pub struct EvalIssue {
+    code: str
+    message: str = ""
+    dependency: str = ""
+    chain: Vec<str> = []
+    operands: Vec<str> = []
+    pattern: str = ""
+    invocation: Option<std.json.Value> = .None
+}
+
+pub enum Cell {
+    Missing
+    Column { paths: Vec<str> }
+    Ready { value: Value }
+    Failed { issue: EvalIssue }
+}
+
+priv fn numeric(x: f64) -> Value fails { EvalIssue } {
+    if !x.is_finite() { fail EvalIssue { code: "EVAL_NUMERIC_OVERFLOW", message: "Expression produced a non-finite number" } }
+    Value.Number { value: if x == 0.0 { 0.0 } else { x } }
+}
+
+priv fn value_type(v: Value) -> str {
+    match v {
+        Value.Null | Value.Array { .. } | Value.Packed { .. } | Value.Exact { .. } => "object",
+        Value.Number { .. } => "number",
+        Value.Boolean { .. } => "boolean",
+        Value.Text { .. } => "string",
+    }
+}
+
+priv fn null_access(property: str, parent: Value) -> EvalIssue {
+    EvalIssue { code: "EVAL_NULL_ACCESS", dependency: property.clone(), message: "Cannot access property \"$property\" on ${value_type(parent)}" }
+}
+
+priv fn mismatch() -> EvalIssue { EvalIssue { code: "EVAL_TYPE_MISMATCH" } }
+
+priv fn as_number(v: Value) -> f64 fails { EvalIssue } {
+    match v {
+        Value.Number { value } => value,
+        Value.Null => fail EvalIssue { code: "EVAL_NULL_OPERAND" },
+        _ => fail mismatch(),
+    }
+}
+
+priv fn as_boolean(v: Value) -> bool fails { EvalIssue } {
+    let Value.Boolean { value } = v else { fail mismatch() }
+    value
+}
+
+priv fn equal_values(a: Value, b: Value) -> bool fails { EvalIssue } {
+    if a is Value.Null { return b is Value.Null }
+    if b is Value.Null { return false }
+    match a {
+        Value.Number { value } => value == as_number(b)?,
+        Value.Exact { value } => {
+            let Value.Exact { value: other } = b else { fail mismatch() }
+            value.numerator.mul(other.denominator) == other.numerator.mul(value.denominator)
+        },
+        Value.Boolean { value } => value == as_boolean(b)?,
+        Value.Text { value } => {
+            let Value.Text { value: other } = b else { fail mismatch() }
+            value == other
+        },
+        Value.Packed { table } => equal_table_value(table, b)?,
+        Value.Array { items } => {
+            if b is Value.Packed { table } { return equal_table_value(table, a)? }
+            let Value.Array { items: other } = b else { fail mismatch() }
+            if items.len() != other.len() { return false }
+            for i in 0..items.len() {
+                if !same_value(items[i], other[i]) { return false }
+            }
+            true
+        },
+        Value.Null => false,
+    }
+}
+
+priv fn apply_binary(op: str, left: Value, right: Value, runtime: Runtime) -> Value fails { EvalIssue } {
+    if runtime.decimal && !(left is Value.Null) && !(right is Value.Null) {
+        if (op != "==" && op != "!=") || left is Value.Exact { .. } || right is Value.Exact { .. } {
+            let lhs = exact_number(left, runtime.policy)?
+            let rhs = exact_number(right, runtime.policy)?
+            if op == "+" || op == "-" || op == "*" || op == "/" {
+                return Value.Exact { value: arithmetic(lhs, op, rhs, runtime.policy)? }
+            }
+            let a = lhs.numerator.mul(rhs.denominator)
+            let b = rhs.numerator.mul(lhs.denominator)
+            return Value.Boolean { value: match op {
+                ">" => a > b, "<" => a < b, ">=" => a >= b, "<=" => a <= b,
+                "==" => a == b, "!=" => a != b,
+                _ => fail EvalIssue { code: "EVAL_INVALID_ARGUMENTS" },
+            } }
+        }
+    }
+    standard_binary(op, left, right)?
+}
+
+// Scalar evaluation never needs the decimal policy or the callback context.
+priv fn standard_binary(op: str, left: Value, right: Value) -> Value fails { EvalIssue } {
+    if op == "==" || op == "!=" {
+        let equal = try { equal_values(left, right)? } catch {
+            EvalIssue { .. } => fail EvalIssue {
+                code: "EVAL_TYPE_MISMATCH", message: "Cannot compare ${value_type(left)} with ${value_type(right)} using $op"
+            },
+        }
+        return Value.Boolean { value: equal == (op == "==") }
+    }
+    if left is Value.Null || right is Value.Null {
+        fail EvalIssue { code: "EVAL_NULL_OPERAND", message: "Operator $op cannot be applied to null" }
+    }
+    if !(left is Value.Number { .. }) || !(right is Value.Number { .. }) {
+        fail EvalIssue {
+            code: "EVAL_TYPE_MISMATCH", message: "Operator $op requires numbers, got ${value_type(left)} and ${value_type(right)}"
+        }
+    }
+    numeric_binary(op, as_number(left)?, as_number(right)?)?
+}
+
+priv fn numeric_binary(op: str, a: f64, b: f64) -> Value fails { EvalIssue } {
+    match op {
+        "+" => numeric(a + b)?,
+        "-" => numeric(a - b)?,
+        "*" => numeric(a * b)?,
+        "/" => {
+            if b == 0.0 { fail EvalIssue { code: "EVAL_DIVISION_BY_ZERO", message: "Division by zero" } }
+            numeric(a / b)?
+        },
+        ">" => Value.Boolean { value: a > b },
+        "<" => Value.Boolean { value: a < b },
+        ">=" => Value.Boolean { value: a >= b },
+        "<=" => Value.Boolean { value: a <= b },
+        _ => fail EvalIssue { code: "EVAL_INVALID_ARGUMENTS" },
+    }
+}
+
+priv fn same_value(a: Value, b: Value) -> bool {
+    try { equal_values(a, b)? } catch { EvalIssue { .. } => false }
+}

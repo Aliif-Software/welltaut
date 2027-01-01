@@ -1,0 +1,112 @@
+namespace welltaut
+
+// Preserve full diagnostics and numeric JSON tokens while transforming files.
+// Import separately validates scalar values against the receiving declarations.
+priv struct Snapshot {
+    version: u64
+    schema_version: Option<str> = .None
+    values: Map<str, std.json.Value>
+    errors: Map<str, std.json.Value>
+    row_keys: Map<str, Vec<Row>>
+    has_keys: bool = false
+    order: Map<str, Vec<str>>
+    containers: Vec<str> = []
+}
+
+priv fn new_snapshot(version: u64) -> Snapshot {
+    Snapshot { version, values: Map.new(), errors: Map.new(), row_keys: Map.new(), order: Map.new() }
+}
+
+priv fn json_strings(v: std.json.Value, path: str) -> Vec<str> fails { SessionIssue } {
+    let .List { items } = v else { fail bad_request(path) }
+    let result = Vec.with_capacity<str>(items.len())
+    for i in 0..items.len() {
+        let .Some(name) = items.get(i).as_str() else { fail bad_request(path) }
+        result.push(move name)
+    }
+    result
+}
+
+priv fn decode_rows(v: std.json.Value, path: str, version: u64) -> Vec<Row> fails { SessionIssue } {
+    let .List { items } = v else { fail bad_request(path) }
+    let rows = Vec.with_capacity<Row>(items.len())
+    for i in 0..items.len() {
+        let entry = items.get(i)
+        let .Some(k) = entry.get_view("key") else { fail bad_request(path) }
+        let .Some(key) = k.as_str() else { fail bad_request(path) }
+        let .Some(n) = entry.get_view("index") else { fail bad_request(path) }
+        let .Some(index) = n.as_u64() else {
+            if version == 1 && n is std.json.Value.Number { .. } { fail collection_limit(path) }
+            fail bad_request(path)
+        }
+        rows.push(Row { key: move key, index })
+    }
+    rows
+}
+
+// V1 ignores unrecognized value and error keys when reconstructing rows.
+// V2 validates all paths before attempting to materialize a slot.
+priv fn snapshot_entries(v: std.json.Value, version: u64) -> Map<str, std.json.Value> fails { SessionIssue } {
+    if version == 2 { return object_fields(v)? }
+    let .Object { keys, values } = v else { fail bad_request("") }
+    let entries = Map.new<str, std.json.Value>()
+    for i in 0..keys.len() {
+        let path = keys.get(i).clone()
+        if entries.contains(path) { fail bad_request(path) }
+        entries.insert(move path, values.get(i).clone())
+    }
+    entries
+}
+
+priv fn decode_snapshot(v: std.json.Value) -> Snapshot fails { SessionIssue } {
+    let _ = section_names(v)?
+    let unsupported = SessionIssue { code: "WT_UNSUPPORTED_STATE_VERSION", path: "version", message: "Unsupported state version" }
+    let .Some(number) = v.get_view("version") else { fail unsupported }
+    let .Some(version) = number.as_u64() else { fail unsupported }
+    if version != 1 && version != 2 { fail unsupported }
+    let state = new_snapshot(version)
+    if v.get_view("schemaVersion") is .Some(value) {
+        let .Some(name) = value.as_str() else { fail bad_request("schemaVersion") }
+        state.schema_version = .Some(move name)
+    }
+    let .Some(values) = v.get_view("values") else { fail bad_request("values") }
+    let .Some(errors) = v.get_view("errors") else { fail bad_request("errors") }
+    state.values = snapshot_entries(values, version)?
+    state.errors = snapshot_entries(errors, version)?
+    if v.get_view("rowKeys") is .Some(raw) {
+        let row_keys = snapshot_entries(raw, version)?
+        state.has_keys = true
+        for i in 0..row_keys.len() {
+            let path = row_keys.keys_view()[i].clone()
+            let rows = decode_rows(row_keys.values_view()[i], path, version)?
+            state.row_keys.insert(move path, move rows)
+        }
+    }
+    if version == 2 {
+        if !state.has_keys { fail bad_request("rowKeys") }
+        let .Some(raw) = v.get_view("order") else { fail bad_request("order") }
+        let order = object_fields(raw)?
+        for i in 0..order.len() {
+            let path = order.keys_view()[i].clone()
+            let keys = json_strings(order.values_view()[i], path)?
+            state.order.insert(move path, move keys)
+        }
+        let .Some(present) = v.get_view("presentContainers") else { fail invalid_presence("presentContainers") }
+        state.containers = try { json_strings(present, "presentContainers")? } catch {
+            SessionIssue { .. } => fail invalid_presence("presentContainers"),
+        }
+    }
+    state
+}
+
+priv fn encode_snapshot(state: Snapshot) -> str {
+    let output = "{\"version\":${state.version}"
+    if state.schema_version is .Some(version) { output.push(",\"schemaVersion\":${std.json.encode(version)}") }
+    output.push(",\"values\":${std.json.encode(state.values)},\"errors\":${std.json.encode(state.errors)}")
+    if state.has_keys { output.push(",\"rowKeys\":${std.json.encode(state.row_keys)}") }
+    if state.version == 2 {
+        output.push(",\"order\":${std.json.encode(state.order)},\"presentContainers\":${std.json.encode(state.containers)}")
+    }
+    output.push("}")
+    output
+}

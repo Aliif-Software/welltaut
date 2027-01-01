@@ -1,0 +1,1029 @@
+namespace welltaut_scalar
+
+// Minimal, import-free scalar engine for flat ASCII schemas without
+// collections, visibility, validation, custom decimal policies, host extensions,
+// retained history or JSON transport. All names, text values and rule sources
+// live in one flat byte buffer with u32 offsets so compiles avoid per-field
+// string allocations, std.text, std.bytes, std.num, Map and nested Vec types.
+// Every unsupported feature, error, or boundary condition returns 0 before
+// mutating state so the host promotes the engine to welltaut.wasm cleanly.
+
+priv const WIRE_VERSION: u8 = 1
+priv const COMPILE_HEADER: u64 = 32
+priv const EXPORT_HEADER: u64 = 16
+priv const MAX_FIELDS: u64 = 100000
+priv const MAX_REPLY_BYTES: u64 = 134217728
+priv const MAX_EXPR_DEPTH: u64 = 100
+priv const NO_EDGE: u32 = 4294967295
+
+priv const KIND_MISSING: u8 = 0
+priv const KIND_NULL: u8 = 1
+priv const KIND_BOOL: u8 = 2
+priv const KIND_NUM: u8 = 3
+priv const KIND_TEXT: u8 = 4
+priv const KIND_DECIMAL: u8 = 5
+
+priv const OP_NULL: u8 = 0
+priv const OP_BOOL: u8 = 1
+priv const OP_NUM: u8 = 2
+priv const OP_FIELD: u8 = 3
+priv const OP_NEG: u8 = 4
+priv const OP_NOT: u8 = 5
+priv const OP_ADD: u8 = 6
+priv const OP_SUB: u8 = 7
+priv const OP_MUL: u8 = 8
+priv const OP_DIV: u8 = 9
+priv const OP_EQ: u8 = 10
+priv const OP_NE: u8 = 11
+priv const OP_LT: u8 = 12
+priv const OP_LE: u8 = 13
+priv const OP_GT: u8 = 14
+priv const OP_GE: u8 = 15
+priv const OP_AND: u8 = 16
+priv const OP_OR: u8 = 17
+
+@derive(Copy)
+priv struct Node {
+    op: u8
+    a: u32
+    b: u32
+    num: f64
+}
+
+priv struct Expr {
+    nodes: Vec<Node>
+    root: u32
+}
+
+@derive(Copy)
+priv struct Val {
+    kind: u8
+    b: bool
+    scale: u8 = 0
+    n: f64
+    data_off: u32
+    data_len: u32
+}
+
+@derive(Copy)
+priv struct FieldSlot {
+    kind: u8
+    is_rule: bool
+    b: bool
+    scale: u8 = 0
+    name_off: u32
+    name_len: u16
+    data_off: u32
+    data_len: u32
+    rule_id: u32
+    dep_head: u32
+    num: f64
+}
+
+priv struct Engine {
+    compiled: bool = false
+    has_decimal: bool = false
+    revision: u64 = 0
+    reply_limit: u64 = 134217728
+    data: Vec<u8> = []
+    index_buckets: Vec<u32> = []
+    slots: Vec<FieldSlot> = []
+    rules: Vec<Expr> = []
+    edge_to: Vec<u32> = []
+    edge_next: Vec<u32> = []
+    scratch_eval: Vec<u8> = []
+    scratch_indeg: Vec<u32> = []
+}
+
+priv struct Parser {
+    src: [u8]
+    pos: u64
+    nodes: Vec<Node>
+    deps: Vec<u32>
+    ok: bool
+}
+
+priv fn read_u16(input: [u8], at: u64) -> u64 {
+    input[at].to_u64() | (input[at + 1].to_u64() << 8)
+}
+
+priv fn read_u32(input: [u8], at: u64) -> u64 {
+    input[at].to_u64() |
+        (input[at + 1].to_u64() << 8) |
+        (input[at + 2].to_u64() << 16) |
+        (input[at + 3].to_u64() << 24)
+}
+
+priv fn read_f64(input: [u8], at: u64) -> f64 {
+    let bits: u64 = 0
+    for i in 0..8 { bits |= input[at + i].to_u64() << (8 * i) }
+    std.f64.from_bits(bits)
+}
+
+priv fn put_u16(mut output: [u8], at: u64, value: u64) {
+    output[at] = (value & 255).to_u8()
+    output[at + 1] = ((value >> 8) & 255).to_u8()
+}
+
+priv fn put_u32(mut output: [u8], at: u64, value: u64) {
+    output[at] = (value & 255).to_u8()
+    output[at + 1] = ((value >> 8) & 255).to_u8()
+    output[at + 2] = ((value >> 16) & 255).to_u8()
+    output[at + 3] = ((value >> 24) & 255).to_u8()
+}
+
+priv fn put_u64(mut output: [u8], at: u64, value: u64) {
+    for i in 0..8 { output[at + i] = ((value >> (8 * i)) & 255).to_u8() }
+}
+
+priv fn is_space(b: u8) -> bool {
+    b == ' ' || b == '\t' || b == '\n' || b == '\r'
+}
+
+priv fn is_digit(b: u8) -> bool {
+    b >= '0' && b <= '9'
+}
+
+priv fn is_ident_start(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_'
+}
+
+priv fn is_ident_char(b: u8) -> bool {
+    is_ident_start(b) || is_digit(b)
+}
+
+priv fn is_ascii_bytes(bytes: [u8]) -> bool {
+    for b in bytes { if b >= 128 { return false } }
+    true
+}
+
+priv fn flat_name_ok(bytes: [u8]) -> bool {
+    if bytes.is_empty() || bytes.len() > 65535 { return false }
+    let blank = true
+    for b in bytes {
+        if b >= 128 || b == '.' || b == '[' || b == ']' { return false }
+        if !is_space(b) { blank = false }
+    }
+    if blank { return false }
+    if bytes.len() == 9 &&
+        bytes[0] == '_' && bytes[1] == '_' && bytes[2] == 'p' &&
+        bytes[3] == 'r' && bytes[4] == 'o' && bytes[5] == 't' &&
+        bytes[6] == 'o' && bytes[7] == '_' && bytes[8] == '_' {
+        return false
+    }
+    true
+}
+
+priv fn bytes_eq_slice(data: [u8], off: u64, len: u64, other: [u8]) -> bool {
+    if len != other.len() { return false }
+    for i in 0..len {
+        if data[off + i] != other[i] { return false }
+    }
+    true
+}
+
+priv fn bytes_eq_ranges(data: [u8], a_off: u64, a_len: u64, b_off: u64, b_len: u64) -> bool {
+    if a_len != b_len { return false }
+    for i in 0..a_len {
+        if data[a_off + i] != data[b_off + i] { return false }
+    }
+    true
+}
+
+priv fn slice_eq(a: [u8], b: str) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i] != b.byte(i) { return false }
+    }
+    true
+}
+
+@overflow(wrap)
+priv fn fnv1a_bytes(bytes: [u8]) -> u64 {
+    let h: u64 = 14695981039346656037
+    for b in bytes {
+        h ^= b.to_u64()
+        h *= 1099511628211
+    }
+    h
+}
+
+priv fn lookup_name(buckets: [u32], slots: [FieldSlot], data: [u8], key: [u8]) -> Option<u32> {
+    if buckets.is_empty() { return .None }
+    let mask = buckets.len() - 1
+    let idx = fnv1a_bytes(key) & mask
+    let probes: u64 = 0
+    while probes < 64 {
+        let entry = buckets[idx]
+        if entry == 0 { return .None }
+        let slot = entry - 1
+        let s = slots[slot.to_u64()]
+        if bytes_eq_slice(data, s.name_off.to_u64(), s.name_len.to_u64(), key) { return .Some(slot) }
+        idx = (idx + 1) & mask
+        probes += 1
+    }
+    .None
+}
+
+priv fn insert_name(mut buckets: [u32], slots: [FieldSlot], data: [u8], key: [u8], slot: u32) -> bool {
+    let mask = buckets.len() - 1
+    let idx = fnv1a_bytes(key) & mask
+    let probes: u64 = 0
+    while probes < 64 {
+        let entry = buckets[idx]
+        if entry == 0 {
+            buckets[idx] = slot + 1
+            return true
+        }
+        let s = slots[(entry - 1).to_u64()]
+        if bytes_eq_slice(data, s.name_off.to_u64(), s.name_len.to_u64(), key) { return false }
+        idx = (idx + 1) & mask
+        probes += 1
+    }
+    false
+}
+
+priv fn skip_ws(mut p: Parser) {
+    while p.pos < p.src.len() && is_space(p.src[p.pos]) { p.pos += 1 }
+}
+
+priv fn push_node(mut p: Parser, node: Node) -> u32 {
+    let id = p.nodes.len().to_u32()
+    p.nodes.push(node)
+    id
+}
+
+priv fn parse_ascii_f64(raw: [u8]) -> Option<f64> {
+    if raw.is_empty() { return .None }
+    let acc: u64 = 0
+    let sig: u64 = 0
+    let frac: u64 = 0
+    let seen_dot = false
+    for b in raw {
+        if b == '.' {
+            if seen_dot { return .None }
+            seen_dot = true
+            continue
+        }
+        if !is_digit(b) { return .None }
+        let d = (b - '0').to_u64()
+        if sig > 0 || d != 0 {
+            sig += 1
+            if sig > 15 { return .None }
+        }
+        if seen_dot { frac += 1 }
+        acc = acc * 10 + d
+    }
+    if acc == 0 { return .Some(0.0) }
+    if frac > 15 { return .None }
+    let div: f64 = 1.0
+    for _ in 0..frac { div *= 10.0 }
+    .Some(acc.to_f64() / div)
+}
+
+priv fn parse_num(mut p: Parser) -> u32 {
+    let start = p.pos
+    while p.pos < p.src.len() && is_digit(p.src[p.pos]) { p.pos += 1 }
+    if p.pos < p.src.len() && p.src[p.pos] == '.' {
+        p.pos += 1
+        let frac = p.pos
+        while p.pos < p.src.len() && is_digit(p.src[p.pos]) { p.pos += 1 }
+        if p.pos == frac { p.ok = false; return 0 }
+    }
+    if p.pos < p.src.len() && (p.src[p.pos] == 'e' || p.src[p.pos] == 'E') {
+        p.ok = false
+        return 0
+    }
+    if p.pos == start { p.ok = false; return 0 }
+    let .Some(num) = parse_ascii_f64(p.src[start..p.pos]) else { p.ok = false; return 0 }
+    if !num.is_finite() { p.ok = false; return 0 }
+    let clean = if num == 0.0 { 0.0 } else { num }
+    push_node(mut p, Node { op: OP_NUM, a: 0, b: 0, num: clean })
+}
+
+priv fn parse_primary(mut p: Parser, buckets: [u32], slots: [FieldSlot], data: [u8], depth: u64) -> u32 {
+    if !p.ok || depth > MAX_EXPR_DEPTH { p.ok = false; return 0 }
+    skip_ws(mut p)
+    if p.pos >= p.src.len() { p.ok = false; return 0 }
+    let c = p.src[p.pos]
+    if c == '(' {
+        p.pos += 1
+        let inner = parse_binary(mut p, buckets, slots, data, depth + 1, 0)
+        skip_ws(mut p)
+        if !p.ok || p.pos >= p.src.len() || p.src[p.pos] != ')' { p.ok = false; return 0 }
+        p.pos += 1
+        return inner
+    }
+    if is_digit(c) { return parse_num(mut p) }
+    if is_ident_start(c) {
+        let start = p.pos
+        while p.pos < p.src.len() && is_ident_char(p.src[p.pos]) { p.pos += 1 }
+        let end = p.pos
+        let kw = p.src[start..end]
+        if slice_eq(kw, "true") { return push_node(mut p, Node { op: OP_BOOL, a: 1, b: 0, num: 0.0 }) }
+        if slice_eq(kw, "false") { return push_node(mut p, Node { op: OP_BOOL, a: 0, b: 0, num: 0.0 }) }
+        if slice_eq(kw, "null") { return push_node(mut p, Node { op: OP_NULL, a: 0, b: 0, num: 0.0 }) }
+        // Decline calls, member accesses, and indexing to the full module.
+        skip_ws(mut p)
+        if p.pos < p.src.len() {
+            let next = p.src[p.pos]
+            if next == '(' || next == '.' || next == '[' { p.ok = false; return 0 }
+        }
+        let word = p.src[start..end]
+        let .Some(slot) = lookup_name(buckets, slots, data, word) else { p.ok = false; return 0 }
+        p.deps.push(slot)
+        return push_node(mut p, Node { op: OP_FIELD, a: slot, b: 0, num: 0.0 })
+    }
+    p.ok = false
+    0
+}
+
+priv fn parse_unary(mut p: Parser, buckets: [u32], slots: [FieldSlot], data: [u8], depth: u64) -> u32 {
+    if !p.ok || depth > MAX_EXPR_DEPTH { p.ok = false; return 0 }
+    skip_ws(mut p)
+    if p.pos >= p.src.len() { p.ok = false; return 0 }
+    let c = p.src[p.pos]
+    let next = if p.pos + 1 < p.src.len() { p.src[p.pos + 1] } else { 0 }
+    if c == '-' {
+        p.pos += 1
+        let arg = parse_unary(mut p, buckets, slots, data, depth + 1)
+        return push_node(mut p, Node { op: OP_NEG, a: arg, b: 0, num: 0.0 })
+    }
+    if c == '!' && next != '=' {
+        p.pos += 1
+        let arg = parse_unary(mut p, buckets, slots, data, depth + 1)
+        return push_node(mut p, Node { op: OP_NOT, a: arg, b: 0, num: 0.0 })
+    }
+    parse_primary(mut p, buckets, slots, data, depth)
+}
+
+priv fn peek_op(p: Parser) -> (u8, u64, u64) {
+    if p.pos >= p.src.len() { return (0, 0, 0) }
+    let c = p.src[p.pos]
+    let n = if p.pos + 1 < p.src.len() { p.src[p.pos + 1] } else { 0 }
+    if c == '|' && n == '|' { return (OP_OR, 2, 0) }
+    if c == '&' && n == '&' { return (OP_AND, 2, 1) }
+    if c == '=' && n == '=' { return (OP_EQ, 2, 2) }
+    if c == '!' && n == '=' { return (OP_NE, 2, 2) }
+    if c == '<' && n == '=' { return (OP_LE, 2, 2) }
+    if c == '>' && n == '=' { return (OP_GE, 2, 2) }
+    if c == '<' { return (OP_LT, 1, 2) }
+    if c == '>' { return (OP_GT, 1, 2) }
+    if c == '+' { return (OP_ADD, 1, 3) }
+    if c == '-' { return (OP_SUB, 1, 3) }
+    if c == '*' { return (OP_MUL, 1, 4) }
+    if c == '/' { return (OP_DIV, 1, 4) }
+    (0, 0, 0)
+}
+
+priv fn parse_binary(mut p: Parser, buckets: [u32], slots: [FieldSlot], data: [u8], depth: u64, min_prec: u64) -> u32 {
+    if !p.ok || depth > MAX_EXPR_DEPTH { p.ok = false; return 0 }
+    let left = parse_unary(mut p, buckets, slots, data, depth + 1)
+    let cmp_seen = false
+    let chain: u64 = 0
+    loop {
+        if !p.ok { return 0 }
+        skip_ws(mut p)
+        let (op, width, prec) = peek_op(p)
+        if op == 0 || prec < min_prec { return left }
+        if prec == 2 && cmp_seen { p.ok = false; return 0 }
+        cmp_seen = prec == 2
+        p.pos += width
+        chain += 1
+        if depth + chain > MAX_EXPR_DEPTH { p.ok = false; return 0 }
+        let right = parse_binary(mut p, buckets, slots, data, depth + 1, prec + 1)
+        left = push_node(mut p, Node { op, a: left, b: right, num: 0.0 })
+    }
+}
+
+priv fn parse_expr(src: [u8], buckets: [u32], slots: [FieldSlot], data: [u8]) -> Option<(Expr, Vec<u32>)> {
+    if src.is_empty() { return .None }
+    let p = Parser { src, pos: 0, nodes: [], deps: [], ok: true }
+    let root = parse_binary(mut p, buckets, slots, data, 0, 0)
+    skip_ws(mut p)
+    if !p.ok || p.pos != p.src.len() { return .None }
+    .Some((Expr { nodes: move p.nodes, root }, move p.deps))
+}
+
+priv fn eval_val(e: Engine, expr: Expr, id: u32, prop_slot: u32, prop_val: Val) -> Option<Val> {
+    let node = expr.nodes[id.to_u64()]
+    let op = node.op
+    // Precision propagates through a whole expression in Core, including
+    // subexpressions without a decimal reference. Require exact integers in
+    // those branches and decline operations needing the full decimal policy.
+    if e.has_decimal {
+        if op == OP_NUM && !fixed_integer(node.num) { return .None }
+        if op != OP_NUM && op != OP_FIELD && op != OP_NEG && op != OP_ADD && op != OP_SUB && op != OP_MUL && op != OP_DIV { return .None }
+    }
+    if op == OP_NULL { return .Some(Val { kind: KIND_NULL, b: false, n: 0.0, data_off: 0, data_len: 0 }) }
+    if op == OP_BOOL { return .Some(Val { kind: KIND_BOOL, b: node.a == 1, n: 0.0, data_off: 0, data_len: 0 }) }
+    if op == OP_NUM { return .Some(Val { kind: KIND_NUM, b: false, n: node.num, data_off: 0, data_len: 0 }) }
+    if op == OP_FIELD {
+        let slot = node.a
+        if slot == prop_slot { return .Some(prop_val) }
+        let s = e.slots[slot.to_u64()]
+        if s.kind == KIND_MISSING { return .None }
+        return .Some(Val { kind: s.kind, b: s.b, n: s.num, scale: s.scale, data_off: s.data_off, data_len: s.data_len })
+    }
+    if op == OP_NEG {
+        let .Some(v) = eval_val(e, expr, node.a, prop_slot, prop_val) else { return .None }
+        if v.kind == KIND_DECIMAL { return fixed_value(-v.n.to_i64(), v.scale) }
+        if v.kind != KIND_NUM { return .None }
+        let out = -v.n
+        return .Some(Val { kind: KIND_NUM, b: false, n: if out == 0.0 { 0.0 } else { out }, data_off: 0, data_len: 0 })
+    }
+    if op == OP_NOT {
+        let .Some(v) = eval_val(e, expr, node.a, prop_slot, prop_val) else { return .None }
+        if v.kind != KIND_BOOL { return .None }
+        return .Some(Val { kind: KIND_BOOL, b: !v.b, n: 0.0, data_off: 0, data_len: 0 })
+    }
+    let .Some(l) = eval_val(e, expr, node.a, prop_slot, prop_val) else { return .None }
+    if op == OP_AND {
+        if l.kind != KIND_BOOL { return .None }
+        if !l.b { return .Some(Val { kind: KIND_BOOL, b: false, n: 0.0, data_off: 0, data_len: 0 }) }
+        let .Some(r) = eval_val(e, expr, node.b, prop_slot, prop_val) else { return .None }
+        if r.kind != KIND_BOOL { return .None }
+        return .Some(r)
+    }
+    if op == OP_OR {
+        if l.kind != KIND_BOOL { return .None }
+        if l.b { return .Some(Val { kind: KIND_BOOL, b: true, n: 0.0, data_off: 0, data_len: 0 }) }
+        let .Some(r) = eval_val(e, expr, node.b, prop_slot, prop_val) else { return .None }
+        if r.kind != KIND_BOOL { return .None }
+        return .Some(r)
+    }
+    let .Some(r) = eval_val(e, expr, node.b, prop_slot, prop_val) else { return .None }
+    if l.kind == KIND_DECIMAL || r.kind == KIND_DECIMAL { return fixed_op(op, l, r) }
+    if op == OP_EQ || op == OP_NE {
+        let eq = if l.kind == KIND_NULL || r.kind == KIND_NULL {
+            l.kind == r.kind
+        } else if l.kind != r.kind {
+            return .None
+        } else if l.kind == KIND_NUM {
+            l.n == r.n
+        } else if l.kind == KIND_BOOL {
+            l.b == r.b
+        } else {
+            bytes_eq_ranges(e.data.view_of(), l.data_off.to_u64(), l.data_len.to_u64(), r.data_off.to_u64(), r.data_len.to_u64())
+        }
+        return .Some(Val { kind: KIND_BOOL, b: if op == OP_EQ { eq } else { !eq }, n: 0.0, data_off: 0, data_len: 0 })
+    }
+    if l.kind != KIND_NUM || r.kind != KIND_NUM { return .None }
+    if op >= OP_LT && op <= OP_GE {
+        let flag = if op == OP_LT { l.n < r.n }
+            else if op == OP_LE { l.n <= r.n }
+            else if op == OP_GT { l.n > r.n }
+            else { l.n >= r.n }
+        return .Some(Val { kind: KIND_BOOL, b: flag, n: 0.0, data_off: 0, data_len: 0 })
+    }
+    if op == OP_DIV && (e.has_decimal || r.n == 0.0) { return .None }
+    let res = if op == OP_ADD { l.n + r.n }
+        else if op == OP_SUB { l.n - r.n }
+        else if op == OP_MUL { l.n * r.n }
+        else { l.n / r.n }
+    if !res.is_finite() || (e.has_decimal && !fixed_integer(res)) { return .None }
+    .Some(Val { kind: KIND_NUM, b: false, n: if res == 0.0 { 0.0 } else { res }, data_off: 0, data_len: 0 })
+}
+
+priv fn same_val(e: Engine, slot: u32, v: Val) -> bool {
+    let s = e.slots[slot.to_u64()]
+    if s.kind != v.kind { return false }
+    if v.kind == KIND_DECIMAL { return s.num == v.n && s.scale == v.scale }
+    if v.kind == KIND_NUM { return s.num == v.n }
+    if v.kind == KIND_BOOL { return s.b == v.b }
+    v.kind == KIND_NULL
+}
+
+priv fn store_val(mut e: Engine, slot: u32, v: Val) {
+    let idx = slot.to_u64()
+    let prev = e.slots[idx]
+    e.slots[idx] = FieldSlot {
+        kind: v.kind,
+        is_rule: prev.is_rule,
+        b: v.b,
+        scale: v.scale,
+        name_off: prev.name_off,
+        name_len: prev.name_len,
+        data_off: prev.data_off,
+        data_len: prev.data_len,
+        rule_id: prev.rule_id,
+        dep_head: prev.dep_head,
+        num: v.n,
+    }
+}
+
+priv fn write_name(mut output: [u8], at: u64, data: [u8], name_off: u64, name_len: u64, input: [u8], tag: u8) -> u64 {
+    let n = if bytes_eq_slice(data, name_off, name_len, input) { 0 } else { name_len }
+    if n > 255 || at + 2 + n > output.len() { return 0 }
+    output[at] = tag
+    output[at + 1] = n.to_u8()
+    for i in 0..n { output[at + 2 + i] = data[name_off + i] }
+    at + 2 + n
+}
+
+priv fn write_reply_val(mut output: [u8], at: u64, data: [u8], name_off: u64, name_len: u64, input: [u8], v: Val) -> u64 {
+    if v.kind == KIND_NUM {
+        let start = write_name(mut output, at, data, name_off, name_len, input, 0)
+        if start == 0 || start + 8 > output.len() { return 0 }
+        put_u64(mut output, start, v.n.to_bits())
+        return start + 8
+    }
+    if v.kind == KIND_DECIMAL {
+        let start = write_name(mut output, at, data, name_off, name_len, input, 5)
+        if start == 0 { return 0 }
+        return write_fixed(mut output, start, v.n, v.scale, true)
+    }
+    if v.kind == KIND_BOOL {
+        return write_name(mut output, at, data, name_off, name_len, input, if v.b { 2 } else { 1 })
+    }
+    0
+}
+
+priv fn compile_buffer(input: [u8]) -> Option<Engine> {
+    if input.len() < COMPILE_HEADER || input[0] != WIRE_VERSION { return .None }
+    if input[1] != 0 || input[2] != 0 || input[3] != 0 { return .None }
+    let reset_limit = read_u32(input, 4)
+    let per_col = read_u32(input, 8)
+    let total = read_u32(input, 12)
+    let max_idx = read_u32(input, 16)
+    let reply_limit = read_u32(input, 20)
+    let count = read_u32(input, 24)
+    if reset_limit == 0 || per_col == 0 || total == 0 || max_idx == 0 { return .None }
+    if reply_limit == 0 || reply_limit > MAX_REPLY_BYTES || count > MAX_FIELDS { return .None }
+
+    let data = input.to_vec()
+    let cap: u64 = 8
+    while cap < count * 2 { cap *= 2 }
+    let e = Engine {
+        compiled: true,
+        revision: 1,
+        reply_limit,
+        data: move data,
+        index_buckets: if count == 0 { [] } else { Vec.filled<u32>(cap, 0) },
+        slots: Vec.with_capacity<FieldSlot>(count),
+    }
+    let rule_slots = Vec.new<u32>()
+    let bound: u64 = 256
+    let at = COMPILE_HEADER
+    let data_view = e.data.view_of()
+    for slot in 0..count {
+        if at + 3 > data_view.len() { return .None }
+        let name_len = read_u16(data_view, at)
+        at += 2
+        if name_len == 0 || at + name_len + 1 > data_view.len() { return .None }
+        let name_off = at
+        let raw_name = data_view[name_off..name_off + name_len]
+        if !flat_name_ok(raw_name) { return .None }
+        if !insert_name(mut e.index_buckets.view_of_mut(), e.slots.view_of(), data_view, raw_name, slot.to_u32()) {
+            return .None
+        }
+        at += name_len
+        let tag = data_view[at]
+        at += 1
+        bound += 48 + 6 * name_len
+        let kind = KIND_MISSING
+        let is_rule = false
+        let b = false
+        let scale: u8 = 0
+        let num: f64 = 0.0
+        let rule_id: u32 = 0
+        let data_off: u32 = 0
+        let data_len: u32 = 0
+        if tag == 0 {
+            kind = KIND_MISSING
+        } else if tag == 1 {
+            kind = KIND_NULL
+        } else if tag == 2 || tag == 3 {
+            kind = KIND_BOOL
+            b = tag == 3
+        } else if tag == 4 {
+            if at + 8 > data_view.len() { return .None }
+            let n = read_f64(data_view, at)
+            if !n.is_finite() { return .None }
+            kind = KIND_NUM
+            num = if n == 0.0 { 0.0 } else { n }
+            bound += 64
+            at += 8
+        } else if tag == 5 || tag == 6 || tag == 7 {
+            if at + 4 > data_view.len() { return .None }
+            let len = read_u32(data_view, at)
+            at += 4
+            if at + len > data_view.len() { return .None }
+            if !is_ascii_bytes(data_view[at..at + len]) { return .None }
+            data_off = at.to_u32()
+            data_len = len.to_u32()
+            at += len
+            if tag == 7 {
+                let .Some(value) = fixed_input(data_view[at - len..at]) else { return .None }
+                kind = KIND_DECIMAL
+                e.has_decimal = true
+                scale = value.scale
+                num = value.n
+                bound += 128
+            } else if tag == 5 {
+                kind = KIND_TEXT
+                bound += 6 * len
+            } else {
+                is_rule = true
+                rule_id = rule_slots.len().to_u32()
+                rule_slots.push(slot.to_u32())
+                bound += 256
+            }
+        } else {
+            return .None
+        }
+        e.slots.push(FieldSlot {
+            kind,
+            scale,
+            is_rule,
+            b,
+            name_off: name_off.to_u32(),
+            name_len: name_len.to_u16(),
+            data_off,
+            data_len,
+            rule_id,
+            dep_head: NO_EDGE,
+            num,
+        })
+    }
+    if at != data_view.len() || bound > reply_limit { return .None }
+
+    if e.has_decimal {
+        for s in e.slots {
+            if !s.is_rule && s.kind != KIND_DECIMAL && (s.kind != KIND_NUM || !fixed_integer(s.num)) { return .None }
+        }
+    }
+    if !rule_slots.is_empty() {
+        let indeg = Vec.filled<u32>(count, 0)
+        for r in 0..rule_slots.len() {
+            let slot = rule_slots[r]
+            let s = e.slots[slot.to_u64()]
+            let src = data_view[s.data_off.to_u64()..(s.data_off + s.data_len).to_u64()]
+            let .Some((expr, deps)) = parse_expr(src, e.index_buckets.view_of(), e.slots.view_of(), data_view) else {
+                return .None
+            }
+            e.rules.push(move expr)
+            for dep in deps {
+                let d_idx = dep.to_u64()
+                let prev = e.slots[d_idx]
+                let edge_id = e.edge_to.len().to_u32()
+                e.edge_to.push(slot)
+                e.edge_next.push(prev.dep_head)
+                e.slots[d_idx] = FieldSlot {
+                    kind: prev.kind,
+                    is_rule: prev.is_rule,
+                    b: prev.b,
+                    scale: prev.scale,
+                    name_off: prev.name_off,
+                    name_len: prev.name_len,
+                    data_off: prev.data_off,
+                    data_len: prev.data_len,
+                    rule_id: prev.rule_id,
+                    dep_head: edge_id,
+                    num: prev.num,
+                }
+                if prev.is_rule { indeg[slot.to_u64()] += 1 }
+            }
+        }
+        // Kahn topological sort and initial evaluation.
+        let queue = Vec.new<u32>()
+        for slot in 0..count {
+            if e.slots[slot].is_rule && indeg[slot] == 0 { queue.push(slot.to_u32()) }
+        }
+        let head: u64 = 0
+        let seen: u64 = 0
+        let no_val = Val { kind: KIND_NULL, b: false, n: 0.0, data_off: 0, data_len: 0 }
+        let sentinel = count.to_u32()
+        while head < queue.len() {
+            let slot = queue[head]
+            head += 1
+            seen += 1
+            let rid = e.slots[slot.to_u64()].rule_id.to_u64()
+            let .Some(val) = eval_val(e, e.rules[rid], e.rules[rid].root, sentinel, no_val) else {
+                return .None
+            }
+            if val.kind == KIND_TEXT { return .None }
+            store_val(mut e, slot, val)
+            let edge = e.slots[slot.to_u64()].dep_head
+            while edge != NO_EDGE {
+                let child = e.edge_to[edge.to_u64()].to_u64()
+                indeg[child] -= 1
+                if indeg[child] == 0 { queue.push(child.to_u32()) }
+                edge = e.edge_next[edge.to_u64()]
+            }
+        }
+        if seen != rule_slots.len() { return .None }
+    }
+    .Some(move e)
+}
+
+priv fn edit_single(mut e: Engine, path: [u8], v: Val, preview: bool, mut output: [u8]) -> u64 {
+    if !e.compiled || output.len() < 8 { return 0 }
+    let data = e.data.view_of()
+    let .Some(slot) = lookup_name(e.index_buckets.view_of(), e.slots.view_of(), data, path) else { return 0 }
+    let s = e.slots[slot.to_u64()]
+    if s.is_rule || s.kind == KIND_DECIMAL { return 0 }
+    if e.has_decimal && (v.kind != KIND_NUM || !fixed_integer(v.n)) { return 0 }
+    if e.reply_limit < 304 + 6 * path.len() { return 0 }
+    if same_val(e, slot, v) { return 8 }
+    let at = write_reply_val(mut output, 8, data, s.name_off.to_u64(), s.name_len.to_u64(), path, v)
+    if at == 0 { return 0 }
+    let first_edge = s.dep_head
+    if first_edge == NO_EDGE {
+        if !preview {
+            store_val(mut e, slot, v)
+            e.revision += 1
+        }
+        return at
+    }
+    // Single terminal dependent fast path (zero allocation).
+    if e.edge_next[first_edge.to_u64()] == NO_EDGE {
+        let target = e.edge_to[first_edge.to_u64()]
+        let ts = e.slots[target.to_u64()]
+        if ts.dep_head == NO_EDGE {
+            if e.reply_limit < 352 + 6 * (path.len() + ts.name_len.to_u64()) { return 0 }
+            let expr = e.rules[ts.rule_id.to_u64()]
+            let .Some(res) = eval_val(e, expr, expr.root, slot, v) else { return 0 }
+            if !same_val(e, target, res) {
+                at = write_reply_val(mut output, at, data, ts.name_off.to_u64(), ts.name_len.to_u64(), path, res)
+                if at == 0 { return 0 }
+                if !preview { store_val(mut e, target, res) }
+            }
+            if !preview {
+                store_val(mut e, slot, v)
+                e.revision += 1
+            }
+            return at
+        }
+    }
+    // General affected-subgraph topological evaluation.
+    let total = e.slots.len()
+    if e.scratch_eval.len() < total { e.scratch_eval = Vec.filled<u8>(total, 0) }
+    if e.scratch_indeg.len() < total { e.scratch_indeg = Vec.filled<u32>(total, 0) }
+    let order = Vec.new<u32>()
+    let stack = Vec.new<u32>()
+    let edge = first_edge
+    while edge != NO_EDGE {
+        let child = e.edge_to[edge.to_u64()]
+        if e.scratch_eval[child.to_u64()] == 0 {
+            e.scratch_eval[child.to_u64()] = 1
+            stack.push(child)
+        }
+        edge = e.edge_next[edge.to_u64()]
+    }
+    let idx: u64 = 0
+    while idx < stack.len() {
+        let cur = stack[idx]
+        idx += 1
+        order.push(cur)
+        let ce = e.slots[cur.to_u64()].dep_head
+        while ce != NO_EDGE {
+            let next = e.edge_to[ce.to_u64()]
+            if e.scratch_eval[next.to_u64()] == 0 {
+                e.scratch_eval[next.to_u64()] = 1
+                stack.push(next)
+            }
+            ce = e.edge_next[ce.to_u64()]
+        }
+    }
+    for node in order {
+        let ce = e.slots[node.to_u64()].dep_head
+        while ce != NO_EDGE {
+            let next = e.edge_to[ce.to_u64()].to_u64()
+            e.scratch_indeg[next] += 1
+            ce = e.edge_next[ce.to_u64()]
+        }
+    }
+    let queue = Vec.new<u32>()
+    for node in order {
+        if e.scratch_indeg[node.to_u64()] == 0 { queue.push(node) }
+    }
+    let backup_slots = Vec.new<u32>()
+    let backup_vals = Vec.new<Val>()
+    let old_in = Val { kind: s.kind, b: s.b, n: s.num, scale: s.scale, data_off: s.data_off, data_len: s.data_len }
+    store_val(mut e, slot, v)
+    let bound: u64 = 256 + 48 + 6 * path.len()
+    let head: u64 = 0
+    let failed = false
+    let no_val = Val { kind: KIND_NULL, b: false, n: 0.0, data_off: 0, data_len: 0 }
+    let sentinel = total.to_u32()
+    while head < queue.len() {
+        let node = queue[head]
+        head += 1
+        let ns = e.slots[node.to_u64()]
+        let expr = e.rules[ns.rule_id.to_u64()]
+        let .Some(res) = eval_val(e, expr, expr.root, sentinel, no_val) else {
+            failed = true
+            break
+        }
+        if !same_val(e, node, res) {
+            bound += 48 + 6 * ns.name_len.to_u64()
+            if bound > e.reply_limit { failed = true; break }
+            at = write_reply_val(mut output, at, data, ns.name_off.to_u64(), ns.name_len.to_u64(), path, res)
+            if at == 0 { failed = true; break }
+            backup_slots.push(node)
+            backup_vals.push(Val { kind: ns.kind, b: ns.b, n: ns.num, scale: ns.scale, data_off: ns.data_off, data_len: ns.data_len })
+            store_val(mut e, node, res)
+        }
+        let ce = e.slots[node.to_u64()].dep_head
+        while ce != NO_EDGE {
+            let next = e.edge_to[ce.to_u64()].to_u64()
+            e.scratch_indeg[next] -= 1
+            if e.scratch_indeg[next] == 0 { queue.push(next.to_u32()) }
+            ce = e.edge_next[ce.to_u64()]
+        }
+    }
+    for node in order {
+        e.scratch_eval[node.to_u64()] = 0
+        e.scratch_indeg[node.to_u64()] = 0
+    }
+    if failed || preview {
+        let i = backup_slots.len()
+        while i > 0 {
+            i -= 1
+            store_val(mut e, backup_slots[i], backup_vals[i])
+        }
+        store_val(mut e, slot, old_in)
+        if failed { return 0 }
+        return at
+    }
+    e.revision += 1
+    at
+}
+
+priv fn export_buffer(e: Engine, mut output: [u8]) -> u64 {
+    if !e.compiled || output.len() < EXPORT_HEADER { return 0 }
+    let data = e.data.view_of()
+    let at = EXPORT_HEADER
+    let count: u64 = 0
+    let bound: u64 = 256
+    for i in 0..e.slots.len() {
+        let s = e.slots[i]
+        let k = s.kind
+        if k == KIND_MISSING { continue }
+        let nlen = s.name_len.to_u64()
+        let noff = s.name_off.to_u64()
+        if at + 3 + nlen > output.len() { return 0 }
+        put_u16(mut output, at, nlen)
+        for j in 0..nlen { output[at + 2 + j] = data[noff + j] }
+        at += 2 + nlen
+        bound += 48 + 6 * nlen
+        if k == KIND_NULL {
+            output[at] = 0
+            at += 1
+        } else if k == KIND_BOOL {
+            output[at] = if s.b { 2 } else { 1 }
+            at += 1
+        } else if k == KIND_NUM {
+            if at + 9 > output.len() { return 0 }
+            output[at] = 3
+            put_u64(mut output, at + 1, s.num.to_bits())
+            at += 9
+            bound += 64
+        } else if k == KIND_DECIMAL {
+            output[at] = 4
+            at = write_fixed(mut output, at + 1, s.num, s.scale, false)
+            if at == 0 { return 0 }
+            bound += 128
+        } else if k == KIND_TEXT {
+            let tlen = s.data_len.to_u64()
+            let toff = s.data_off.to_u64()
+            if at + 5 + tlen > output.len() { return 0 }
+            output[at] = 4
+            put_u32(mut output, at + 1, tlen)
+            for j in 0..tlen { output[at + 5 + j] = data[toff + j] }
+            at += 5 + tlen
+            bound += 6 * tlen
+        } else {
+            return 0
+        }
+        if bound > e.reply_limit { return 0 }
+        count += 1
+    }
+    put_u64(mut output, 0, e.revision)
+    put_u32(mut output, 8, count)
+    put_u32(mut output, 12, 0)
+    at
+}
+
+priv fn read_single(e: Engine, path: [u8], mut output: [u8]) -> u64 {
+    if !e.compiled || output.is_empty() { return 0 }
+    let data = e.data.view_of()
+    let .Some(slot) = lookup_name(e.index_buckets.view_of(), e.slots.view_of(), data, path) else {
+        output[0] = 0
+        return 1
+    }
+    let s = e.slots[slot.to_u64()]
+    let k = s.kind
+    if k == KIND_MISSING { output[0] = 0; return 1 }
+    if k == KIND_NULL { output[0] = 1; return 1 }
+    if k == KIND_BOOL { output[0] = if s.b { 3 } else { 2 }; return 1 }
+    if k == KIND_NUM {
+        if output.len() < 9 { return 0 }
+        output[0] = 4
+        put_u64(mut output, 1, s.num.to_bits())
+        return 9
+    }
+    if k == KIND_DECIMAL {
+        // Explicit decimal inputs carry precision in their schema. Inferred
+        // decimal rules also carry the decimal flag on the public board.
+        output[0] = if s.is_rule { 6 } else { 5 }
+        return write_fixed(mut output, 1, s.num, s.scale, false)
+    }
+    if k == KIND_TEXT {
+        let tlen = s.data_len.to_u64()
+        let toff = s.data_off.to_u64()
+        if output.len() < 5 + tlen { return 0 }
+        output[0] = 5
+        put_u32(mut output, 1, tlen)
+        for j in 0..tlen { output[5 + j] = data[toff + j] }
+        return 5 + tlen
+    }
+    0
+}
+
+@export("wt_scalar_create_v1")
+pub fn scalar_create_v1() -> u64 {
+    match std.hot.try_box_new(Engine {}) {
+        .Ok(handle) => handle,
+        .Err(_) => 0,
+    }
+}
+
+@export("wt_scalar_compile_v1")
+pub fn scalar_compile_v1(handle: u64, input: [u8], mut output: [u8]) -> i32 {
+    if output.len() < 8 || input.len() < COMPILE_HEADER || input.len() > MAX_REPLY_BYTES { return 0 }
+    let .Some(engine) = std.hot.try_box_take<Engine>(handle) else { return -2 }
+    let rev: u64 = 0
+    let .Some(next) = compile_buffer(input) else {
+        let _ = std.hot.try_box_put<Engine>(handle, move engine)
+        return 0
+    }
+    next.revision = engine.revision + 1
+    rev = next.revision
+    let _ = std.hot.try_box_put<Engine>(handle, move next)
+    put_u64(mut output, 0, rev)
+    8
+}
+
+@export("wt_scalar_edit_v1")
+pub fn scalar_edit_v1(handle: u64, path_bytes: [u8], number: f64, mode: i32, mut output: [u8]) -> i32 {
+    if path_bytes.is_empty() || path_bytes.len() > 255 || output.len() < 8 || !number.is_finite() { return 0 }
+    if mode != 0 && mode != 1 && mode != 3 && mode != 4 { return 0 }
+    if mode >= 3 && number != 0.0 && number != 1.0 { return 0 }
+    if !flat_name_ok(path_bytes) { return 0 }
+    let v = if mode >= 3 {
+        Val { kind: KIND_BOOL, b: number == 1.0, n: 0.0, data_off: 0, data_len: 0 }
+    } else {
+        Val { kind: KIND_NUM, b: false, n: if number == 0.0 { 0.0 } else { number }, data_off: 0, data_len: 0 }
+    }
+    let preview = mode == 1 || mode == 4
+    let .Some(engine) = std.hot.try_box_take<Engine>(handle) else { return -2 }
+    let cap = if output.len() > 131072 { 131072 } else { output.len() }
+    let n = edit_single(mut engine, path_bytes, v, preview, mut output[0..cap])
+    if n > 0 { put_u64(mut output, 0, engine.revision) }
+    let _ = std.hot.try_box_put<Engine>(handle, move engine)
+    n.to_i32()
+}
+
+@export("wt_scalar_export_v1")
+pub fn scalar_export_v1(handle: u64, mut output: [u8]) -> i32 {
+    if output.len() < EXPORT_HEADER { return 0 }
+    let .Some(engine) = std.hot.try_box_take<Engine>(handle) else { return -2 }
+    let cap = if output.len() > MAX_REPLY_BYTES { MAX_REPLY_BYTES } else { output.len() }
+    let n = export_buffer(engine, mut output[0..cap])
+    let _ = std.hot.try_box_put<Engine>(handle, move engine)
+    n.to_i32()
+}
+
+@export("wt_scalar_read_v1")
+pub fn scalar_read_v1(handle: u64, path_bytes: [u8], mut output: [u8]) -> i32 {
+    if path_bytes.is_empty() || path_bytes.len() > 65535 || output.is_empty() { return 0 }
+    if !is_ascii_bytes(path_bytes) { return 0 }
+    let .Some(engine) = std.hot.try_box_take<Engine>(handle) else { return -2 }
+    let cap = if output.len() > 65536 { 65536 } else { output.len() }
+    let n = read_single(engine, path_bytes, mut output[0..cap])
+    let _ = std.hot.try_box_put<Engine>(handle, move engine)
+    n.to_i32()
+}
+
+@export("wt_scalar_is_rule_v1")
+pub fn scalar_is_rule_v1(handle: u64, path_bytes: [u8]) -> i32 {
+    if path_bytes.is_empty() || path_bytes.len() > 65535 || !is_ascii_bytes(path_bytes) { return -1 }
+    let .Some(engine) = std.hot.try_box_take<Engine>(handle) else { return -2 }
+    let code: i32 = if !engine.compiled {
+        -1
+    } else {
+        match lookup_name(engine.index_buckets.view_of(), engine.slots.view_of(), engine.data.view_of(), path_bytes) {
+            .Some(index) => if engine.slots[index.to_u64()].is_rule { 1 } else { 0 },
+            .None => 0,
+        }
+    }
+    let _ = std.hot.try_box_put<Engine>(handle, move engine)
+    code
+}
+
+@export("wt_scalar_dispose_v1")
+pub fn scalar_dispose_v1(handle: u64) -> i32 {
+    if std.hot.try_box_drop<Engine>(handle) { 1 } else { 0 }
+}

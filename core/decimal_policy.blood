@@ -1,0 +1,75 @@
+namespace welltaut
+
+@derive(Copy)
+priv struct DecimalPolicy {
+    input_digits: u64 = 64
+    scale: u64 = 36
+    intermediate_digits: u64 = 128
+    exponent: i64 = 100
+    division_scale: u64 = 34
+    rounding: Rounding = Rounding.HalfUp
+}
+
+priv fn decimal_options(v: std.json.Value) -> DecimalPolicy fails { SessionIssue } {
+    let items = object_fields(v)?
+    let policy = DecimalPolicy {}
+    for i in 0..items.len() {
+        let name = items.keys_view()[i]
+        let value = items.values_view()[i]
+        if name == "roundingMode" {
+            let .Some(mode) = value.as_str() else { fail bad_request(name) }
+            policy.rounding = match mode {
+                "half-up" => .HalfUp,
+                "half-even" => .HalfEven,
+                "floor" => .Floor,
+                "ceil" => .Ceil,
+                _ => fail bad_request(name),
+            }
+            continue
+        }
+        let .Some(n) = value.as_u64() else { fail bad_request(name) }
+        if n > 1000 { fail bad_request(name) }
+        match name {
+            "maxInputDigits" => { policy.input_digits = n },
+            "maxScale" => { policy.scale = n },
+            "maxIntermediateDigits" => { policy.intermediate_digits = n },
+            "maxExponent" => { policy.exponent = n.to_i64() },
+            "divisionScale" => { policy.division_scale = n },
+            _ => fail bad_request(name),
+        }
+    }
+    if policy.input_digits == 0 { fail bad_request("maxInputDigits") }
+    if policy.intermediate_digits < policy.input_digits {
+        if items.contains("maxIntermediateDigits") { fail bad_request("maxIntermediateDigits") }
+        policy.intermediate_digits = policy.input_digits
+    }
+    if policy.division_scale > policy.scale {
+        if items.contains("divisionScale") { fail bad_request("divisionScale") }
+        policy.division_scale = policy.scale
+    }
+    policy
+}
+
+priv fn parse_input_decimal(text: str, policy: DecimalPolicy) -> Decimal fails { EvalIssue } {
+    parse_decimal_limited(text, policy.input_digits, policy.scale, policy.exponent)?
+}
+
+priv fn decimal_result(text: str, policy: DecimalPolicy) -> Decimal fails { EvalIssue } {
+    parse_decimal_limited(text, policy.intermediate_digits, policy.scale, policy.exponent)?
+}
+
+priv fn checked_places(places: i64, policy: DecimalPolicy) -> i64 fails { EvalIssue } {
+    if places < -policy.intermediate_digits.to_i64() || places > policy.scale.to_i64() { fail invalid_argument() }
+    places
+}
+
+priv fn output_decimal(x: Decimal, policy: DecimalPolicy) -> Decimal fails { EvalIssue } {
+    if x.scale >= 0 { return x.clone() }
+    decimal_result(x.rounded(policy.division_scale.to_i64(), policy.rounding)?, policy)?
+}
+
+priv fn aggregate_policy(policy: DecimalPolicy, count: u64) -> DecimalPolicy {
+    let wide = policy
+    wide.intermediate_digits += "$count".len()
+    wide
+}

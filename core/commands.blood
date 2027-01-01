@@ -1,0 +1,134 @@
+namespace welltaut
+
+priv enum Mutation {
+    Write { edit: Edit }
+    Delete { path: str }
+    Reset { path: str, subtree: bool, erase: bool }
+    Patch { path: str, updates: Map<str, std.json.Value>, unset: Vec<str> }
+    Append { path: str, overrides: Map<str, Value> }
+    Remove { path: str, index: u64 }
+    RemoveKey { path: str, key: str }
+    Move { path: str, key: str, position: u64 }
+}
+
+priv fn command_path(row: Map<str, std.json.Value>) -> str fails { SessionIssue } {
+    let .Some(entry) = row.get_view("path") else { fail bad_request("path") }
+    let .Some(name) = entry.as_str() else { fail bad_request("path") }
+    if !valid_declaration(name, false) {
+        let .Some(kind) = row.get_view("type") else { fail bad_request(name) }
+        // A stable key is a lookup. An unknown collection has no such row.
+        if kind.as_str() == .Some("REMOVE_ITEM") && row.contains("rowKey") && !row.contains("index") { return name }
+        // A subtree reset may address a row container, never a scalar write.
+        if !name.ends_with("]") || !valid_declaration("$name._", false) { fail bad_request(name) }
+        if kind.as_str() != .Some("RESET") { fail bad_request(name) }
+        let .Some(body) = row.get_view("payload") else { fail bad_request(name) }
+        if scope_text(body, "scope")? != "SUBTREE" { fail bad_request(name) }
+    }
+    name
+}
+
+priv fn command_issue(path: str, reason: str) -> SessionIssue {
+    SessionIssue { code: "WT_INVALID_COMMAND", path: path.clone(), reason: reason.clone() }
+}
+
+priv fn decode_move(row: Map<str, std.json.Value>, path: str) -> Mutation fails { SessionIssue } {
+    let key = try { read_key(row)? } catch { SessionIssue { .. } => fail command_issue(path, "rowKey") }
+    let position = try { read_slot(row, "toPosition")? } catch { SessionIssue { .. } => fail command_issue(path, "position") }
+    Mutation.Move { path: path.clone(), key: move key, position }
+}
+
+priv fn read_slot(row: Map<str, std.json.Value>, name: str) -> u64 fails { SessionIssue } {
+    let .Some(entry) = row.get_view(name) else { fail bad_request(name) }
+    let .Some(slot) = entry.as_u64() else { fail bad_request(name) }
+    if slot > 9007199254740991 { fail bad_request(name) }
+    slot
+}
+
+priv fn read_key(row: Map<str, std.json.Value>) -> str fails { SessionIssue } {
+    let .Some(entry) = row.get_view("rowKey") else { fail bad_request("rowKey") }
+    let .Some(key) = entry.as_str() else { fail bad_request("rowKey") }
+    if key.is_empty() { fail bad_request("rowKey") }
+    key
+}
+
+priv fn decode_mutation(v: std.json.Value) -> Mutation fails { SessionIssue } {
+    // Read the common write envelope by reference. Exact key positions
+    // exclude duplicate/extra entries. Other layouts use the general decoder.
+    if v is std.json.Value.Object { keys, values } {
+        let n = keys.len()
+        if (n == 3 || n == 4) && keys.get(0) == "path" && keys.get(n - 2) == "type" && keys.get(n - 1) == "payload" {
+            if (n == 3 || keys.get(1) == "origin") && values.get(n - 2).as_str() == .Some("SET_VALUE") {
+                let .Some(path) = values.get(0).as_str() else { fail bad_request("path") }
+                if !valid_declaration(path, false) { fail bad_request(path) }
+                if n == 4 {
+                    let .Some(source) = values.get(1).as_str() else { fail bad_request(path) }
+                    if source != "USER" && source != "SYSTEM" && source != "AI" { fail bad_request(path) }
+                }
+                let value = decode_input(values.get(n - 1), path)?
+                return Mutation.Write { edit: Edit { path: move path, value: move value } }
+            }
+        }
+    }
+    let row = object_fields(v)?
+    let path = command_path(row)?
+    if row.get_view("origin") is .Some(origin) {
+        let .Some(source) = origin.as_str() else { fail bad_request(path) }
+        if source != "USER" && source != "SYSTEM" && source != "AI" { fail bad_request(path) }
+    }
+    let .Some(entry) = row.get_view("type") else {
+        let .Some(payload) = row.get_view("value") else { fail bad_request(path) }
+        if row.len() != 2 { fail bad_request(path) }
+        let value = decode_input(payload, path)?
+        return Mutation.Write { edit: Edit { path: move path, value: move value } }
+    }
+    let .Some(kind) = entry.as_str() else { fail bad_request(path) }
+    match kind {
+        "SET_VALUE" => {
+            let .Some(payload) = row.get_view("payload") else { fail bad_request(path) }
+            let value = decode_input(payload, path)?
+            Mutation.Write { edit: Edit { path: move path, value: move value } }
+        },
+        "DELETE" => Mutation.Delete { path: move path },
+        "RESET" => {
+            let subtree = false
+            let erase = false
+            if row.get_view("payload") is .Some(payload) {
+                let options = object_fields(payload)?
+                for i in 0..options.len() {
+                    let name = options.keys_view()[i]
+                    let .Some(text) = options.values_view()[i].as_str() else { fail bad_request(path) }
+                    if name == "scope" && (text == "PATH" || text == "SUBTREE") { subtree = text == "SUBTREE" }
+                    else if name == "mode" && (text == "TO_SCHEMA_DEFAULT" || text == "DELETE") { erase = text == "DELETE" }
+                    else { fail bad_request(path) }
+                }
+            }
+            Mutation.Reset { path: move path, subtree, erase }
+        },
+        "PATCH_METADATA" => {
+            let .Some(payload) = row.get_view("payload") else { fail bad_request(path) }
+            let updates = object_fields(payload)?
+            let unset = if row.get_view("unset") is .Some(names) { json_strings(names, path)? } else { Vec.new<str>() }
+            Mutation.Patch { path: move path, updates: move updates, unset: move unset }
+        },
+        "APPEND_ITEM" => {
+            let overrides = Map.new<str, Value>()
+            if row.get_view("payload") is .Some(payload) {
+                let entries = object_fields(payload)?
+                for i in 0..entries.len() {
+                    let key = entries.keys_view()[i].clone()
+                    let value = decode_input(entries.values_view()[i], key)?
+                    overrides.insert(move key, move value)
+                }
+            }
+            Mutation.Append { path: move path, overrides: move overrides }
+        },
+        "REMOVE_ITEM" => {
+            if row.contains("rowKey") && !row.contains("index") {
+                return Mutation.RemoveKey { path: move path, key: read_key(row)? }
+            }
+            Mutation.Remove { path: move path, index: read_slot(row, "index")? }
+        },
+        "MOVE_ITEM" => decode_move(row, path)?,
+        _ => fail bad_request(path),
+    }
+}

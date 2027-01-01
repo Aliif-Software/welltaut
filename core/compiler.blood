@@ -1,0 +1,306 @@
+namespace welltaut
+
+priv struct Symbols {
+    names: Set<str>
+    templates: Map<str, Declaration>
+}
+
+priv fn index_template(layout: Layout, owner: str, id: u64, mut symbols: Symbols) fails { SessionIssue } {
+    let rows = "${owner}[*]"
+    let _ = symbols.names.insert(rows.clone())
+    let fields = layout.templates[id]
+    for i in 0..fields.len() {
+        let path = "${rows}.${fields.keys_view()[i]}"
+        let field = fields.values_view()[i]
+        if symbols.templates.len() >= 100000 { fail invalid_field(path) }
+        let _ = symbols.names.insert(path.clone())
+        if field.template is .Some(child) { index_template(layout, path, child, mut symbols)? }
+        symbols.templates.insert(move path, field.clone())
+    }
+}
+
+priv fn collect_symbols(layout: Layout) -> Symbols fails { SessionIssue } {
+    let symbols = Symbols { names: Set.new(), templates: Map.new() }
+    if layout.fields.len() > 100000 { fail invalid_field("") }
+    for i in 0..layout.fields.len() {
+        let path = layout.fields.keys_view()[i]
+        let _ = symbols.names.insert(path.clone())
+        if layout.fields.values_view()[i].template is .Some(id) {
+            index_template(layout, path, id, mut symbols)?
+        }
+    }
+    symbols
+}
+
+priv fn index_template_names(layout: Layout, owner: str, id: u64, mut names: Set<str>) {
+    let rows = "${owner}[*]"
+    let _ = names.insert(rows.clone())
+    let fields = layout.templates[id]
+    for i in 0..fields.len() {
+        let path = "${rows}.${fields.keys_view()[i]}"
+        let field = fields.values_view()[i]
+        let _ = names.insert(path.clone())
+        if field.template is .Some(child) { index_template_names(layout, path, child, mut names) }
+    }
+}
+
+priv fn declared_rule(path: str, source: str) -> Expression fails { SessionIssue } {
+    try { parse_expression(source)? } catch {
+        ParseIssue { .. } => fail SessionIssue { code: "COMPILE_INVALID_SYNTAX", path: path.clone() },
+    }
+}
+
+// Reusing parsed ASTs avoids re-lexing identical template rules across rows.
+// Only valid expressions enter the cache so syntax errors report the failing path.
+priv fn cached_rule(path: str, source: str, mut parsed: Map<str, Expression>) -> Expression fails { SessionIssue } {
+    if parsed.get_view(source) is .Some(existing) { return existing.to_owned() }
+    let expr = declared_rule(path, source)?
+    parsed.insert(source.clone(), expr.clone())
+    move expr
+}
+
+priv fn calls_decimal(rule: Expression) -> bool {
+    for node in rule.nodes {
+        if node is Node.Call { name, .. } {
+            if name == "DECIMAL" { return true }
+        }
+    }
+    false
+}
+
+// Appends usually supply a column in numeric slot order. Imported rows and
+// explicit declarations can arrive in any order, including after a gap.
+priv fn sort_by_row(mut column: Vec<str>) {
+    column.sort_by { a, b => compare_rows(a, b) }
+}
+
+priv fn sort_column(mut column: Vec<str>) {
+    for i in 1..column.len() {
+        if compare_rows(column[i - 1], column[i]) is std.Ordering.Greater {
+            sort_by_row(mut column)
+            return
+        }
+    }
+}
+
+priv fn collect_columns(fields: Map<str, Declaration>) -> Map<str, Vec<str>> {
+    let columns = Map.new<str, Vec<str>>()
+    for path in fields.keys_view() {
+        if !path.contains("[") { continue }
+        let key = wildcard_column(path)
+        let i = columns.ensure(move key, [])
+        columns.with_value_mut(i) { mut column => column.push(path.clone()) }
+    }
+    for i in 0..columns.len() {
+        columns.with_value_mut(i) { mut column =>
+            sort_column(mut column)
+        }
+    }
+    columns
+}
+
+// Each unique column is resolved once. Access during evaluation only walks
+// the selected members, including absent fields that may be written later.
+priv fn bind_columns(mut s: Session, columns: Map<str, Vec<str>>) {
+    let patterns = Set.new<str>()
+    for dependencies in s.graph.declarations.values_view() {
+        for key in dependencies {
+            if key.contains("[*]") { let _ = patterns.insert(key.clone()) }
+        }
+    }
+    for dependencies in s.validation.watchers.declarations.values_view() {
+        for key in dependencies {
+            if key.contains("[*]") { let _ = patterns.insert(key.clone()) }
+        }
+    }
+    let has_checks = !s.validation.checks.is_empty()
+    for key in patterns.items_view() {
+        if key.ends_with("[*]") {
+            let keys = wildcard_keys(s.layout.rows, key[..key.len() - 3])
+            s.cells.insert(key.clone(), Cell.Ready { value: move keys })
+            continue
+        }
+        let column = wildcard_column(key)
+        let selected = Vec.new<str>()
+        if columns.get_view(column) is .Some(paths) {
+            selected = if key == column { paths.to_owned() } else { selected_members(key, paths[..]) }
+        }
+        s.cells.insert(key.clone(), Cell.Column { paths: move selected })
+    }
+    for i in 0..columns.len() {
+        bind_sorted_column_cached(mut s.graph, columns.keys_view()[i], columns.values_view()[i], s.cells)
+        if has_checks {
+            bind_sorted_column_cached(mut s.validation.watchers, columns.keys_view()[i], columns.values_view()[i], s.cells)
+        }
+    }
+}
+
+priv fn compile_field_with(mut s: Session, path: str, field: Declaration, names: Set<str>, declared: Map<str, Declaration>, has_names: bool, symbolic: bool, mut values: Map<str, Vec<str>>, mut parsed: Map<str, Expression>) fails { SessionIssue } {
+    let strictness = s.layout.unresolved
+    s.layout.unresolved = strictness || field.runtime
+    let dependencies = Vec.new<str>()
+    let decimal = field_decimal(s.layout, field)
+    let infer = field.precision is NumericMode.Infer && field.rule.is_some()
+    if field.rule is .Some(source) {
+        let expr = cached_rule(path, source, mut parsed)?
+        inspect_calls(mut s.host, expr, path)?
+        if field.precision is NumericMode.Infer && calls_decimal(expr) { decimal = true }
+        dependencies = if has_names {
+            bind_rule(path, mut expr, names, s.layout)?
+        } else {
+            bind_rule_declared(path, mut expr, declared, s.layout)?
+        }
+        if infer && field.visibility.is_some() { values.insert(path.clone(), dependencies.clone()) }
+        if !symbolic { s.rules.insert(path.clone(), move expr) }
+    }
+    if field.visibility is .Some(visibility) {
+        // The graph also orders visibility. Precision follows only value edges.
+        let expr = cached_rule(path, visibility.source, mut parsed)?
+        inspect_calls(mut s.host, expr, path)?
+        let inputs = if has_names {
+            bind_rule(path, mut expr, names, s.layout)?
+        } else {
+            bind_rule_declared(path, mut expr, declared, s.layout)?
+        }
+        for name in inputs { dependencies.push(name.clone()) }
+        if !symbolic {
+            let explicit_decimal = field.precision is NumericMode.Infer && calls_decimal(expr)
+            let rule = Predicate { expr: move expr, dependencies: move inputs, explicit_decimal }
+            s.visibility.rules.insert(path.clone(), move rule)
+            if visibility.on_hide == "omit" { let _ = s.visibility.omit_on_hide.insert(path.clone()) }
+            if visibility.on_hide == "reset" { let _ = s.visibility.reset_on_hide.insert(path.clone()) }
+        }
+    }
+    if !field.checks.is_empty() {
+        let check_names = if has_names { names.clone() } else {
+            let copy = Set.new<str>()
+            for key in declared.keys_view() { let _ = copy.insert(key.clone()) }
+            copy
+        }
+        compile_checks(mut s, path, field, check_names, symbolic)?
+    }
+    if decimal { let _ = s.exact.insert(path.clone()) }
+    if field.initial is .Some(initial) {
+        let value = normalize_input(path, initial.clone(), decimal_input(s.layout, field), s.layout.decimal, "COMPILE_INVALID_METADATA")?
+        if !symbolic { s.cells.insert(path.clone(), Cell.Ready { value: move value }) }
+    } else if !symbolic {
+        s.cells.insert(path.clone(), Cell.Missing)
+    }
+    if !symbolic && dependencies.is_empty() {
+        s.graph.declarations.insert(path.clone(), [])
+    } else if !symbolic {
+        s.graph.register_fresh(path, dependencies)
+    } else {
+        s.graph.register(path, dependencies)
+    }
+    // Templates leave the live graph before precision inference. Keep their
+    // inputs here. Ordinary formulas can reuse the graph's own edges.
+    if infer && symbolic && field.visibility.is_none() { values.insert(path.clone(), move dependencies) }
+    s.layout.unresolved = strictness
+}
+
+priv fn compile_field(mut s: Session, path: str, field: Declaration, names: Set<str>, symbolic: bool, mut values: Map<str, Vec<str>>, mut parsed: Map<str, Expression>) fails { SessionIssue } {
+    compile_field_with(mut s, path, field, names, Map.new(), true, symbolic, mut values, mut parsed)?
+}
+
+priv fn cycle_issue() -> SessionIssue {
+    SessionIssue { code: "COMPILE_CYCLE_DETECTED", path: "" }
+}
+
+priv fn compile_layout(move layout: Layout, move today: Option<str>) -> Session fails { SessionIssue } {
+    compile_candidate(move layout, move today, .None, HostFunctions {}, false)?
+}
+
+priv fn compile_draft(move draft: Draft, source: Session) -> Session fails { SessionIssue } {
+    compile_candidate(move draft.layout, source.today.clone(), .Some(move draft.inputs), source.host, false)?
+}
+
+priv fn index_position_fields(mut layout: Layout) {
+    layout.position_fields.clear()
+    if layout.positions {
+        for path in layout.fields.keys_view() {
+            if path.ends_with(".position") { layout.position_fields.push(path.clone()) }
+        }
+    }
+}
+
+priv fn compile_candidate(move layout: Layout, move today: Option<str>, move inputs: Option<Map<str, Value>>, host: HostFunctions, staged: bool) -> Session fails { SessionIssue } {
+    if layout.fields.len() > 100000 { fail invalid_field("") }
+    let has_templates = !layout.templates.is_empty()
+    let has_nested = if !has_templates {
+        for path in layout.fields.keys_view() {
+            if path.contains(".") || path.contains("[") { break true }
+        } else { false }
+    } else { false }
+    let symbols = if has_templates { collect_symbols(layout)? } else { Symbols { names: Set.new(), templates: Map.new() } }
+    index_position_fields(mut layout)
+    let s = empty_session(Set.new(), move today)
+    s.host = host.clone()
+    s.shape = if !has_templates && !has_nested { Shape { flat: true } } else { index_shape(layout) }
+    s.layout = move layout
+    // Take the declaration table out while compiling it. Bindings consult the
+    // complete symbol index and the row registry, independent of source order.
+    let values = Map.new<str, Vec<str>>()
+    let parsed = Map.new<str, Expression>()
+    let fields = std.mem.replace(mut s.layout.fields, Map.new())
+    for i in 0..fields.len() {
+        compile_field_with(mut s, fields.keys_view()[i], fields.values_view()[i], symbols.names, fields, has_templates, false, mut values, mut parsed)?
+    }
+    s.layout.fields = move fields
+    if s.layout.positions { index_positions(mut s) }
+    if !symbols.templates.is_empty() {
+        for i in 0..symbols.templates.len() {
+            compile_field(mut s, symbols.templates.keys_view()[i], symbols.templates.values_view()[i], symbols.names, true, mut values, mut parsed)?
+        }
+        if full_plan(s.graph).is_none() { fail graph_cycle(s.graph) }
+        // The initial compile checks hypothetical rows. A live declaration
+        // edit must check concrete edges as each row actually appears.
+        if inputs.is_none() { check_template_cycles(s.layout, symbols, s.graph)? }
+        // Templates were registered last. Remove them in reverse order so
+        // ordered deletion never shifts the remaining declarations or readers.
+        let remaining = symbols.templates.len()
+        while remaining > 0 {
+            remaining -= 1
+            s.graph.unregister(symbols.templates.keys_view()[remaining])
+        }
+    }
+    let has_rows = for i in 0..s.layout.fields.len() {
+        if s.layout.fields.keys_view()[i].contains("[") { break true }
+    } else { false }
+    let has_wildcard = false
+    if !has_rows && s.graph.partial.edges.is_empty() && symbols.templates.is_empty() {
+        for dependencies in s.graph.declarations.values_view() {
+            for key in dependencies {
+                if key.contains("[*]") { has_wildcard = true; break }
+            }
+            if has_wildcard { break }
+        }
+    }
+    let columns = if has_rows || !s.graph.partial.edges.is_empty() || !symbols.templates.is_empty() {
+        collect_columns(s.layout.fields)
+    } else { Map.new<str, Vec<str>>() }
+    if !columns.is_empty() || has_wildcard || !symbols.templates.is_empty() || !s.validation.checks.is_empty() {
+        bind_columns(mut s, columns)
+    }
+    let .Some(plan) = full_plan(s.graph) else { fail graph_cycle(s.graph) }
+    if !s.exact.is_empty() { resolve_precision(mut s, symbols, columns, move values) }
+    if inputs is .Some(ready) {
+        for path in s.layout.fields.keys_view() {
+            if s.rules.contains(path) { continue }
+            if ready.lookup(path) is .Some(value) {
+                s.cells.insert(path.clone(), Cell.Ready { value: move value })
+            } else { s.cells.insert(path.clone(), Cell.Missing) }
+        }
+    }
+    if staged {
+        s.begin()
+        for path in plan {
+            if s.rules.contains(path) || s.visibility.rules.contains(path) { let _ = s.dirty.insert(path.clone()) }
+        }
+        return s
+    }
+    recompute(mut s, plan, false)?
+    if !s.visibility.reset_on_hide.is_empty() { reset_hidden(mut s)? }
+    reserve_pattern_slot(mut s.patterns)
+    s
+}

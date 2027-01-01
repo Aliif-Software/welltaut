@@ -1,0 +1,30 @@
+namespace welltaut
+
+priv fn builtin_accepts(name: str, n: u64) -> Option<bool> {
+    let ok = match name {
+        "TODAY" => n == 0,
+        "ABS" | "CEIL" | "FLOOR" | "SQRT" | "DECIMAL" | "TO_NUMBER" |
+        "IS_NULL" | "TEXT" | "LEN" | "TRIM" | "UPPER" | "LOWER" => n == 1,
+        "MOD" | "POWER" | "CONTAINS" | "MATCH" | "DATE_ADD" | "DATE_DIFF" |
+        "ALL" | "ANY" | "COUNT_IF" => n == 2,
+        "IF" => n == 3,
+        "ROUND" | "SUM_IF" => n == 2 || n == 3,
+        "COALESCE" | "CONCAT" | "SUM" | "COUNT" | "MIN" | "MAX" | "AVG" => n >= 1,
+        _ => return .None,
+    }
+    .Some(ok)
+}
+
+// Check before evaluating any argument, including branches of lazy calls.
+priv fn check_arity(name: str, n: u64) fails { EvalIssue } {
+    let .Some(ok) = builtin_accepts(name, n) else {
+        fail EvalIssue { code: "EVAL_UNKNOWN_FUNCTION", message: "Unknown function: $name", dependency: name.clone() }
+    }
+    if !ok {
+        fail EvalIssue {
+            code: "EVAL_INVALID_ARGUMENTS"
+            message: "Function $name received $n arguments, which does not match its arity"
+            dependency: name.clone()
+        }
+    }
+}

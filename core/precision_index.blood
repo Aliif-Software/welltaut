@@ -1,0 +1,150 @@
+namespace welltaut
+
+// Precision follows only value edges. A column with concrete members uses
+// those members exclusively. An empty column (or a missing row) instead
+// consults the nearest applicable item schema in the reader's row scope.
+priv struct PrecisionIndex {
+    pending: Vec<str> = []
+    visited: Set<str> = Set.new()
+    readers: Map<str, Vec<str>> = Map.new()
+    exact: Set<str> = Set.new()
+}
+
+priv fn PrecisionIndex.schedule(mut index: PrecisionIndex, path: str) {
+    if index.visited.insert(path.clone()) { index.pending.push(path.clone()) }
+}
+
+priv fn PrecisionIndex.link(mut index: PrecisionIndex, move path: str, reader: str) {
+    index.schedule(path)
+    let i = index.readers.ensure(move path, [])
+    index.readers.with_value_mut(i) { mut names => names.push(reader.clone()) }
+}
+
+priv fn precision_template(s: Session, path: str) -> Option<str> {
+    let scope = row_scope(path)
+    let depth = scope.starts.len()
+    while depth > 0 {
+        depth -= 1
+        let start = scope.starts[depth]
+        let collection = path[..start]
+        if !s.layout.fields.contains(collection) { continue }
+        let suffix = wildcard_column("x${path[start..]}")
+        let key = "${collection}${suffix[1..]}"
+        if s.template_inputs.contains(key) { return .Some(move key) }
+        if !path.contains("[*]") { return .None }
+    }
+    .None
+}
+
+// Copy concrete parent indices into a symbolic sibling/ancestor binding.
+priv fn scoped_precision_input(key: str, path: str, move dependency: str) -> str {
+    if key == path || !dependency.contains("[*]") { return dependency }
+    let template = row_scope(key)
+    let scope = row_scope(path)
+    let n = template.ends.len()
+    while n > 0 {
+        n -= 1
+        let end = template.ends[n]
+        if dependency.starts_with(key[..end]) && n < scope.ends.len() {
+            return "${path[..scope.ends[n]]}${dependency[end..]}"
+        }
+    }
+    dependency
+}
+
+priv fn PrecisionIndex.column(mut index: PrecisionIndex, cells: Map<str, Cell>, path: str, columns: Map<str, Vec<str>>) -> bool {
+    if cells.get_view(path) is .Some(Cell.Column { paths: members }) {
+        if members.is_empty() { return false }
+        for member in members { index.link(member.clone(), path) }
+        return true
+    }
+    let key = wildcard_column(path)
+    let .Some(members) = columns.get_view(key) else { return false }
+    let found = false
+    let bounds = column_range(path, members[..])
+    for i in bounds.first..bounds.end {
+        let member = members[i]
+        if path == key || matches_wildcard(path, member) {
+            index.link(member.clone(), path)
+            found = true
+        }
+    }
+    found
+}
+
+priv fn resolve_precision(mut s: Session, symbols: Symbols, columns: Map<str, Vec<str>>, move values: Map<str, Vec<str>>) {
+    // Only build a precision dependency table when there is a decimal
+    // source. Visibility dependencies must never promote the field value.
+    for name in s.rules.keys_view() {
+        let .Some(field) = s.layout.fields.get_view(name) else { continue }
+        if field.precision is NumericMode.Infer && field.visibility.is_none() {
+            values.insert(name.clone(), s.graph.declarations.lookup(name) ?? [])
+        }
+    }
+    let index = PrecisionIndex {}
+    for name in symbols.templates.keys_view() {
+        s.template_inputs.insert(name.clone(), values.lookup(name) ?? [])
+        if s.exact.contains(name) { let _ = s.template_decimal.insert(name.clone()) }
+    }
+    for name in s.exact.items_view() { index.schedule(name) }
+    for name in values.keys_view() { index.schedule(name) }
+    for rule in s.visibility.rules.values_view() {
+        for name in rule.dependencies { index.schedule(name) }
+    }
+    for inputs in s.validation.watchers.declarations.values_view() {
+        for name in inputs { index.schedule(name) }
+    }
+    s.exact = propagate_precision(s, move index, columns, values)
+}
+
+priv fn propagate_precision(s: Session, move index: PrecisionIndex, columns: Map<str, Vec<str>>, values: Map<str, Vec<str>>) -> Set<str> {
+    while index.pending.try_pop() is .Some(path) {
+        if path.contains("[*]") && index.column(s.cells, path, columns) { continue }
+        let key = path.clone()
+        if !s.layout.fields.contains(path) && !s.template_inputs.contains(path) {
+            if !path.contains("[") { continue }
+            let .Some(template) = precision_template(s, path) else { continue }
+            key = template.clone()
+        }
+        let direct = if s.template_inputs.contains(key) { s.template_decimal.contains(key) } else { s.exact.contains(key) }
+        if direct {
+            let _ = index.exact.insert(path.clone())
+        } else if values.get_view(key) is .Some(inputs) {
+            for i in 0..inputs.len() { index.link(scoped_precision_input(key, path, inputs[i].clone()), path) }
+        }
+    }
+    // Propagate monotonically. A loop through an absent row cannot hide
+    // a decimal branch or cause recursion proportional to schema depth.
+    let work = index.exact.items_view().to_vec()
+    while work.try_pop() is .Some(path) {
+        if index.readers.get_view(path) is .Some(readers) {
+            for name in readers {
+                if index.exact.insert(name.clone()) { work.push(name.clone()) }
+            }
+        }
+    }
+    index.exact
+}
+
+// Resolve paths which were not present when the plan was built without
+// caching the answer in the committed session. Concrete fields are O(1).
+priv fn precision_paths(s: Session, paths: [str]) -> Vec<str> {
+    let index = PrecisionIndex {}
+    let result = Vec.new<str>()
+    for path in paths {
+        if s.exact.contains(path) { result.push(path.clone()) }
+        else if !s.layout.fields.contains(path) && path.contains("[") && !s.exact.is_empty() { index.schedule(path) }
+    }
+    if index.pending.is_empty() { return result }
+    let extra = propagate_precision(s, move index, collect_columns(s.layout.fields), s.template_inputs)
+    for path in paths {
+        if !s.exact.contains(path) && extra.contains(path) { result.push(path.clone()) }
+    }
+    result
+}
+
+priv fn render_precision(live: LiveSession, request: std.json.Value) -> str fails { SessionIssue } {
+    let paths = json_strings(request, "precision")?
+    let exact = precision_paths(live.engine, paths)
+    check_reply(live.engine.layout.reply_limit, "{\"ok\":true,\"exact\":${std.json.encode(exact)}${live_status(live)}}")?
+}

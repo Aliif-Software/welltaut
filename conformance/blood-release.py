@@ -1,0 +1,155 @@
+"""Check release selection using the actual SDK archive, without publishing credentials."""
+
+import io
+import json
+import subprocess
+import sys
+import tarfile
+import unittest
+import zipfile
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+import blood_release as release
+
+OUT = ROOT / "build/blood"
+SDK = OUT / "sdk"
+VERSION = json.loads((SDK / "manifest.json").read_bytes())["version"]
+COMMIT = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+FILENAME = f"welltaut-sdk-{VERSION}-linux-x64.tar.gz"
+RUN = {
+    "repository": {"full_name": release.REPO},
+    "head_repository": {"full_name": release.REPO},
+    "head_branch": "blood",
+    "head_sha": COMMIT,
+    "event": "push",
+    "path": release.WORKFLOW,
+    "status": "completed",
+    "conclusion": "success",
+}
+
+
+class Release(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        host = json.loads((SDK / "manifest.json").read_bytes())
+        archive = f"welltaut-sdk-{VERSION}-{host['platform']}-{host['architecture']}.tar.gz"
+        cls.archive = (OUT / archive).read_bytes()
+
+    def test_only_successful_upstream_builds(self):
+        release.check_run(RUN, COMMIT)
+        release.check_run({**RUN, "event": "workflow_dispatch"}, COMMIT)
+        for field, value in (
+            ("repository", {"full_name": "other/welltaut"}),
+            ("head_repository", {"full_name": "other/welltaut"}),
+            ("head_branch", "main"),
+            ("head_sha", "0" * 40),
+            ("event", "pull_request"),
+            ("path", ".github/workflows/ci.yml"),
+            ("status", "in_progress"),
+            ("conclusion", "failure"),
+        ):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                release.check_run({**RUN, field: value}, COMMIT)
+
+    def test_numeric_run_id_required(self):
+        for run in ("", "0", "1/../2", "1\n", "1?status=success"):
+            with self.assertRaises(ValueError):
+                release.download(run, COMMIT, "sdk-candidate", FILENAME)
+
+    def test_download_digest_and_ci(self):
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as archive:
+            archive.writestr(FILENAME, b"tested bytes")
+        payload = data.getvalue()
+        artifact = {
+            "name": "sdk-candidate",
+            "expired": False,
+            "id": 7,
+            "digest": "sha256:" + release.sha256(payload),
+        }
+
+        def download(*, builds=(RUN,), artifacts=(artifact,), body=payload):
+            responses = [
+                json.dumps(RUN),
+                json.dumps({"workflow_runs": builds}),
+                json.dumps({"artifacts": artifacts}),
+                body,
+            ]
+            with patch.object(release, "api", side_effect=responses):
+                return release.download("24", COMMIT, "sdk-candidate", FILENAME)
+
+        self.assertEqual(download(), b"tested bytes")
+        with self.assertRaisesRegex(ValueError, "workspace CI"):
+            download(builds=[])
+        with self.assertRaisesRegex(ValueError, "workspace CI"):
+            download(builds=[{**RUN, "head_sha": "0" * 40}])
+        with self.assertRaisesRegex(ValueError, "digest"):
+            download(body=payload + b"changed")
+        for candidates in ([], [artifact, artifact], [{**artifact, "expired": True}]):
+            with self.assertRaisesRegex(ValueError, "unexpired"):
+                download(artifacts=candidates)
+
+    def test_no_build_or_repack_during_selection(self):
+        expected = {
+            "stage-npm": sorted((SDK / "npm").glob("*.tgz")),
+            "publish-pypi": list((SDK / "python").glob("*.whl")),
+            "sign": list((SDK / "nuget").glob("*.nupkg")),
+            "publish-nuget": list((SDK / "nuget").glob("*.nupkg")),
+        }
+        for mode, paths in expected.items():
+            with self.subTest(mode=mode), patch.object(release, "download", return_value=self.archive):
+                actual = release.select(mode, "24", VERSION, COMMIT)
+                self.assertEqual(actual, {path.name: path.read_bytes() for path in paths})
+        with patch.object(release, "download", return_value=self.archive):
+            draft = release.select("draft", "24", VERSION, COMMIT)
+            self.assertEqual(draft[FILENAME], self.archive)
+            self.assertEqual(draft["SHA256SUMS"], f"{release.sha256(self.archive)}  {FILENAME}\n".encode())
+            self.assertEqual(draft, release.select("inspect", "24", VERSION, COMMIT))
+
+    def test_modified_sdk_payload(self):
+        data = io.BytesIO()
+        with tarfile.open(fileobj=data, mode="w:gz") as archive:
+            for name, value in (("SHA256SUMS", b"0" * 64 + b"  file\n"), ("file", b"changed")):
+                entry = tarfile.TarInfo("sdk/" + name)
+                entry.size = len(value)
+                archive.addfile(entry, io.BytesIO(value))
+        with self.assertRaisesRegex(ValueError, "checksums"):
+            release.read_sdk(data.getvalue(), VERSION, COMMIT)
+
+    def test_signed_nuget_selection_requires_matching_signature_state(self):
+        unsigned = (SDK / f"nuget/WellTaut.{VERSION}.nupkg").read_bytes()
+        signed_buf = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(unsigned)) as src, zipfile.ZipFile(signed_buf, "w") as dst:
+            for name in src.namelist():
+                dst.writestr(name, src.read(name))
+            dst.writestr(".signature.p7s", b"stub signature")
+        signed = signed_buf.getvalue()
+
+        with (
+            patch.object(release, "download", return_value=unsigned),
+            self.assertRaisesRegex(ValueError, "signature"),
+        ):
+            release.select("publish-nuget", "25", VERSION, COMMIT, signed_nuget=True)
+
+        with patch.object(release, "download", return_value=signed):
+            actual = release.select("publish-nuget", "25", VERSION, COMMIT, signed_nuget=True)
+            self.assertEqual(actual, {f"WellTaut.{VERSION}.nupkg": signed})
+
+        with self.assertRaisesRegex(ValueError, "signature"):
+            release.check_nuget(signed, VERSION, COMMIT, signed=False)
+
+    def test_wrong_commit_version_and_package(self):
+        with self.assertRaisesRegex(ValueError, "commit"):
+            release.read_sdk(self.archive, VERSION, "0" * 40)
+        with self.assertRaisesRegex(ValueError, "version"):
+            release.read_sdk(self.archive, VERSION + ".1", COMMIT)
+        tarball = (SDK / f"npm/welltaut-core-{VERSION}.tgz").read_bytes()
+        with self.assertRaisesRegex(ValueError, "identity"):
+            release.check_npm(tarball, "welltaut", VERSION)
+
+
+if __name__ == "__main__":
+    unittest.main()

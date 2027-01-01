@@ -1,0 +1,163 @@
+namespace welltaut
+
+priv fn field_text(v: std.json.Value, path: str) -> str fails { SessionIssue } {
+    let .Some(text) = v.as_str() else { fail invalid_field(path) }
+    text
+}
+
+priv fn checked_property(v: std.json.Value, key: str, path: str) -> str fails { SessionIssue } {
+    let .Some(property) = v.get_view(key) else { fail invalid_field(path) }
+    field_text(property, path)?
+}
+
+priv fn decode_visibility(v: std.json.Value, path: str) -> VisibilityRule fails { SessionIssue } {
+    let source = checked_property(v, "rule", path)?
+    let on_hide = checked_property(v, "onHide", path)?
+    if on_hide != "preserve" && on_hide != "omit" && on_hide != "reset" { fail invalid_field(path) }
+    VisibilityRule { source: move source, on_hide: move on_hide }
+}
+
+priv fn decode_checks(v: std.json.Value, path: str) -> Vec<CheckRule> fails { SessionIssue } {
+    let .List { items } = v else { fail invalid_field(path) }
+    let checks = Vec.new<CheckRule>()
+    for i in 0..items.len() {
+        let source = checked_property(items.get(i), "rule", path)?
+        let message = checked_property(items.get(i), "message", path)?
+        let severity = ""
+        if items.get(i).get_view("severity") is .Some(kind) {
+            severity = field_text(kind, path)?
+            if severity != "warning" && severity != "error" { fail invalid_field(path) }
+
+        }
+        checks.push(CheckRule { source: move source, message: move message, severity: move severity })
+    }
+    checks
+}
+
+priv fn decode_numeric_mode(v: std.json.Value, path: str) -> NumericMode fails { SessionIssue } {
+    match field_text(v, path)? {
+        "DECIMAL" => .Decimal,
+        "STANDARD" => .Standard,
+        _ => fail invalid_metadata(path, "INVALID_PRECISION"),
+    }
+}
+
+priv fn decode_field(v: std.json.Value, path: str, mut layout: Layout, depth: u64) -> Declaration fails { SessionIssue } {
+    let .Object { keys, values } = v else { fail invalid_field(path) }
+    let field = Declaration {}
+    let seen = Set.new<str>()
+    for i in 0..keys.len() {
+        let key = keys.get(i).clone()
+        if keys.len() > 1 && !seen.insert(key.clone()) { fail invalid_field(path) }
+        match key {
+            "value" => {
+                let initial = try { decode_input(values.get(i), path)? } catch {
+                    SessionIssue { .. } => fail invalid_field(path),
+                }
+                field.initial = .Some(move initial)
+            },
+            "rule" => { field.rule = .Some(field_text(values.get(i), path)?) },
+            "group" => {
+                let .Some(flag) = values.get(i).as_bool() else { fail invalid_metadata(path, "INVALID_GROUP_FIELD") }
+                field.group = flag
+            },
+            "precision" => { field.precision = decode_numeric_mode(values.get(i), path)? },
+            "numericInput" => {
+                let .Some(flag) = values.get(i).as_bool() else { fail invalid_field(path) }
+                field.numeric = flag
+            },
+            "collection" => {
+                let .Some(child) = values.get(i).get_view("itemSchema") else { fail invalid_metadata(path, "INVALID_COLLECTION_FIELD") }
+                let template = decode_fields(child, "${path}[*].", mut layout, depth + 1)?
+                field.template = .Some(layout.templates.len())
+                layout.templates.push(move template)
+            },
+            "visibility" => {
+                field.visibility = try { .Some(decode_visibility(values.get(i), path)?) } catch {
+                    SessionIssue { .. } => fail invalid_metadata(path, "INVALID_VISIBILITY_BEHAVIOR"),
+                }
+            },
+            "validations" => { field.checks = decode_checks(values.get(i), path)?; field.has_checks = true },
+            _ => fail invalid_field(path),
+        }
+    }
+    if (field.group || field.template.is_some()) && (field.initial.is_some() || field.rule.is_some()) {
+        let reason = if field.group { "INVALID_GROUP_FIELD" } else { "INVALID_COLLECTION_FIELD" }
+        fail invalid_metadata(path, reason)
+    }
+    field
+}
+
+priv fn decode_fields(v: std.json.Value, prefix: str, mut layout: Layout, depth: u64) -> Map<str, Declaration> fails { SessionIssue } {
+    let .Object { keys, values } = v else { fail invalid_field(prefix) }
+    if depth > 256 || keys.len() > 100000 { fail invalid_field(prefix) }
+    let fields = Map.new<str, Declaration>()
+    for i in 0..keys.len() {
+        let key = keys.get(i).clone()
+        let path = if prefix.is_empty() { key.clone() } else { "${prefix}${key}" }
+        if fields.contains(key) || !valid_declaration(key, depth != 0) {
+            let reason = if forbidden_segment(key) { "FORBIDDEN_PROTO_SEGMENT" } else { "INVALID_PATH" }
+            fail invalid_metadata(path, reason)
+        }
+        let field = decode_field(values.get(i), path, mut layout, depth)?
+        fields.insert(move key, move field)
+    }
+    fields
+}
+
+priv fn valid_declaration(path: str, nested: bool) -> bool {
+    if !path.contains(".") && !path.contains("[") && !path.contains("]") {
+        return path != "__proto__" && !trim_space(path).is_empty()
+    }
+    if nested && path.contains("[") { return false }
+    parse_path(path, false).is_some() && !forbidden_segment(path)
+}
+
+priv fn forbidden_segment(path: str) -> bool {
+    if path.contains("__proto__") {
+        for part in path.split(".") {
+            if part == "__proto__" || part.starts_with("__proto__[") { return true }
+        }
+    }
+    false
+}
+
+priv fn decode_options(mut layout: Layout, v: std.json.Value) fails { SessionIssue } {
+    let entries = object_fields(v)?
+    for i in 0..entries.len() {
+        let name = entries.keys_view()[i]
+        let value = entries.values_view()[i]
+        if name == "maxCollectionRows" || name == "maxTotalCollectionRows" || name == "maxCollectionIndex" || name == "maxHiddenResetPasses" {
+            let .Some(n) = value.as_u64() else { fail bad_request(name) }
+            if n == 0 || n > 9007199254740991 { fail bad_request(name) }
+            if name == "maxCollectionRows" { layout.rows.limits.per_collection = n }
+            else if name == "maxTotalCollectionRows" { layout.rows.limits.total = n }
+            else if name == "maxCollectionIndex" { layout.rows.limits.max_index = n }
+            else { layout.reset_limit = n }
+            continue
+        }
+        if name == "maxReplyBytes" {
+            let .Some(bytes) = value.as_u64() else { fail bad_request(name) }
+            if bytes == 0 || bytes > MAX_SESSION_BYTES { fail bad_request(name) }
+            layout.reply_limit = bytes
+            continue
+        }
+        if name == "decimal" {
+            layout.decimal = decimal_options(value)?
+            continue
+        }
+        if name == "defaultPrecision" {
+            layout.default_decimal = decode_numeric_mode(value, name)? is NumericMode.Decimal
+            continue
+        }
+        if name == "schemaVersion" {
+            layout.version = .Some(field_text(value, name)?)
+            continue
+        }
+        let .Some(flag) = value.as_bool() else { fail invalid_field(name) }
+        if name == "positionBindings" { layout.positions = flag }
+        else if name == "retainHistory" { layout.retain_history = flag }
+        else if name == "allowUnresolvedDependencies" { layout.unresolved = flag }
+        else { fail bad_request(name) }
+    }
+}

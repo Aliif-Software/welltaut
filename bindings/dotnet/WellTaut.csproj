@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>net8.0;net9.0</TargetFrameworks>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <IsAotCompatible>true</IsAotCompatible>
+    <PackageId>WellTaut</PackageId>
+    <Version>0.0.1</Version>
+    <Authors>Aliif Software (Waanfeetan LLC)</Authors>
+    <PackageProjectUrl>https://github.com/aliif-software/welltaut</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/aliif-software/welltaut</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageTags>welltaut;rules-engine;calculation;validation;forms</PackageTags>
+    <Description>WellTaut rules, calculations and validation for .NET with native runtime libraries.</Description>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="$(BloodNativeAssets)/**/welltaut.native" Condition="'$(BloodNativeAssets)' != ''"
+          Pack="true" PackagePath="runtimes/%(RecursiveDir)native/welltaut.native" />
+    <None Include="README.md" Pack="true" PackagePath="/" />
+  </ItemGroup>
+</Project>

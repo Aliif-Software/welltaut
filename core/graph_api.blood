@@ -1,0 +1,98 @@
+namespace welltaut
+
+// Standalone graphs have their own IDs within a session. A clone copies the
+// native indexes directly, retaining reverse-edge order and reference counts.
+// None of these operations may edit the compiled engine's dependency graph.
+priv struct GraphStore {
+    next: u64 = 1
+    items: Map<u64, Graph> = Map.new()
+}
+
+priv fn GraphStore.add(mut store: GraphStore, move graph: Graph) -> str fails { SessionIssue } {
+    let id = store.next
+    if id > 9007199254740991 { fail bad_request("graph") }
+    store.next += 1
+    store.items.insert(id, move graph)
+    "$id"
+}
+
+priv fn graph_columns(raw: std.json.Value) -> Map<str, Vec<str>> fails { SessionIssue } {
+    let .Object { keys, values } = raw else { fail bad_request("columns") }
+    let columns = Map.new<str, Vec<str>>()
+    for i in 0..keys.len() {
+        let key = keys.get(i)
+        if columns.contains(key) { fail bad_request(key) }
+        columns.insert(key.clone(), json_strings(values.get(i), key)?)
+    }
+    columns
+}
+
+priv fn graph_action(mut graph: Graph, op: str, v: std.json.Value) -> str fails { SessionIssue } {
+    if op == "cycles" { return std.json.encode(graph.cycles()) }
+    if op == "reset" {
+        graph.reset_dynamic()
+        return "null"
+    }
+    if op == "plan" {
+        let .Some(raw) = v.get_view("paths") else { fail bad_request("paths") }
+        let paths = json_strings(raw, "paths")?
+        let .Some(plan) = graph.plan(paths) else {
+            fail SessionIssue { code: "COMPILE_CYCLE_DETECTED", path: "", message: "Cycle detected in dependency graph" }
+        }
+        return std.json.encode(plan)
+    }
+    let path = scope_text(v, "path")?
+    match op {
+        "has" => return if graph.has_path(path) { "true" } else { "false" },
+        "dependencies" => return std.json.encode(graph.dependencies(path)),
+        "dependents" => return std.json.encode(graph.dependents(path)),
+        "unregister" => graph.unregister(path),
+        "clear" => graph.clear_prefix(path),
+        "register" | "replace" => {
+            let .Some(raw) = v.get_view("paths") else { fail bad_request("paths") }
+            let paths = json_strings(raw, "paths")?
+            if op == "register" { graph.register(path, paths) }
+            else { graph.replace_column(path, paths) }
+        },
+        "add" | "remove" => graph.update_row(path, scope_text(v, "member")?, op == "add"),
+        "wire" => {
+            let .Some(raw) = v.get_view("columns") else { fail bad_request("columns") }
+            graph.wire(path, graph_columns(raw)?)
+        },
+        _ => fail bad_request("graph"),
+    }
+    "null"
+}
+
+priv fn GraphStore.execute(mut store: GraphStore, v: std.json.Value) -> str fails { SessionIssue } {
+    let op = scope_text(v, "op")?
+    if op == "create" { return store.add(Graph.new())? }
+    let .Some(raw) = v.get_view("id") else { fail bad_request("id") }
+    let .Some(id) = raw.as_u64() else { fail bad_request("id") }
+    let .Some(index) = store.items.index_of_opt(id) else { fail bad_request("id") }
+    if op == "release" {
+        let _ = store.items.remove(id)
+        return "null"
+    }
+    if op == "clone" {
+        let copy = store.items.values_view()[index].clone()
+        return store.add(move copy)?
+    }
+    let result = ""
+    let issue: Option<SessionIssue> = .None
+    store.items.with_value_mut(index) { mut graph =>
+        result = try { graph_action(mut graph, op, v)? } catch {
+            problem => {
+                issue = .Some(move problem)
+                ""
+            },
+        }
+    }
+    if issue is .Some(problem) { fail problem.clone() }
+    result
+}
+
+priv fn graph_request(mut live: LiveSession, v: std.json.Value) -> str fails { SessionIssue } {
+    let result = live.graphs.execute(v)?
+    check_reply(MAX_SESSION_BYTES, "{\"ok\":true,\"result\":${result}${live_status(live)}}")?
+}

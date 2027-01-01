@@ -1,0 +1,136 @@
+namespace welltaut
+
+priv fn validation_example(rule: str) -> Session fails { SessionIssue } {
+    let request = "{\"schema\":{\"show\":{\"value\":false},\"name\":{\"value\":\"good\",\"visibility\":{\"rule\":${std.json.encode(rule)},\"onHide\":\"preserve\"}}}}"
+    compile_request(decode_request(request)?)?
+}
+
+test "a direct hidden validation creates no host work or stale result after reveal" {
+    let session = validation_example("show == true")?
+    assert !session.is_visible("name")
+    assert session.begin_validation("name", Value.Text { value: "bad" }).is_none()
+    assert !session.pending("name")
+    session.edit("show", Value.Boolean { value: true })?
+    assert session.is_visible("name")
+    assert session.verdict("name").is_none()
+    assert equal_values(session.read("name")?, Value.Text { value: "good" })?
+}
+
+test "superseded and hidden completions cannot overwrite valid evidence" {
+    let s = validation_example("show == true")?
+    s.edit("show", Value.Boolean { value: true })?
+    let .Some(first) = s.begin_validation("name", Value.Null) else { assert false; return }
+    let .Some(second) = s.begin_validation("name", Value.Null) else { assert false; return }
+    assert !s.resolve_validation(first, ["stale"])
+    assert s.pending("name")
+    assert s.resolve_validation(second, [])
+    assert !s.pending("name")
+    assert s.verdict("name").is_some()
+    s.edit("show", Value.Boolean { value: false })?
+    assert s.verdict("name").is_none()
+    s.edit("show", Value.Boolean { value: true })?
+    let .Some(late) = s.begin_validation("name", Value.Null) else { assert false; return }
+    s.edit("show", Value.Boolean { value: false })?
+    s.edit("show", Value.Boolean { value: true })?
+    assert !s.resolve_validation(late, ["stale"])
+    assert s.verdict("name").is_none()
+}
+
+test "visibility errors fail closed and clear on recovery" {
+    let s = validation_example("show ? true : 5")?
+    assert !s.is_visible("name")
+    assert s.visibility_issue("name").is_some()
+    s.edit("show", Value.Boolean { value: true })?
+    assert s.is_visible("name")
+    assert s.visibility_issue("name").is_none()
+}
+
+test "nested rollback restores omission, staged reads and active validation tickets" {
+    let request = "{\"schema\":{\"show\":{\"value\":true},\"fee\":{\"value\":4,\"visibility\":{\"rule\":\"show\",\"onHide\":\"omit\"}},\"total\":{\"rule\":\"COALESCE(fee,0)+1\"}}}"
+    let s = compile_request(decode_request(request)?)?
+    let .Some(ticket) = s.begin_validation("fee", Value.Null) else { assert false; return }
+    s.begin()
+    s.begin()
+    s.stage("show", Value.Boolean { value: false })?
+    assert as_number(s.read_staged("total")?)? == 1.0
+    assert !s.is_visible("fee")
+    let _ = s.commit()?
+    assert s.pending("fee")
+    assert as_number(s.read("total")?)? == 5.0
+    s.rollback()?
+    assert s.is_visible("fee")
+    assert as_number(s.read("total")?)? == 5.0
+    assert s.resolve_validation(ticket, [])
+    s.edit("show", Value.Boolean { value: false })?
+    assert s.verdict("fee").is_none()
+    assert as_number(s.read("fee")?)? == 4.0
+    assert as_number(s.read("total")?)? == 1.0
+}
+
+test "a visibility error hides without clearing a reset input" {
+    let request = "{\"schema\":{\"x\":{\"value\":1},\"cost\":{\"value\":9,\"visibility\":{\"rule\":\"x == 0 ? false : 1 / 0\",\"onHide\":\"reset\"}}}}"
+    let s = compile_request(decode_request(request)?)?
+    assert !s.is_visible("cost") && s.visibility_issue("cost").is_some()
+    assert as_number(s.read("cost")?)? == 9.0
+    s.edit("x", Value.Number { value: 0.0 })?
+    assert s.visibility_issue("cost").is_none()
+    assert s.read("cost")? is Value.Null
+}
+
+test "validation aliases bind without calculation cycles or candidate writes" {
+    let request = "{\"schema\":{\"x\":{\"value\":2,\"validations\":[{\"rule\":\"value > threshold\",\"message\":\"too small\"}]},\"threshold\":{\"rule\":\"x+1\"}}}"
+    let s = compile_request(decode_request(request)?)?
+    assert s.validate_field("x", .None).errors.len() == 1
+    assert s.validate_field("x", .Some(Value.Number { value: 4.0 })).errors.is_empty()
+    assert as_number(s.read("x")?)? == 2.0
+    assert as_number(s.read("threshold")?)? == 3.0
+    assert s.validation.watchers.consumers("threshold") == ["x"]
+}
+
+test "scope traversal follows presentation, de-duplicates branches and keeps missing identities" {
+    let live = new_live_session()
+    let _ = execute_command(mut live, "{\"compile\":{\"schema\":{\"items\":{\"collection\":{\"itemSchema\":{\"z\":{},\"a\":{}}}}}}}")?
+    let _ = execute_command(mut live, "{\"batch\":[{\"type\":\"APPEND_ITEM\",\"path\":\"items\"},{\"type\":\"APPEND_ITEM\",\"path\":\"items\"},{\"type\":\"MOVE_ITEM\",\"path\":\"items\",\"rowKey\":\"items#2\",\"toPosition\":0}]}")?
+    let query = "{\"scopes\":[{\"kind\":\"collection\",\"path\":\"items\"},{\"kind\":\"row\",\"path\":\"items\",\"rowKey\":\"items#2\"},{\"kind\":\"row\",\"path\":\"items\",\"rowKey\":\"old\"}]}"
+    let matches = scope_query(live.engine, decode_request(query)?)?
+    assert matches.len() == 6
+    assert matches[0].path == "items"
+    assert matches[1].path == "items[1].a"
+    assert matches[4].path == "items[0].z"
+    assert matches[5].missing_key == .Some("old")
+}
+
+test "a replacement cannot reuse an earlier validation identity" {
+    let live = new_live_session()
+    let request = "{\"compile\":{\"schema\":{\"name\":{\"value\":\"good\"}}}}"
+    let _ = execute_command(mut live, request)?
+    let .Some(old) = live.engine.begin_validation("name", Value.Text { value: "good" }) else { assert false; return }
+    let _ = execute_command(mut live, request)?
+    let .Some(current) = live.engine.begin_validation("name", Value.Text { value: "good" }) else { assert false; return }
+    assert current.id > old.id
+    assert !live.engine.resolve_validation(old, ["obsolete"])
+    assert live.engine.pending("name")
+    assert live.engine.resolve_validation(current, ["first", "second"])
+    assert !live.engine.resolve_validation(current, [])
+    let .Some(verdict) = live.engine.verdict("name") else { assert false; return }
+    assert verdict.errors.len() == 2 && verdict.errors[1].message == "second"
+}
+
+test "dependency invalidations include removed wildcard members and changed positions" {
+    let live = new_live_session()
+    let schema = "{\"lines\":{\"collection\":{\"itemSchema\":{\"n\":{\"value\":1,\"validations\":[{\"rule\":\"$$position == 0\",\"message\":\"first\"}]}}}},\"ok\":{\"validations\":[{\"rule\":\"SUM(lines[*].n) > 1\",\"message\":\"more\"}]}}"
+    let _ = execute_command(mut live, "{\"compile\":{\"options\":{\"positionBindings\":true},\"schema\":${schema}}}")?
+    let _ = execute_command(mut live, "{\"batch\":[{\"type\":\"APPEND_ITEM\",\"path\":\"lines\"},{\"type\":\"APPEND_ITEM\",\"path\":\"lines\"}]}")?
+    let moved = execute_command(mut live, "{\"batch\":[{\"type\":\"MOVE_ITEM\",\"path\":\"lines\",\"rowKey\":\"lines#2\",\"toPosition\":0}]}")?
+    assert moved.contains("\"validationChangedPaths\":[\"lines[0].n\",\"lines[1].n\"]")
+    let erased = execute_command(mut live, "{\"batch\":[{\"type\":\"REMOVE_ITEM\",\"path\":\"lines\",\"index\":0}]}")?
+    assert erased.contains("\"validationChangedPaths\":[\"ok\"]")
+}
+
+test "function discovery uses call nodes from all validation branches and ignores strings" {
+    let live = new_live_session()
+    let schema = "{\"x\":{\"validations\":[{\"rule\":\"IF(true, 'TODAY()', TEXT(ABS(1)))\",\"message\":\"bad\"}]}}"
+    let _ = execute_command(mut live, "{\"compile\":{\"schema\":${schema}}}")?
+    let functions = execute_command(mut live, "{\"validationFunctions\":null}")?
+    assert functions.contains("\"functions\":{\"x\":[\"ABS\",\"TEXT\",\"IF\"]}")
+}

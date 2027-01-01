@@ -1,0 +1,301 @@
+namespace welltaut
+
+priv struct StructuralChanges {
+    fields: Vec<str> = []
+    deleted: Vec<str> = []
+    declarations_added: bool = false
+    removed_fields: Vec<str> = []
+    replaced_fields: Vec<str> = []
+    order: Vec<str> = []
+    membership: Vec<str> = []
+    presence: Vec<str> = []
+    metadata: Vec<str> = []
+    predicates: Vec<str> = []
+    precision: Vec<str> = []
+    visibility: Map<str, bool> = Map.new()
+    visibility_errors: Map<str, std.json.Value> = Map.new()
+}
+
+priv fn same_members(before: Rows, after: Rows, path: str) -> bool {
+    let .Some(a) = before.roots.get_view(path) else { return false }
+    let .Some(b) = after.roots.get_view(path) else { return false }
+    if a.keys.len() != b.keys.len() { return false }
+    for i in 0..a.keys.len() {
+        let .Some(key) = b.keys.get_view(a.keys.keys_view()[i]) else { return false }
+        if key != a.keys.values_view()[i] { return false }
+    }
+    true
+}
+
+priv fn same_order(before: Rows, after: Rows, path: str) -> bool {
+    let .Some(a) = before.roots.get_view(path) else {
+        let .Some(b) = after.roots.get_view(path) else { return true }
+        return b.keys.is_empty()
+    }
+    let .Some(b) = after.roots.get_view(path) else { return a.keys.is_empty() }
+    if a.keys.len() != b.keys.len() { return false }
+    let previous = ordered_slots(a.order)
+    let next = ordered_slots(b.order)
+    for i in 0..previous.len() {
+        let slot = previous[i]
+        if slot != next[i] || a.keys.lookup(slot) != b.keys.lookup(slot) { return false }
+    }
+    true
+}
+
+// An input can change representation when precision metadata is patched
+// while its public string stays the same. Precision readers are separately
+// invalidated even if there is no value delivery.
+priv fn same_input_text(before: Cell, after: Cell) -> bool {
+    let Cell.Ready { value: a } = before else { return false }
+    let Cell.Ready { value: b } = after else { return false }
+    let Value.Text { value: text } = a else { return false }
+    let Value.Exact { value } = b else { return false }
+    try { value.canonical()? == text } catch { EvalIssue { .. } => false }
+}
+
+priv fn structural_changes(before: Session, after: Session) -> StructuralChanges {
+    let changes = StructuralChanges {}
+    visibility_changes(after, before.visibility.current, after.visibility.current, mut changes)
+    for i in 0..after.visibility.current.len() {
+        let path = after.visibility.current.keys_view()[i]
+        if after.visibility.current.values_view()[i].issue is .Some(problem) {
+            if !same_row_owners(before.layout.rows, after.layout.rows, path) {
+                changes.visibility_errors.insert(path.clone(), issue_record(after, path, problem, "visibility"))
+            }
+        }
+    }
+    // An explicit removal ends the lifetime of each declaration. A new
+    // owner of the same slot publishes every value, even an equal one.
+    // Loading a snapshot with different row keys is a separate operation.
+    for path in after.retired_fields.items_view() {
+        if after.cells.get_view(path) is .Some(cell) {
+            if !(cell is Cell.Missing) { continue }
+        }
+        changes.deleted.push(path.clone())
+    }
+    for path in before.layout.fields.keys_view() {
+        let .Some(next) = after.cells.get_view(path) else {
+            changes.removed_fields.push(path.clone())
+            if !after.retired_fields.contains(path) { changes.deleted.push(path.clone()) }
+            continue
+        }
+        if after.retired_fields.contains(path) { continue }
+        let .Some(previous) = before.cells.get_view(path) else { continue }
+        if next is Cell.Missing && (!(previous is Cell.Missing) || after.deletions.contains(path)) { changes.deleted.push(path.clone()) }
+    }
+    for path in after.layout.fields.keys_view() {
+        if before.exact.contains(path) != after.exact.contains(path) { changes.precision.push(path.clone()) }
+        if metadata_changed(before.layout, after.layout, path) {
+            changes.metadata.push(path.clone())
+            if !before.layout.fields.contains(path) { changes.declarations_added = true }
+        }
+        let .Some(next) = after.cells.get_view(path) else { continue }
+        if next is Cell.Missing {
+            if !before.cells.contains(path) && !after.retired_fields.contains(path) && after.deletions.contains(path) {
+                changes.deleted.push(path.clone())
+            }
+            continue
+        }
+        if after.retired_fields.contains(path) {
+            changes.fields.push(path.clone())
+            continue
+        }
+        if before.cells.get_view(path) is .Some(previous) {
+            if !after.rules.contains(path) && (same_input_text(previous, next) || same_input_text(next, previous)) { continue }
+            if same_cell(previous, next) {
+                // Diagnostics carry the row key, even for a constant expression.
+                if !(next is Cell.Failed) || owning_row_key(before.layout.rows, path) == owning_row_key(after.layout.rows, path) { continue }
+            }
+        }
+        changes.fields.push(path.clone())
+    }
+    let roots = Set.new<str>()
+    for name in before.layout.rows.roots.keys_view() { let _ = roots.insert(name.clone()) }
+    for name in after.layout.rows.roots.keys_view() { let _ = roots.insert(name.clone()) }
+    for name in roots.items_view() {
+        if !same_order(before.layout.rows, after.layout.rows, name) {
+            changes.order.push(name.clone())
+            if !same_members(before.layout.rows, after.layout.rows, name) { changes.membership.push(name.clone()) }
+        }
+    }
+    if !changes.membership.is_empty() {
+        for path in after.layout.fields.keys_view() {
+            if !path.contains("[") || !before.layout.fields.contains(path) { continue }
+            if !same_row_owners(before.layout.rows, after.layout.rows, path) {
+                changes.replaced_fields.push(path.clone())
+            }
+        }
+    }
+    if !after.validation.checks.is_empty() {
+        changes.predicates = changed_predicates(before, after)
+    }
+    // Removing the last check has no remaining watcher to publish the
+    // transition. Compare the two declarations, including history restores.
+    for path in changes.metadata {
+        let .Some(old) = before.layout.fields.get_view(path) else { continue }
+        let .Some(next) = after.layout.fields.get_view(path) else { continue }
+        if old.has_checks != next.has_checks || old.checks.len() != next.checks.len() {
+            changes.predicates.push(path.clone())
+        }
+    }
+    for name in before.layout.present.items_view() {
+        if !after.layout.present.contains(name) { changes.presence.push(name.clone()) }
+    }
+    for name in after.layout.present.items_view() {
+        if !before.layout.present.contains(name) { changes.presence.push(name.clone()) }
+    }
+    changes
+}
+
+priv fn changed_structure(changes: StructuralChanges) -> bool {
+    !changes.metadata.is_empty() || !changes.fields.is_empty() || !changes.deleted.is_empty() || !changes.order.is_empty() || !changes.presence.is_empty() ||
+    !changes.visibility.is_empty() || !changes.visibility_errors.is_empty()
+}
+
+priv fn render_delta(s: Session, change: Delta, forward: bool, move status: str) -> str fails { SessionIssue } {
+    render_edit(s, change, forward, StructuralChanges {}, move status)?
+}
+
+priv fn render_edit(s: Session, change: Delta, forward: bool, move changes: StructuralChanges, move status: str) -> str fails { SessionIssue } {
+    changes.presence = change.added_containers.clone()
+    if forward {
+        visibility_changes(s, change.visibility_before, change.visibility_after, mut changes)
+        return render_updates(s, change.after, change.after.keys_view(), changes, move status)?
+    }
+    visibility_changes(s, change.visibility_after, change.visibility_before, mut changes)
+    for i in 0..change.before.len() {
+        if change.before.values_view()[i] is Cell.Missing { changes.deleted.push(change.before.keys_view()[i].clone()) }
+    }
+    render_updates(s, change.before, change.before.keys_view(), changes, move status)?
+}
+
+priv fn render_changes(next: Session, changes: StructuralChanges, move status: str) -> str fails { SessionIssue } {
+    render_updates(next, next.cells, changes.fields, changes, move status)?
+}
+
+priv fn render_updates(next: Session, cells: Map<str, Cell>, paths: [str], changes: StructuralChanges, move status: str) -> str fails { SessionIssue } {
+    if !next.validation.checks.is_empty() || !changes.predicates.is_empty() {
+        let affected = affected_validations(next, paths, changes)
+        if !affected.is_empty() { status.push(",\"validationChangedPaths\":${std.json.encode(affected)}") }
+    }
+    if changes.declarations_added { status.push(",\"declarationsAdded\":true") }
+    if !changes.metadata.is_empty() { status.push(",\"metadataChangedPaths\":${std.json.encode(changes.metadata)}") }
+    if !changes.visibility.is_empty() { status.push(",\"visibilityChanges\":${std.json.encode(changes.visibility)}") }
+    if !changes.visibility_errors.is_empty() { status.push(",\"visibilityErrorChanges\":${std.json.encode(changes.visibility_errors)}") }
+    if !changes.replaced_fields.is_empty() { status.push(",\"replacedFields\":${std.json.encode(changes.replaced_fields)}") }
+    if !changes.removed_fields.is_empty() { status.push(",\"removedFields\":${std.json.encode(changes.removed_fields)}") }
+    if !changes.deleted.is_empty() { status.push(",\"deletedPaths\":${std.json.encode(changes.deleted)}") }
+    if !changes.order.is_empty() { status.push(",\"orderChangedPaths\":${std.json.encode(changes.order)}") }
+    if !changes.membership.is_empty() { status.push(",\"membershipChangedPaths\":${std.json.encode(changes.membership)}") }
+    if !changes.presence.is_empty() { status.push(",\"presenceChangedPaths\":${std.json.encode(changes.presence)}") }
+    check_reply(next.layout.reply_limit, render_fields(next, cells, paths, status))?
+}
+
+// Resolve either direction without allocating the complete row listing.
+priv fn lookup_row(rows: Rows, v: std.json.Value) -> Option<Row> fails { SessionIssue } {
+    let options = object_fields(v)?
+    if options.len() != 2 { fail bad_request("row") }
+    let path = scope_text(v, "path")?
+    let index = if options.contains("index") { read_slot(options, "index")? }
+                else {
+                    let .Some(slot) = slot_for_key(rows, path, read_key(options)?) else { return .None }
+                    slot
+                }
+    let .Some(group) = rows.roots.get_view(path) else { return .None }
+    let .Some(key) = group.keys.get_view(index) else { return .None }
+    .Some(Row { key: key.to_owned(), index })
+}
+
+priv fn render_row(live: LiveSession, v: std.json.Value) -> str fails { SessionIssue } {
+    let row = lookup_row(live.engine.layout.rows, v)?
+    let data = if row is .Some(value) { std.json.encode(value) } else { "null" }
+    let status = live_status(live)
+    if row is .Some(value) {
+        if row_position(live.engine.layout.rows, scope_text(v, "path")?, value.index) is .Some(position) {
+            status.push(",\"position\":${position}")
+        }
+    }
+    check_reply(live.engine.layout.reply_limit, "{\"ok\":true,\"row\":${data}${status}}")?
+}
+
+priv fn render_rows(live: LiveSession, v: std.json.Value) -> str fails { SessionIssue } {
+    let .Some(path) = v.as_str() else { fail bad_request("rows") }
+    if !live.engine.layout.rows.roots.contains(path) { fail bad_request(path) }
+    let numeric = std.json.encode(list_rows(live.engine.layout.rows, path, false))
+    let presentation = std.json.encode(list_rows(live.engine.layout.rows, path, true))
+    let status = live_status(live)
+    status.push(",\"rows\":{\"numeric\":${numeric},\"presentation\":${presentation}}")
+    check_reply(live.engine.layout.reply_limit, render_fields(live.engine, live.engine.cells, [], status))?
+}
+
+priv struct CandidateReply {
+    body: str
+    publish: bool
+}
+
+// Check the complete reply before consuming a draft or advancing history.
+priv fn candidate_reply(live: LiveSession, candidate: Session, preview: bool) -> CandidateReply fails { SessionIssue } {
+    let changes = structural_changes(live.engine, candidate)
+    let effective = changed_structure(changes) || candidate.layout.rows.sequence != live.engine.layout.rows.sequence
+    let publish = effective && !preview
+    let status = if publish { committed_status(live) } else { live_status(live) }
+    if candidate.trace.enabled { status.push(trace_fields(candidate.trace)) }
+    let body = render_changes(candidate, changes, move status)?
+    CandidateReply { body: move body, publish }
+}
+
+priv fn install_candidate(mut live: LiveSession, move candidate: Session) {
+    candidate.deletions.clear()
+    candidate.retired_fields.clear()
+    reserve_pattern_slot(mut candidate.patterns)
+    // A host may provide checkpoints of its own. Avoid copying a second
+    // complete declaration table for every structural edit in that case.
+    if live.engine.layout.retain_history {
+        let previous = current_draft(live.engine)
+        record_history(mut live, HistoryEntry.Structure { restore: move previous })
+    } else { live.revision += 1 }
+    transfer_validation(live.engine, mut candidate, false)
+    live.engine = move candidate
+}
+
+priv fn publish_candidate(mut live: LiveSession, move candidate: Session, preview: bool) -> str fails { SessionIssue } {
+    let reply = candidate_reply(live, candidate, preview)?
+    if reply.publish { install_candidate(mut live, move candidate) }
+    move reply.body
+}
+
+priv fn apply_commands(mut live: LiveSession, v: std.json.Value, mode: EditMode) -> str fails { SessionIssue } {
+    let .List { items } = v else { fail bad_request("batch") }
+    if !(mode is EditMode.Project) && only_moves(v) {
+        return move_commands(mut live, v, mode is EditMode.Preview)?
+    }
+    let edits = Vec.new<Edit>()
+    for i in 0..items.len() {
+        let operation = decode_mutation(items.get(i))?
+        if operation is Mutation.Write { edit } {
+            edits.push(edit.clone())
+            continue
+        }
+        if mode is EditMode.Project { fail bad_request("project") }
+        if items.len() == 1 && mode is EditMode.Commit {
+            // Resolve a stable key once, before choosing the storage strategy.
+            // A repeated removal must not compile a draft or advance history.
+            if operation is Mutation.RemoveKey { path, key } {
+                let .Some(index) = slot_for_key(live.engine.layout.rows, path, key) else {
+                    return render_changes(live.engine, StructuralChanges {}, live_status(live))?
+                }
+                operation = Mutation.Remove { path: path.clone(), index }
+            }
+            if change_membership(mut live, operation)? is .Some(reply) { return move reply }
+            if edit_table(mut live, operation)? is .Some(reply) { return move reply }
+        }
+        let draft = current_draft(live.engine)
+        for edit in edits { set_draft_input(mut draft, edit.path, edit.value)? }
+        apply_mutation(mut draft, operation, live.engine)?
+        for j in i + 1..items.len() { apply_mutation(mut draft, decode_mutation(items.get(j))?, live.engine)? }
+        let candidate = compile_replacement(move draft, live.engine, false)?
+        return publish_candidate(mut live, move candidate, mode is EditMode.Preview)?
+    }
+    edit_session(mut live, edits, mode)?
+}

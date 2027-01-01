@@ -1,0 +1,61 @@
+namespace welltaut
+
+// Precision can change under an empty wildcard or absent row without
+// changing any concrete value. Compare final predicates, including ranks.
+priv fn changed_predicates(before: Session, after: Session) -> Vec<str> {
+    let affected = Vec.new<str>()
+    for i in 0..after.validation.checks.len() {
+        let path = after.validation.checks.keys_view()[i]
+        let checks = after.validation.checks.values_view()[i]
+        let .Some(old) = before.validation.checks.get_view(path) else { continue }
+        if old.len() != checks.len() { continue }
+        for j in 0..checks.len() {
+            let CompiledCheck.Test { rule } = checks[j] else { continue }
+            let CompiledCheck.Test { rule: previous } = old[j] else { continue }
+            if predicate_decimal(before, path, previous) != predicate_decimal(after, path, rule) ||
+                !same_indices(previous.expr, rule.expr) {
+                affected.push(path.clone())
+                break
+            }
+        }
+    }
+    affected
+}
+
+priv fn collect_checks(s: Session, paths: [str], mut affected: Set<str>) {
+    for path in paths {
+        if s.validation.checks.contains(path) { let _ = affected.insert(path.clone()) }
+        for owner in s.validation.watchers.dependents(path) { let _ = affected.insert(owner.clone()) }
+    }
+}
+
+priv fn affected_validations(s: Session, paths: [str], changes: StructuralChanges) -> Vec<str> {
+    let affected = Set.new<str>()
+    collect_checks(s, paths, mut affected)
+    collect_checks(s, changes.deleted, mut affected)
+    collect_checks(s, changes.replaced_fields, mut affected)
+    collect_checks(s, changes.metadata, mut affected)
+    collect_checks(s, changes.precision, mut affected)
+    collect_checks(s, changes.visibility.keys_view(), mut affected)
+    for path in changes.predicates { let _ = affected.insert(path.clone()) }
+    affected.items_view().to_vec()
+}
+
+// Registry purity belongs to the host. Report only real call nodes, never
+// strings that merely look like a function invocation.
+priv fn validation_functions(live: LiveSession, query: std.json.Value) -> str fails { SessionIssue } {
+    if !(query is std.json.Value.Null) { fail bad_request("validationFunctions") }
+    let functions = Map.new<str, Vec<str>>()
+    let checks = live.engine.validation.checks
+    for i in 0..checks.len() {
+        let calls = Set.new<str>()
+        for check in checks.values_view()[i] {
+            let CompiledCheck.Test { rule } = check else { continue }
+            for node in rule.expr.nodes {
+                if node is Node.Call { name, .. } { let _ = calls.insert(name.clone()) }
+            }
+        }
+        if !calls.is_empty() { functions.insert(checks.keys_view()[i].clone(), calls.items_view().to_vec()) }
+    }
+    check_reply(live.engine.layout.reply_limit, "{\"ok\":true,\"functions\":${std.json.encode(functions)}${live_status(live)}}")?
+}

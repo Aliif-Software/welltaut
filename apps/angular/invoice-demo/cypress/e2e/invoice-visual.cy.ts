@@ -1,4 +1,4 @@
-import { GITHUB_URL } from '../../../../shared/docs-model';
+import { GITHUB_URL } from '../../../../shared/site-meta';
 
 /**
  * Invoice Demo: Visual Regression Tests
@@ -34,42 +34,6 @@ describe('Invoice Demo: Visual', () => {
         .should('be.visible')
         .and('have.attr', 'title')
         .and('match', /^Switch to (dark|light) mode$/);
-    });
-
-    it('navigates docs pages and keeps contents on the same route', () => {
-      cy.viewport(1440, 900);
-      cy.get('[data-cy="view-docs"]').click();
-      cy.location('pathname').should('eq', '/docs');
-      cy.contains('h1', 'Overview').should('be.visible');
-      cy.contains('On this page').should('be.visible');
-
-      cy.get('[data-cy="docs-nav-core"]').click();
-      cy.location('pathname').should('eq', '/docs/core');
-      cy.contains('h1', 'Core engine').should('be.visible');
-
-      cy.get('aside a[href="#validation"]').click();
-      cy.location('pathname').should('eq', '/docs/core');
-      cy.location('hash').should('eq', '#validation');
-
-      cy.get('[data-cy="docs-nav-angular"]').click();
-      cy.location('pathname').should('eq', '/docs/angular');
-      cy.contains('provideWtForm').should('be.visible');
-      cy.contains('showErrorsOnTouchOnly').should('not.exist');
-
-      cy.get('[data-cy="docs-nav-react"]').click();
-      cy.location('pathname').should('eq', '/docs/react');
-      cy.contains('showErrorsOnTouchOnly').should('be.visible');
-      cy.contains('provideWtForm').should('not.exist');
-
-      cy.get('[data-cy="docs-nav-resources"]').click();
-      cy.get('a[href*="API.md"]')
-        .should('have.attr', 'target', '_blank')
-        .and('have.attr', 'href')
-        .and('include', 'github.com');
-
-      cy.get('[data-cy="view-demo"]').click();
-      cy.location('pathname').should('eq', '/');
-      cy.contains('h1', 'Invoice').should('be.visible');
     });
 
     it('shows footer with year, license and version', () => {

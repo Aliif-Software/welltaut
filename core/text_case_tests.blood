@@ -1,0 +1,53 @@
+namespace welltaut
+
+test "case expansion, context and non-BMP text follow engine string rules" {
+    assert change_case("äöü Straße, ﬄ", true) == "ÄÖÜ STRASSE, FFL"
+    assert change_case("İSTANBUL ΙΣΟΣ", false) == "i̇stanbul ισος"
+    assert change_case("Σ ΣΣ Σ́Σ ΑΣ́Α", false) == "σ σς σ́ς ασ́α"
+    assert change_case("𐐷", true) == "𐐏"
+    assert change_case("𐐏", false) == "𐐷"
+}
+
+test "parser and TRIM agree on non-ASCII ECMAScript whitespace" {
+    assert trim_space("　 hello  ") == "hello"
+    assert trim_space("　 ") == ""
+    assert trim_space(" ä ") == "ä"
+    assert trim_space("𐐷") == "𐐷"
+    assert js_space(11) && js_space(160) && js_space(65279)
+    assert !js_space(133) && !js_space(8203)
+}
+
+test "escaped units, private scalars and literal escape text stay distinct" {
+    let reply = calculate_json(r#"{"inputs":{"high":"\uD800","low":"\udfff","literal":"\\ud800","pair":"\uDB80\uDC00","symbol":"\ud83d\ude00"},"rules":{"n":"LEN(high)","m":"LEN(pair)"}}"#)?
+    assert reply.contains(r#""high":"\ud800""#)
+    assert reply.contains(r#""low":"\udfff""#)
+    assert reply.contains(r#""literal":"\\ud800""#)
+    assert reply.contains("\"pair\":\"${std.text.from_scalar(UNIT_BASE)}\"")
+    assert reply.contains("\"symbol\":\"😀\"")
+    assert reply.contains("\"n\":1") && reply.contains("\"m\":2")
+}
+
+test "reply capacity charges the JSON escape before committing isolated units" {
+    let s = new_live_session()
+    let _ = execute_command(mut s, r#"{"compile":{"schema":{"x":{"value":"original"}}}}"#)?
+    let _ = execute_command(mut s, r#"{"stage":{"begin":null}}"#)?
+    let _ = execute_command(mut s, r#"{"stage":{"apply":{"path":"x","value":"\ud800"}}}"#)?
+    let sample = execute_command(mut s, r#"{"stage":{"seal":null}}"#)?
+    let _ = execute_command(mut s, r#"{"stage":{"discard":null}}"#)?
+    // A successful commit changes canUndo from false to true, one byte less.
+    s.engine.layout.reply_limit = sample.len() - 2
+    assert issue_code(mut s, r#"{"batch":[{"path":"x","value":"\ud800"}]}"#) == "WT_RESPONSE_TOO_LARGE"
+    assert s.revision == 1 && s.past.is_empty()
+    s.engine.layout.reply_limit += 1
+    let reply = execute_command(mut s, r#"{"batch":[{"path":"x","value":"\ud800"}]}"#)?
+    assert reply.len() == sample.len() - 1 && reply.contains(r#""x":"\ud800""#)
+}
+
+test "name order compares isolated units against the two halves of a scalar" {
+    let high = std.text.from_scalar(UNIT_BASE + 61)
+    let low = std.text.from_scalar(UNIT_BASE + 1536)
+    assert compare_names(high, "😀") is std.Ordering.Less
+    assert compare_names("😀", low) is std.Ordering.Less
+    assert compare_names("😀", "😁") is std.Ordering.Less
+    assert compare_names("😀", "𐐷") is std.Ordering.Greater
+}

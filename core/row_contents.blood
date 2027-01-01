@@ -1,0 +1,79 @@
+namespace welltaut
+
+// A draft pays for a reverse index on a scoped read or removal. Keep names
+// in declaration order so removing a tail row also removes tail entries.
+priv struct RowContents {
+    members: Map<str, Set<str>> = Map.new()
+}
+
+priv fn add_member(mut contents: RowContents, name: str) {
+    for i in 0..name.len() {
+        if name.byte(i) != ']' { continue }
+        let slot = contents.members.ensure(name[..i+1].clone(), Set.new())
+        contents.members.with_value_mut(slot) { mut names => let _ = names.insert(name.clone()) }
+    }
+}
+
+priv fn extend_contents(mut draft: Draft, fields: u64, present: u64) {
+    if !draft.contents_indexed { return }
+    for i in fields..draft.layout.fields.len() { add_member(mut draft.contents, draft.layout.fields.keys_view()[i]) }
+    for i in present..draft.layout.present.len() { add_member(mut draft.contents, draft.layout.present.items_view()[i]) }
+}
+
+priv fn index_contents(mut draft: Draft) {
+    if draft.contents_indexed { return }
+    draft.contents_indexed = true
+    extend_contents(mut draft, 0, 0)
+}
+
+// A row can own noncontiguous declarations. Save the order once when a
+// removal would shift other entries. Point lookups stay valid while rows
+// are detached. Restore the survivors before adding or enumerating fields.
+priv struct RemovalOrder {
+    fields: Vec<str> = []
+    roots: Vec<str> = []
+}
+
+priv fn detach_entry<T: std.Storable>(mut table: Map<str, T>, mut order: Vec<str>, name: str) -> Option<T> {
+    if order.is_empty() {
+        let .Some(i) = table.index_of_opt(name) else { return .None }
+        if i + 1 < table.len() { order = table.keys() }
+    }
+    table.remove(name)
+}
+
+priv fn restore_entries<T: std.Storable>(mut table: Map<str, T>, mut order: Vec<str>) {
+    if order.is_empty() { return }
+    if !table.is_empty() {
+        let remaining = std.mem.replace(mut table, Map.new())
+        for name in order {
+            if remaining.remove(name) is .Some(value) { table.insert(name.clone(), move value) }
+        }
+        assert remaining.is_empty()
+    }
+    order.clear()
+}
+
+priv fn restore_declaration_order(mut draft: Draft) {
+    restore_entries(mut draft.layout.fields, mut draft.removals.fields)
+    restore_entries(mut draft.layout.rows.roots, mut draft.removals.roots)
+}
+
+priv fn remove_item(mut draft: Draft, path: str, slot: u64) fails { SessionIssue } {
+    let _ = collection_template(draft.layout, path)?
+    if row_position(draft.layout.rows, path, slot).is_none() { return }
+    index_contents(mut draft)
+    let _ = detach_row(mut draft.layout.rows, path, slot, mut draft.removals.roots)
+    let .Some(members) = draft.contents.members.remove("${path}[${slot}]") else { return }
+    for key in members.items_view() {
+        if draft.layout.fields.contains(key) { let _ = draft.retired_fields.insert(key.clone()) }
+    }
+    let i = members.len()
+    while i > 0 {
+        i -= 1
+        let key = members.items_view()[i]
+        let _ = draft.inputs.remove(key)
+        let _ = draft.layout.present.remove(key)
+        let _ = detach_entry(mut draft.layout.fields, mut draft.removals.fields, key)
+    }
+}

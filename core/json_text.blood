@@ -1,0 +1,120 @@
+namespace welltaut
+
+priv fn escaped_surrogate(input: [u8], at: u64) -> u32 {
+    if at + 6 > input.len() || input[at] != '\\' || input[at + 1] != 'u' { return 0 }
+    if input[at + 2] != 'd' && input[at + 2] != 'D' { return 0 }
+    let unit: u32 = 13
+    for i in at + 3..at + 6 {
+        let .Some(digit) = std.enc.hex_nibble(input[i]) else { return 0 }
+        unit = unit * 16 + digit.to_u32()
+    }
+    if unit >= HIGH_BASE { unit } else { 0 }
+}
+
+priv fn combine_units(high: u32, low: u32) -> u32 {
+    65536 + (high - HIGH_BASE) * 1024 + (low - LOW_BASE)
+}
+
+priv fn decode_request(input: [u8]) -> std.json.Value fails { SessionIssue } {
+    let at: u64 = 0
+    let start: u64 = 0
+    let buffer = std.bytes.Bytes.new()
+    while at < input.len() {
+        // An escape or the UTF-8 lead byte for plane 15.
+        at = std.bytes.find_byte2(input, at, input.len(), '\\', 243)
+        if at == input.len() { break }
+        let unit: u32 = 0
+        let width: u64 = 0
+        if input[at] == '\\' {
+            unit = escaped_surrogate(input, at)
+            if unit == 0 {
+                at += 2
+                continue
+            }
+            width = 6
+            if unit < LOW_BASE {
+                let next = escaped_surrogate(input, at + 6)
+                if next >= LOW_BASE {
+                    unit = combine_units(unit, next)
+                    if !encoded_unit(unit) {
+                        at += 12
+                        continue
+                    }
+                    width = 12
+                }
+            }
+        } else {
+            // The reserved interval encodes as F3 B0 80..9F 80..BF.
+            // Leave all other sequences to the standard JSON decoder.
+            if at + 4 > input.len() || input[at + 1] != 176 ||
+                input[at + 2] < 128 || input[at + 2] >= 160 ||
+                input[at + 3] < 128 || input[at + 3] >= 192 {
+                at += 1
+                continue
+            }
+            unit = UNIT_BASE + (input[at + 2] - 128).to_u32() * 64 + (input[at + 3] - 128).to_u32()
+            width = 4
+        }
+        buffer.push_bytes(input[start..at])
+        if encoded_unit(unit) {
+            let _ = buffer.push_scalar(UNIT_BASE + high_unit(unit) - HIGH_BASE)
+            let _ = buffer.push_scalar(UNIT_BASE + low_unit(unit) - HIGH_BASE)
+        } else {
+            let _ = buffer.push_scalar(UNIT_BASE + unit - HIGH_BASE)
+        }
+        at += width
+        start = at
+    }
+    if start == 0 { return parse_json_request(input)? }
+    buffer.push_bytes(input[start..])
+    parse_json_request(buffer.view_of())?
+}
+
+@derive(Copy)
+priv enum UnitOutput {
+    Json
+    Text
+}
+
+// Restore JSON escapes before checking response capacity, while publication
+// can still be rolled back. The same routine also canonicalizes pairs joined
+// by CONCAT, preserving ordinary UTF-8 for newly formed scalars.
+priv fn restore_units(move text: str, mode: UnitOutput) -> str {
+    let json = mode is UnitOutput.Json
+    let start: u64 = 0
+    let at: u64 = 0
+    let result = std.text.Builder.new()
+    while at < text.len() {
+        at = std.bytes.find_byte(text, at, text.len(), 243)
+        if at == text.len() { break }
+        let cp = std.text.scalar_at(text, at)
+        if !encoded_unit(cp) {
+            at += 4
+            continue
+        }
+        let unit = cp - UNIT_BASE + HIGH_BASE
+        if unit < LOW_BASE && at + 4 < text.len() && text.byte(at + 4) == 243 {
+            let next = std.text.scalar_at(text, at + 4)
+            if encoded_unit(next) && next - UNIT_BASE >= 1024 {
+                let pair = combine_units(unit, next - UNIT_BASE + HIGH_BASE)
+                if json || !encoded_unit(pair) {
+                    result.push_str(text[start..at])
+                    let _ = result.push_scalar(pair)
+                    start = at + 8
+                }
+                at += 8
+                continue
+            }
+        }
+        if json {
+            result.push_str(text[start..at])
+            result.push_str("\\u")
+            result.push_hex(unit.to_u64(), 4, std.enc.Case.Lower)
+            start = at + 4
+        }
+        at += 4
+    }
+    if start == 0 { return text }
+    result.push_str(text[start..])
+    std.text.Builder.finish(move result)
+}

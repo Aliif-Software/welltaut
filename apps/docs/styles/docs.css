@@ -1,0 +1,226 @@
+@import './layout.css';
+@import './article.css';
+@import './example.css';
+@import './search.css';
+@import './print.css';
+
+@font-face {
+  font-family: 'Source Sans 3';
+  src: url('/docs/assets/sans.woff2') format('woff2');
+  font-weight: 200 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Source Code Pro';
+  src: url('/docs/assets/mono.woff2') format('woff2');
+  font-weight: 200 900;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light;
+  --bg: #f7faf9;
+  --surface: #fff;
+  --ink: #14262c;
+  --body: #2f464e;
+  --dim: #50656d;
+  --brand: #0c583e;
+  --brand-solid: #106045;
+  --brand-hover: #0a4d36;
+  --active: #083d2b;
+  --mint: #e6f4ee;
+  --line: #d4e0dc;
+  --soft: #e3ece9;
+  --well: #f1f6f4;
+  --paper: #eff7f4;
+  --dot: #bfd8ce;
+  --wire: #3c9874;
+  --focus: #067a63;
+  --warn: #a63222;
+  --syntax-string: #11604a;
+  --syntax-key: #814197;
+  --syntax-number: #a54524;
+  --syntax-name: #1d4b89;
+  --mono: 'Source Code Pro', ui-monospace, 'SFMono-Regular', Consolas, monospace;
+  --head: 56px;
+  --left: 232px;
+  --right: 208px;
+  --gap: clamp(32px, 4vw, 64px);
+  --pad: clamp(16px, 3vw, 48px);
+  --outer: 1480px;
+}
+
+:root.dark,
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #0f1b1e;
+  --surface: #152327;
+  --ink: #eff7f6;
+  --body: #cfe0e2;
+  --dim: #9ab3ba;
+  --brand: #86e3b9;
+  --brand-solid: #0f6b4b;
+  --brand-hover: #147e59;
+  --active: #b3f1d5;
+  --mint: #1b3b32;
+  --line: #2f474e;
+  --soft: #253a40;
+  --well: #1b2c31;
+  --paper: #172b2c;
+  --dot: #2e524a;
+  --wire: #5cad8f;
+  --focus: #86e3b9;
+  --warn: #ffb4a6;
+  --syntax-string: #9ce4c2;
+  --syntax-key: #d9b0f9;
+  --syntax-number: #f8b68e;
+  --syntax-name: #9acaf5;
+}
+
+* {
+  box-sizing: border-box;
+}
+[hidden] {
+  display: none !important;
+}
+body {
+  margin: 0;
+  color: var(--body);
+  background: var(--bg);
+  font:
+    400 1.075rem/1.62 'Source Sans 3',
+    ui-sans-serif,
+    system-ui,
+    sans-serif;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+body:has(dialog[open], .open#chapters) {
+  overflow: hidden;
+}
+html {
+  scroll-padding-top: calc(var(--head) + 24px);
+}
+a {
+  color: var(--brand);
+  text-underline-offset: 0.18em;
+  text-decoration-thickness: 1px;
+}
+a:hover {
+  color: var(--active);
+  text-decoration-thickness: 2px;
+}
+a:focus-visible,
+:is(summary, button, input, [tabindex]):focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
+}
+::selection {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--brand) 23%, var(--bg));
+}
+button,
+input {
+  border: 0;
+  padding: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+}
+button,
+a,
+summary {
+  touch-action: manipulation;
+}
+button,
+summary {
+  cursor: pointer;
+}
+summary {
+  list-style: none;
+}
+summary::-webkit-details-marker {
+  display: none;
+}
+button:disabled {
+  cursor: default;
+}
+button,
+.tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  font-weight: 550;
+  line-height: 1.25;
+}
+svg {
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+button:not(:disabled):hover {
+  color: var(--brand);
+}
+button:active:not(:disabled) {
+  background: var(--mint);
+}
+strong,
+b {
+  font-weight: 650;
+}
+nav a,
+header a,
+footer a,
+.outline a {
+  text-decoration: none;
+}
+.tool {
+  border-radius: 7px;
+  color: var(--dim);
+  width: 36px;
+  height: 36px;
+}
+.tool:hover {
+  background: var(--well);
+}
+.skip {
+  position: fixed;
+  top: -120px;
+  left: 8px;
+  background: var(--bg);
+  padding: 8px 14px;
+  z-index: 20;
+}
+.skip:focus {
+  top: 6px;
+}
+.message:not(:empty) {
+  position: fixed;
+  z-index: 20;
+  inset: auto 50% 24px auto;
+  transform: translateX(50%);
+  padding: 9px 16px;
+  border-radius: 7px;
+  background: var(--ink);
+  color: var(--bg);
+  width: max-content;
+  max-width: calc(100% - 28px);
+  font-size: 0.95rem;
+}
+@media (max-width: 1240px) {
+  :root {
+    --left: 208px;
+    --right: 184px;
+    --gap: 30px;
+    --pad: 28px;
+  }
+}
+@media (max-width: 860px) {
+  :root {
+    --head: 58px;
+    --pad: clamp(16px, 4vw, 32px);
+  }
+  body {
+    font-size: 1.04rem;
+  }
+}

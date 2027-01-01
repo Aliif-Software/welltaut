@@ -1,0 +1,100 @@
+namespace welltaut
+
+priv fn peek(p: Parser) -> u8 {
+    if p.pos >= p.source.len() { return 0 }
+    p.source.byte(p.pos)
+}
+
+priv fn digit(c: u8) -> bool { c >= '0' && c <= '9' }
+priv fn alpha(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+priv fn identifier_start(c: u8) -> bool {
+    alpha(c) || c == '_' || c == '$'
+}
+
+priv fn skip_space(mut p: Parser) {
+    while p.pos < p.source.len() {
+        let c = peek(p)
+        if c == ' ' || (c >= 9 && c <= 13) {
+            p.pos += 1
+        } else if c >= 128 {
+            if !js_space(std.text.scalar_at(p.source, p.pos)) { break }
+            p.pos += std.text.scalar_len(c)
+        } else { break }
+    }
+}
+
+priv fn take(mut p: Parser, c: u8) -> bool {
+    skip_space(mut p)
+    if peek(p) != c { return false }
+    p.pos += 1
+    true
+}
+
+priv fn identifier(mut p: Parser) -> str fails { ParseIssue } {
+    let start = p.pos
+    while identifier_start(peek(p)) || digit(peek(p)) { p.pos += 1 }
+    if start == p.pos { fail issue(p, "Expected identifier") }
+    p.source[start..p.pos].clone()
+}
+
+priv fn digits(mut p: Parser) -> u64 {
+    let start = p.pos
+    while digit(peek(p)) { p.pos += 1 }
+    p.pos - start
+}
+
+priv fn number_token(mut p: Parser) -> str fails { ParseIssue } {
+    let start = p.pos
+    if peek(p) == '-' { p.pos += 1 }
+    let count = digits(mut p)
+    if peek(p) == '.' {
+        p.pos += 1
+        count += digits(mut p)
+    }
+    if count == 0 { fail issue(p, "Invalid number literal") }
+    if peek(p) == 'e' || peek(p) == 'E' {
+        p.pos += 1
+        if peek(p) == '-' || peek(p) == '+' { p.pos += 1 }
+        if digits(mut p) == 0 { fail issue(p, "Invalid number literal exponent") }
+        if peek(p) == '.' { fail issue(p, "Unexpected \".\" in number literal exponent") }
+    }
+    p.source[start..p.pos].clone()
+}
+
+priv fn quoted_text(mut p: Parser) -> str fails { ParseIssue } {
+    let quote = peek(p)
+    p.pos += 1
+    let value = ""
+    let start = p.pos
+    while p.pos < p.source.len() {
+        let c = peek(p)
+        if c == quote {
+            value.push(p.source[start..p.pos])
+            p.pos += 1
+            return value
+        }
+        if c == '\\' {
+            value.push(p.source[start..p.pos])
+            p.pos += 1
+            if p.pos == p.source.len() { break }
+            let escaped = peek(p)
+            start = p.pos
+            let end = p.pos + 1
+            while !p.source.is_char_boundary(end) { end += 1 }
+            if p.options.escapes.get_view(p.source[p.pos..end]) is .Some(replacement) {
+                value.push(replacement)
+                p.pos = end
+                start = end
+                continue
+            }
+            if escaped == 'n' || escaped == 'r' || escaped == 't' {
+                value.push(if escaped == 'n' { "\n" } else if escaped == 'r' { "\r" } else { "\t" })
+                start += 1
+            }
+        }
+        p.pos += 1
+    }
+    fail issue(p, "Unterminated string literal")
+}

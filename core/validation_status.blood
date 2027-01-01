@@ -1,0 +1,107 @@
+namespace welltaut
+
+priv fn missing_result(path: str) -> ValidationResult {
+    let problem = ValidationMessage { message: "Field is unavailable", rule: "unavailable" }
+    ValidationResult { path: path.clone(), errors: [move problem] }
+}
+
+priv fn combined_validation(s: Session, path: str, include_remote: bool, context: ValidationContext) -> ValidationResult {
+    let result = evaluate_checks(s, path, .None, context)
+    if !s.is_visible(path) { return result }
+    if context.supplemental.get_view(path) is .Some(extra) {
+        for error in extra.errors { result.errors.push(error.clone()) }
+        for warning in extra.warnings { result.warnings.push(warning.clone()) }
+    }
+    if include_remote {
+        if s.validation.resolved.get_view(path) is .Some(verdict) {
+            for error in verdict.errors { result.errors.push(error.clone()) }
+        }
+    }
+    result
+}
+
+priv fn add_pending(mut report: ValidationReport, s: Session, path: str) {
+    report.pending.push(path.clone())
+    report.issues.push(validation_issue(path, owning_row_key(s.layout.rows, path), "pending", []))
+}
+
+// Scope traversal emits each field's rule, evaluation and pending issues
+// together, including unavailable rows whose slots have since been reused.
+priv fn scoped_report(s: Session, request: std.json.Value, context: ValidationContext) -> ValidationReport fails { SessionIssue } {
+    let report = ValidationReport {}
+    let entries = Vec.new<Selected>()
+    if context.preview && request is std.json.Value.List { .. } {
+        entries = exact_selection(request)?
+    } else { entries = scope_query(s, request)? }
+    for entry in entries {
+        let path = entry.path
+        if entry.missing_key.is_some() || !s.layout.fields.contains(path) {
+            add_result(mut report, missing_result(path), entry.missing_key, true)
+            continue
+        }
+        let registered = s.validation.registered.contains(path)
+        let verified = !context.preview && registered && matching_candidate(s, path)
+        if s.is_visible(path) {
+            let unverified = registered && !verified
+            if context.opaque {
+                if s.layout.fields.get_view(path) is .Some(field) {
+                    if field.template.is_none() && !field.group { unverified = true }
+                }
+            }
+            if unverified {
+                report.verified = false
+                if context.preview { report.unverified.push(path.clone()) }
+            }
+            add_result(mut report, combined_validation(s, path, verified, context), owning_row_key(s.layout.rows, path), true)
+        }
+        add_evaluation(mut report, s, path)
+        if verified && s.is_visible(path) && s.pending(path) { add_pending(mut report, s, path) }
+    }
+    report
+}
+
+// Exact paths keep caller order and retain valid entries for hidden fields.
+// An omitted selection returns registered results in rule insertion order.
+priv fn path_report(s: Session, request: std.json.Value, context: ValidationContext) -> ValidationReport fails { SessionIssue } {
+    let report = ValidationReport {}
+    let paths = Set.new<str>()
+    let all = request is std.json.Value.Null
+    if all {
+        for name in s.validation.checks.keys_view() { let _ = paths.insert(name.clone()) }
+        for name in context.supplemental.keys_view() {
+            if s.is_visible(name) { let _ = paths.insert(name.clone()) }
+        }
+        for name in s.validation.resolved.keys_view() { let _ = paths.insert(name.clone()) }
+    } else {
+        for name in json_strings(request, "paths")? { let _ = paths.insert(name.clone()) }
+    }
+    for path in paths.items_view() {
+        let result = if s.layout.fields.contains(path) { combined_validation(s, path, true, context) } else { missing_result(path) }
+        add_result(mut report, result, owning_row_key(s.layout.rows, path), false)
+    }
+    if all {
+        for path in s.layout.fields.keys_view() {
+            if s.is_visible(path) { add_evaluation(mut report, s, path) }
+        }
+        for path in s.visibility.current.keys_view() {
+            if !s.is_visible(path) { add_evaluation(mut report, s, path) }
+        }
+    } else {
+        for path in paths.items_view() { add_evaluation(mut report, s, path) }
+    }
+    for name in context.pending.items_view() {
+        if !s.pending(name) && (all || paths.contains(name)) && s.is_visible(name) { add_pending(mut report, s, name) }
+    }
+    for name in s.validation.pending.keys_view() {
+        if (all || paths.contains(name)) && s.is_visible(name) { add_pending(mut report, s, name) }
+    }
+    report
+}
+
+priv fn validation_status(live: LiveSession, request: std.json.Value, context: ValidationContext) -> str fails { SessionIssue } {
+    let report = if context.preview || request is std.json.Value.Object { .. } {
+        scoped_report(live.engine, request, context)?
+    } else { path_report(live.engine, request, context)? }
+    require_answers(report.calls)?
+    check_reply(live.engine.layout.reply_limit, "{\"ok\":true,\"status\":${report_json(report)}${live_status(live)}}")?
+}

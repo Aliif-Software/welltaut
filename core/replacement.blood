@@ -1,0 +1,102 @@
+namespace welltaut
+
+// Positions are bound into the expression as row constants. A presentation
+// move can change these without adding or removing a single dependency.
+// Compare ranks already bound in the old expression. Materializing a missing
+// ancestor is not a move. An explicit rule patch schedules its own recheck.
+priv fn same_indices(left: Expression, right: Expression) -> bool {
+    if left.nodes.len() != right.nodes.len() { return false }
+    for i in 0..left.nodes.len() {
+        if left.nodes[i] is Node.Position { value, row } {
+            let Node.Position { value: next, row: owner } = right.nodes[i] else { return false }
+            if value != next || row != owner { return false }
+        }
+        if left.nodes[i] is Node.RowIndex { value, .. } {
+            let Node.RowIndex { value: next, .. } = right.nodes[i] else { return false }
+            if value != next { return false }
+        }
+    }
+    true
+}
+
+priv fn same_positions(before: Session, after: Session, path: str) -> bool {
+    if !after.layout.positions { return true }
+    if after.rules.get_view(path) is .Some(expr) {
+        let .Some(previous) = before.rules.get_view(path) else { return false }
+        if !same_indices(previous, expr) { return false }
+    }
+    if after.visibility.rules.get_view(path) is .Some(rule) {
+        let .Some(previous) = before.visibility.rules.get_view(path) else { return false }
+        if !same_indices(previous.expr, rule.expr) { return false }
+    }
+    true
+}
+
+priv fn replacement_changed(before: Session, after: Session, path: str) -> bool {
+    let .Some(previous) = before.cells.get_view(path) else { return true }
+    if before.dirty.contains(path) && !before.conditional.contains(path) || before.exact.contains(path) != after.exact.contains(path) { return true }
+    // Materializing a previously absent ancestor is not a move of an
+    // existing row. Only a replacement of the owning row invalidates it.
+    if owning_row_key(before.layout.rows, path) != owning_row_key(after.layout.rows, path) { return true }
+    if metadata_changed(before.layout, after.layout, path) || before.graph.dependencies(path) != after.graph.dependencies(path) { return true }
+    if after.visibility.rules.get_view(path) is .Some(rule) {
+        if predicate_decimal(before, path, rule) != predicate_decimal(after, path, rule) { return true }
+    }
+    if after.rules.contains(path) { return !before.rules.contains(path) }
+    let .Some(next) = after.cells.get_view(path) else { return true }
+    !same_cell(previous, next)
+}
+
+// Recompile bindings atomically, carrying over unaffected results. Seed the
+// new graph with changed inputs, edges and declarations before invoking any
+// user callbacks. This applies equally to immediate, staged and preview edits.
+priv fn compile_replacement(move draft: Draft, source: Session, staged: bool) -> Session fails { SessionIssue } {
+    restore_declaration_order(mut draft)
+    let s = compile_candidate(move draft.layout, source.today.clone(), .Some(move draft.inputs), source.host, true)?
+    s.patterns = source.patterns.clone()
+    s.deletions = move draft.deletions
+    s.retired_fields = move draft.retired_fields
+    // The staged compiler already scheduled every calculation and predicate.
+    // With no prior computed state, there is nothing to recover or compare.
+    if staged && source.rules.is_empty() && source.visibility.rules.is_empty() && !source.trace.enabled { return s }
+    s.dirty.clear()
+    let changed = Vec.new<str>()
+    let shifted = Vec.new<str>()
+    for path in s.layout.fields.keys_view() {
+        if replacement_changed(source, s, path) { changed.push(path.clone()) }
+        else if draft.recheck.contains(path) || !same_positions(source, s, path) { shifted.push(path.clone()) }
+        if s.rules.contains(path) && source.rules.contains(path) {
+            if source.cells.lookup(path) is .Some(cell) { s.cells.insert(path.clone(), move cell) }
+        }
+        if s.visibility.rules.contains(path) {
+            if source.visibility.current.lookup(path) is .Some(state) {
+                install_visibility(mut s.visibility, path, move state)
+            }
+        }
+    }
+    // Collection-only wildcards read keys even if the row has no leaf values.
+    for i in 0..s.cells.len() {
+        let path = s.cells.keys_view()[i]
+        if !path.ends_with("[*]") { continue }
+        if source.cells.get_view(path) is .Some(cell) {
+            if same_cell(cell, s.cells.values_view()[i]) { continue }
+        }
+        changed.push(path.clone())
+    }
+    for path in source.layout.fields.keys_view() {
+        if !s.layout.fields.contains(path) { changed.push(path.clone()) }
+    }
+    for path in changed {
+        if s.rules.contains(path) || s.visibility.rules.contains(path) { let _ = s.dirty.insert(path.clone()) }
+        dirty_dependents(mut s, path)
+    }
+    // Keep the whole affected region schedulable for targeted reads. A
+    // conditional node becomes active only if its parent changes at flush.
+    schedule_positions(mut s, shifted)?
+    if !staged {
+        s.frames.clear()
+        flush_dirty(mut s)?
+        reset_hidden(mut s)?
+    }
+    s
+}

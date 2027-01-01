@@ -1,0 +1,10 @@
+{
+  "inputs": { "price": "19.99", "quantity": 2, "discount": "0.10" },
+  "precision": { "price": "DECIMAL", "discount": "DECIMAL" },
+  "rules": {
+    "subtotal": "price * quantity",
+    "total": "ROUND(subtotal * (1 - discount), 2, 'half-even')",
+    "freeShipping": "total >= 75"
+  },
+  "edits": [{ "path": "quantity", "value": 5 }]
+}

@@ -1,0 +1,76 @@
+namespace welltaut
+
+// A history transform can move a row to another slot. Rebind declarations by
+// stable key at each ancestor. Drop a declaration when any owner disappears.
+priv fn checkpoint_path(path: str, source: Rows, target: Rows) -> Option<str> {
+    if !path.contains("[") { return .Some(path.clone()) }
+    let scope = row_scope(path)
+    let result = ""
+    let last: u64 = 0
+    for i in 0..scope.indices.len() {
+        let root = path[..scope.starts[i]]
+        result.push(path[last..scope.starts[i]])
+        let slot = scope.indices[i]
+        if source.roots.get_view(root) is .Some(previous) {
+            let .Some(key) = previous.keys.lookup(slot) else { return .None }
+            let .Some(next) = slot_for_key(target, result, key) else { return .None }
+            result.push("[$next]")
+        } else { result.push("[$slot]") }
+        last = scope.ends[i]
+    }
+    result.push(path[last..])
+    .Some(move result)
+}
+
+priv fn checkpoint_rows(mut rows: Rows, name: str, slots: [Row]) fails { SessionIssue } {
+    let _ = ensure_collection(mut rows, name)
+    for slot in slots { register_row(mut rows, name, slot.index, slot.key)? }
+}
+
+priv fn checkpoint_layout(current: Layout, request: std.json.Value, state: Snapshot) -> Layout fails { SessionIssue } {
+    let .Some(schema) = request.get_view("schema") else { fail bad_request("schema") }
+    let layout = empty_layout()
+    layout.version = current.version.clone()
+    layout.default_decimal = current.default_decimal
+    layout.decimal = current.decimal
+    layout.retain_history = current.retain_history
+    layout.reply_limit = current.reply_limit
+    layout.positions = current.positions
+    layout.reset_limit = current.reset_limit
+    layout.unresolved = current.unresolved
+    layout.rows.limits = current.rows.limits
+    let fields = decode_fields(schema, "", mut layout, 0)?
+    let source = new_rows()
+    let target = new_rows()
+    if request.get_view("sourceRows") is .Some(raw) {
+        let keys = object_fields(raw)?
+        source.limits = current.rows.limits
+        target.limits = current.rows.limits
+        for i in 0..keys.len() {
+            let name = keys.keys_view()[i]
+            checkpoint_rows(mut source, name, decode_rows(keys.values_view()[i], name, 2)?)?
+        }
+        for i in 0..state.row_keys.len() {
+            checkpoint_rows(mut target, state.row_keys.keys_view()[i], state.row_keys.values_view()[i])?
+        }
+    }
+    if source.roots.is_empty() {
+        // Untransformed history already has the final paths.
+        for i in 0..fields.len() {
+            fields.with_value_mut(i) { mut field => field.runtime = true }
+        }
+        layout.fields = move fields
+    } else {
+        for i in 0..fields.len() {
+            let name = fields.keys_view()[i]
+            let .Some(bound) = checkpoint_path(name, source, target) else { continue }
+            if layout.fields.contains(bound) { fail bad_request(bound) }
+            let field = fields.values_view()[i].clone()
+            field.runtime = true
+            layout.fields.insert(move bound, move field)
+        }
+    }
+    initialize_rows(mut layout)?
+    layout.rows.sequence = current.rows.sequence
+    layout
+}

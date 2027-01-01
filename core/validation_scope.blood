@@ -1,0 +1,113 @@
+namespace welltaut
+
+priv struct Selected {
+    path: str
+    missing_key: Option<str> = .None
+}
+
+priv struct Selection {
+    entries: Vec<Selected> = []
+    selected: Set<str> = Set.new()
+    expanded: Set<str> = Set.new()
+    missing_rows: Set<str> = Set.new()
+}
+
+priv fn select_field(mut selection: Selection, path: str) {
+    if selection.selected.insert(path.clone()) { selection.entries.push(Selected { path: path.clone() }) }
+}
+
+priv fn walk_scope(s: Session, mut selection: Selection, root: str) {
+    let stack: Vec<str> = [root.clone()]
+    while stack.try_pop() is .Some(path) {
+        if !selection.expanded.insert(path.clone()) { continue }
+        if s.layout.fields.contains(path) { select_field(mut selection, path) }
+        push_children(s, path, mut stack)
+    }
+}
+
+priv fn scope_text(v: std.json.Value, key: str) -> str fails { SessionIssue } {
+    let .Some(raw) = v.get_view(key) else { fail bad_request(key) }
+    let .Some(text) = raw.as_str() else { fail bad_request(key) }
+    text
+}
+
+priv fn select_scope(s: Session, mut selection: Selection, raw: std.json.Value) fails { SessionIssue } {
+    let .Object { keys, .. } = raw else { fail bad_request("scopes") }
+    let kind = scope_text(raw, "kind")?
+    let path = scope_text(raw, "path")?
+    if parse_path(path, false).is_none() { fail bad_request(path) }
+    let field = s.layout.fields.contains(path)
+    let collection = s.layout.rows.roots.contains(path) || s.shape.unregistered_rows.contains(path)
+    let object = s.shape.children.contains(path)
+    let exists = field || collection || object
+    if kind == "row" {
+        let key = scope_text(raw, "rowKey")?
+        if keys.len() != 3 || trim_space(key).is_empty() || exists && !collection { fail bad_request(path) }
+        if slot_for_key(s.layout.rows, path, key) is .Some(index) {
+            walk_scope(s, mut selection, "${path}[$index]")
+        } else if selection.missing_rows.insert("${path.len()}:${path}$key") {
+            selection.entries.push(Selected { path: move path, missing_key: .Some(move key) })
+        }
+        return
+    }
+    if keys.len() != 2 || kind != "field" && kind != "object" && kind != "collection" { fail bad_request(path) }
+    if !exists { select_field(mut selection, path); return }
+    if kind == "field" {
+        if !field { fail bad_request(path) }
+        select_field(mut selection, path)
+        return
+    }
+    if kind == "collection" {
+        if !collection { fail bad_request(path) }
+    } else {
+        let group = false
+        if s.layout.fields.get_view(path) is .Some(declaration) { group = declaration.group }
+        if collection || !object && !group { fail bad_request(path) }
+    }
+    walk_scope(s, mut selection, path)
+}
+
+priv fn scope_query(s: Session, request: std.json.Value) -> Vec<Selected> fails { SessionIssue } {
+    collect_scope(s, request, false)?
+}
+
+priv fn collect_scope(s: Session, request: std.json.Value, report_offset: bool) -> Vec<Selected> fails { SessionIssue } {
+    let selection = Selection {}
+    let .Object { keys, .. } = request else { fail bad_request("scopes") }
+    if keys.len() == 0 { walk_scope(s, mut selection, "") }
+    else {
+        if keys.len() != 1 { fail bad_request("scopes") }
+        let .Some(list) = request.get_view("scopes") else { fail bad_request("scopes") }
+        let .List { items } = list else { fail bad_request("scopes") }
+        for i in 0..items.len() {
+            try { select_scope(s, mut selection, items.get(i))? }
+            catch {
+                SessionIssue { code, path } => {
+                    if report_offset { fail bad_request("$i") }
+                    fail SessionIssue { code: code.clone(), path: path.clone() }
+                },
+            }
+        }
+    }
+    move selection.entries
+}
+
+priv fn exact_selection(query: std.json.Value) -> Vec<Selected> fails { SessionIssue } {
+    let selection = Selection {}
+    for path in json_strings(query, "paths")? { select_field(mut selection, path) }
+    move selection.entries
+}
+
+// Validate the entire selection before asking the host to run any predicates.
+priv fn validation_paths(live: LiveSession, query: std.json.Value) -> str fails { SessionIssue } {
+    let paths = Vec.new<str>()
+    let entries = Vec.new<Selected>()
+    if query is std.json.Value.List { .. } { entries = exact_selection(query)? }
+    else { entries = collect_scope(live.engine, query, true)? }
+    for entry in entries {
+        if entry.missing_key.is_none() && live.engine.layout.fields.contains(entry.path) && live.engine.is_visible(entry.path) {
+            paths.push(entry.path.clone())
+        }
+    }
+    check_reply(live.engine.layout.reply_limit, "{\"ok\":true,\"paths\":${std.json.encode(paths)}${live_status(live)}}")?
+}

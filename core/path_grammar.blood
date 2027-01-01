@@ -1,0 +1,68 @@
+namespace welltaut
+
+pub enum Segment {
+    Field { name: str }
+    Index { value: u64 }
+    Wildcard
+}
+
+pub fn parse_row_index(token: str) -> Option<u64> {
+    if token.is_empty() || (token.len() > 1 && token.byte(0) == '0') { return .None }
+    let value: u64 = 0
+    for i in 0..token.len() {
+        let ch = token.byte(i)
+        if ch < '0' || ch > '9' { return .None }
+        value = value * 10 + (ch - '0').to_u64()
+        if value > 9007199254740991 { return .None }
+    }
+    .Some(value)
+}
+
+pub fn parse_path(path: str, template: bool) -> Option<Vec<Segment>> {
+    let segments = Vec.new<Segment>()
+    let pos: u64 = 0
+    loop {
+        let start = pos
+        while pos < path.len() && path.byte(pos) != '.' && path.byte(pos) != '[' {
+            if path.byte(pos) == ']' { return .None }
+            pos += 1
+        }
+        let name = path[start..pos].clone()
+        if trim_space(name).is_empty() { return .None }
+        segments.push(Segment.Field { name: move name })
+        let subscripts: u64 = 0
+        let wildcard = false
+        while pos < path.len() && path.byte(pos) == '[' {
+            let first = pos + 1
+            pos = first
+            while pos < path.len() && path.byte(pos) != ']' { pos += 1 }
+            if pos == path.len() || wildcard { return .None }
+            let token = path[first..pos].clone()
+            if token == "*" && template && subscripts == 0 {
+                wildcard = true
+                segments.push(Segment.Wildcard)
+            } else {
+                let .Some(value) = parse_row_index(token) else { return .None }
+                segments.push(Segment.Index { value })
+            }
+            pos += 1
+            subscripts += 1
+        }
+        if pos == path.len() {
+            if !template && subscripts != 0 { return .None }
+            return .Some(move segments)
+        }
+        if path.byte(pos) != '.' || subscripts > 1 { return .None }
+        pos += 1
+    }
+}
+
+test "snapshot fields require complete paths and safe integer row indices" {
+    for path in ["", ".", "items[0]", "items[*].x", "a..x", "a[1][2].x", "a[00].x", "a[9007199254740992].x"] {
+        assert parse_path(path, false).is_none()
+    }
+    assert parse_path("a[9007199254740991].x", false).is_some()
+    assert parse_path("a[*].b[0][1]", true).is_some()
+    assert wildcard_column("a[1].b[0][1]") == "a[*].b[0][1]"
+    assert wildcard_column("a[1].b[01]") == "a[1].b[01]"
+}

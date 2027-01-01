@@ -1,0 +1,239 @@
+namespace welltaut
+
+// A reference is resolved once, in the scope of its owning declaration.
+// A trailing subscript reads a value array. Embedded indices still name rows.
+priv struct RowScope {
+    starts: Vec<u64>
+    ends: Vec<u64>
+    indices: Vec<u64>
+}
+
+priv fn row_scope(owner: str) -> RowScope {
+    let scope = RowScope { starts: [], ends: [], indices: [] }
+    let pos: u64 = 0
+    while pos < owner.len() {
+        if owner.byte(pos) == '[' && pos + 2 < owner.len() && owner.byte(pos + 1) == '*' && owner.byte(pos + 2) == ']' {
+            scope.starts.push(pos)
+            scope.indices.push(0)
+            scope.ends.push(pos + 3)
+            pos += 3
+            continue
+        }
+        let end = row_end(owner, pos)
+        if end == pos { pos += 1; continue }
+        if parse_row_index(owner[pos + 1..end - 1]) is .Some(index) {
+            scope.starts.push(pos)
+            scope.indices.push(index)
+            scope.ends.push(end)
+        }
+        pos = end
+    }
+    scope
+}
+
+priv fn undefined_reference(path: str) -> SessionIssue {
+    SessionIssue { code: "COMPILE_UNDEFINED_IDENTIFIER", path: path.clone() }
+}
+
+priv fn row_index(scope: RowScope, level: u64, name: str) -> Node fails { SessionIssue } {
+    if level >= scope.indices.len() { fail undefined_reference(name) }
+    Node.RowIndex { value: scope.indices[scope.indices.len() - level - 1], item_alias: name == "$$item.index" }
+}
+
+priv fn parent_reference(owner: str, scope: RowScope, name: str) -> Node fails { SessionIssue } {
+    if scope.ends.is_empty() { fail undefined_reference(name) }
+    let dot: u64 = 7
+    while dot < name.len() && name.byte(dot) != '.' { dot += 1 }
+    if dot == name.len() { fail undefined_reference(name) }
+    let level: u64 = 1
+    if dot > 7 {
+        let .Some(n) = parse_row_index(name[7..dot]) else { fail undefined_reference(name) }
+        if n < 2 { fail undefined_reference(name) }
+        level = n
+    }
+    let rest = name[dot + 1..].clone()
+    if rest == "index" { return row_index(scope, level, name)? }
+    if level >= scope.ends.len() { return Node.Identifier { name: move rest } }
+    let prefix = owner[..scope.ends[scope.ends.len() - level - 1]]
+    Node.Identifier { name: "${prefix}.${rest}" }
+}
+
+priv fn relative_reference(owner: str, scope: RowScope, name: str, fields: Set<str>) -> Node fails { SessionIssue } {
+    if name == "$$index" || name == "$$item.index" { return row_index(scope, 0, name)? }
+    if name.starts_with("$$parent") { return parent_reference(owner, scope, name)? }
+    if !scope.ends.is_empty() && !name.starts_with("$$") {
+        let prefix = owner[..scope.ends[scope.ends.len() - 1]]
+        let local = "${prefix}.${name}"
+        if fields.contains(local) { return Node.Identifier { name: move local } }
+        for i in 0..name.len() {
+            if name.byte(i) != '[' { continue }
+            if fields.contains("${prefix}.${name[..i]}") { return Node.Identifier { name: move local } }
+            break
+        }
+    }
+    Node.Identifier { name: name.clone() }
+}
+
+priv fn check_patterns(rule: Expression, owner: str, definitions: Map<str, HostArity>) fails { SessionIssue } {
+    for node in rule.nodes {
+        let Node.Call { name, args } = node else { continue }
+        let matcher = if definitions.get_view(name) is .Some(registered) { registered.matcher } else { name == "MATCH" }
+        if !matcher || args.len() < 2 { continue }
+        let Node.Text { value } = rule.nodes[args[1]] else { continue }
+        try { let _ = compile_pattern(value)? } catch {
+            PatternIssue { reason, offset } => {
+                let details = std.json.object()
+                details.push("path", string_value(owner))
+                details.push("reason", string_value(reason))
+                details.push("offset", integer_value(offset))
+                fail SessionIssue {
+                    code: "COMPILE_INVALID_SYNTAX", path: owner.clone(), reason: reason.clone()
+                    message: "Invalid MATCH pattern ($reason) at $owner", details: details.finish()
+                }
+            },
+        }
+    }
+}
+
+priv fn resolves(fields: Set<str>, path: str) -> bool {
+    fields.contains(path) || path.contains("[") && fields.contains(wildcard_column(path))
+}
+
+priv fn position_issue(owner: str, name: str, collision: bool) -> SessionIssue {
+    let reason = if collision { "positionCollision" } else { "positionScope" }
+    let message = if collision {
+        "Position binding \"$name\" at \"$owner\" would shadow an existing field."
+    } else { "Position binding \"$name\" is out of scope at \"$owner\"." }
+    SessionIssue { code: "COMPILE_INVALID_METADATA", path: owner.clone(), reason, message: move message }
+}
+
+priv fn position_binding(owner: str, scope: RowScope, name: str, fields: Set<str>, layout: Layout) -> Option<Node> fails { SessionIssue } {
+    let level: u64 = 0
+    if name == "$$item.position" { fail position_issue(owner, name, false) }
+    if name != "$$position" {
+        if !name.starts_with("$$parent") || !name.ends_with(".position") { return .None }
+        let suffix = name[7..name.len() - 9]
+        level = 1
+        if !suffix.is_empty() {
+            for i in 0..suffix.len() { if !digit(suffix.byte(i)) { return .None } }
+            let .Some(n) = parse_row_index(suffix) else { fail position_issue(owner, name, false) }
+            if n < 2 { fail position_issue(owner, name, false) }
+            level = n
+        }
+    }
+    if level >= scope.ends.len() { fail position_issue(owner, name, false) }
+    let row = scope.ends.len() - 1 - level
+    let parent = owner[..scope.ends[row]]
+    let shadow = if level == 0 { "$$position" } else { "${parent}.position" }
+    if resolves(fields, shadow) { fail position_issue(owner, name, true) }
+    if shadow.contains("[*]") {
+        for path in layout.position_fields {
+            if matches_wildcard(shadow, path) { fail position_issue(owner, name, true) }
+        }
+    }
+    let path = owner[..scope.starts[row]]
+    let .Some(rank) = row_position(layout.rows, path, scope.indices[row]) else {
+        let alias = if level == 0 { name.clone() } else { name[..name.len() - 9].clone() }
+        return .Some(Node.MissingPosition { alias: move alias })
+    }
+    .Some(Node.Position { row: parent.clone(), value: rank })
+}
+
+priv fn bind_rule(owner: str, mut rule: Expression, fields: Set<str>, layout: Layout) -> Vec<str> fails { SessionIssue } {
+    bind_expression(owner, mut rule, fields, layout, false)?
+}
+
+priv fn bind_rule_declared(owner: str, mut rule: Expression, declared: Map<str, Declaration>, layout: Layout) -> Vec<str> fails { SessionIssue } {
+    if !layout.positions && !owner.contains("[") {
+        if bind_simple_root(mut rule, Set.new(), declared, false) is .Some(deps) { return deps }
+    }
+    let names = Set.new<str>()
+    for name in declared.keys_view() { let _ = names.insert(name.clone()) }
+    bind_references(owner, mut rule, names, layout, false)?
+}
+
+priv fn bind_simple_root(mut rule: Expression, fields: Set<str>, declared: Map<str, Declaration>, has_names: bool) -> Option<Vec<str>> {
+    for node in rule.nodes {
+        if node is Node.Identifier { name } {
+            let found = if has_names { fields.contains(name) } else { declared.contains(name) }
+            if name.starts_with("$$") || !found { return .None }
+        } else if node is Node.Member || node is Node.Index || node is Node.Wildcard { return .None }
+    }
+    let deps = Vec.new<str>()
+    for i in 0..rule.nodes.len() {
+        if rule.nodes[i] is Node.Identifier { name } {
+            deps.push(name.clone())
+            rule.nodes[i] = Node.Bound { name: name.clone(), path: name.clone() }
+        }
+    }
+    .Some(move deps)
+}
+
+priv fn binds_value(owner: str, scope: RowScope, fields: Set<str>) -> bool {
+    if !scope.ends.is_empty() {
+        let sibling = "${owner[..scope.ends[scope.ends.len() - 1]]}.value"
+        if fields.contains(sibling) { return owner == sibling }
+    }
+    owner == "value" || !fields.contains("value")
+}
+
+priv fn bind_expression(owner: str, mut rule: Expression, fields: Set<str>, layout: Layout, validation: bool) -> Vec<str> fails { SessionIssue } {
+    // A root formula containing only plain field references needs no
+    // access tree or row scope. Preserve the node order and repeated reads.
+    if !validation && !layout.positions && !owner.contains("[") {
+        if bind_simple_root(mut rule, fields, Map.new(), true) is .Some(deps) { return deps }
+    }
+    bind_references(owner, mut rule, fields, layout, validation)?
+}
+
+priv fn bind_references(owner: str, mut rule: Expression, fields: Set<str>, layout: Layout, validation: bool) -> Vec<str> fails { SessionIssue } {
+    let scope = row_scope(owner)
+    let named = validation && rule.nodes[rule.root] is Node.Identifier { .. }
+    let dependencies = Vec.new<str>()
+    for root in reference_roots(rule) {
+        let id = root
+        while rule.nodes[id] is Node.Index { base, .. } { id = base }
+        let .Some(name) = reference_path(rule, id) else { continue }
+        if layout.positions {
+            if position_binding(owner, scope, name, fields, layout)? is .Some(value) {
+                rule.nodes[id] = move value
+                continue
+            }
+        }
+        // Iterator bodies get a fresh item scope. A numeric access on $item
+        // is an indexed dependency, unlike a member of that scope.
+        if name == "$$item" || name.starts_with("$$item.") && name != "$$item.index" {
+            if name == "$$item" && root != id { fail undefined_reference(name) }
+            continue
+        }
+        let node = if validation && name == "value" && binds_value(owner, scope, fields) {
+            Node.Identifier { name: owner.clone() }
+        } else { relative_reference(owner, scope, name, fields)? }
+        if node is Node.Identifier { name: path } {
+            if !named && !layout.unresolved && !resolves(fields, path) { fail undefined_reference(path) }
+            if layout.unresolved && !resolves(fields, path) && !path.contains("[*]") {
+                // A late declaration can bind an implicit row sibling or
+                // fall back to a root name. Watch the owner until it binds.
+                let pending = if path == name && !scope.ends.is_empty() && !name.contains("[") && !name.starts_with("$$") {
+                    "${owner[..scope.ends[scope.ends.len() - 1]]}.${name}"
+                } else { path.clone() }
+                dependencies.push(pending.clone())
+                for i in 0..pending.len() {
+                    if pending.byte(i) == '[' {
+                        dependencies.push(pending[..i].clone())
+                        break
+                    }
+                }
+                rule.nodes[id] = Node.Bound { path: move pending, name: move name }
+                continue
+            }
+            if root != id && !path.contains("[*]") {
+                let .Some(full) = reference_path(rule, root) else { fail undefined_reference(name) }
+                dependencies.push("${path}${full[name.len()..]}")
+            }
+            dependencies.push(path.clone())
+            rule.nodes[id] = Node.Bound { path: path.clone(), name: move name }
+        } else { rule.nodes[id] = move node }
+    }
+    dependencies
+}

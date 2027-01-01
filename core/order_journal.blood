@@ -1,0 +1,112 @@
+namespace welltaut
+
+// A move only changes the predecessor of the moved node, its former
+// successor and the node at the insertion point. Recording the first link
+// for each of these detects an inverse permutation without listing rows.
+priv struct OrderJournal {
+    steps: Vec<OrderStep> = []
+    links: Map<str, Map<u64, u64>> = Map.new()
+}
+
+priv fn remember_link(mut links: Map<u64, u64>, order: RowOrder, rank: u64) {
+    let id = at_rank(order, rank)
+    if id == 0 || links.contains(id) { return }
+    links.insert(id, if rank == 0 { 0 } else { at_rank(order, rank - 1) })
+}
+
+priv fn remember_move(mut log: OrderJournal, rows: Rows, step: OrderStep) {
+    let .Some(group) = rows.roots.get_view(step.path) else { assert false; return }
+    let i = log.links.ensure(step.path.clone(), Map.new())
+    log.links.with_value_mut(i) { mut links =>
+        remember_link(mut links, group.order, step.from)
+        remember_link(mut links, group.order, step.from + 1)
+        remember_link(mut links, group.order, if step.from < step.to { step.to + 1 } else { step.to })
+    }
+}
+
+priv fn order_changed(order: RowOrder, links: Map<u64, u64>) -> bool {
+    for i in 0..links.len() {
+        let .Some(rank) = order_rank(order, links.keys_view()[i] - 1) else { return true }
+        let prior = if rank == 0 { 0 } else { at_rank(order, rank - 1) }
+        if prior != links.values_view()[i] { return true }
+    }
+    false
+}
+
+priv fn changed_orders(rows: Rows, log: OrderJournal) -> Vec<str> {
+    let indices = Vec.new<u64>()
+    for i in 0..log.links.len() {
+        let path = log.links.keys_view()[i]
+        let .Some(index) = rows.roots.index_of_opt(path) else { continue }
+        if order_changed(rows.roots.values_view()[index].order, log.links.values_view()[i]) {
+            indices.push(index)
+        }
+    }
+    indices.sort()
+    let result = Vec.new<str>()
+    for index in indices { result.push(rows.roots.keys_view()[index].clone()) }
+    result
+}
+
+priv fn replay_moves(mut rows: Rows, steps: [OrderStep], forward: bool) {
+    for i in 0..steps.len() {
+        let index = if forward { i } else { steps.len() - i - 1 }
+        apply_move(mut rows, steps[index], forward)
+    }
+}
+
+priv fn only_moves(v: std.json.Value) -> bool {
+    let .List { items } = v else { return false }
+    for i in 0..items.len() {
+        let .Some(kind) = items.get(i).get_view("type") else { return false }
+        if kind.as_str() != .Some("MOVE_ITEM") { return false }
+    }
+    items.len() > 0
+}
+
+priv fn revert_moves(mut engine: Session, steps: [OrderStep]) fails { SessionIssue } {
+    replay_moves(mut engine.layout.rows, steps, false)
+    let _ = update_positions(mut engine, steps)
+    engine.rollback()?
+}
+
+priv fn move_commands(mut live: LiveSession, v: std.json.Value, preview: bool) -> str fails { SessionIssue } {
+    let .List { items } = v else { fail bad_request("batch") }
+    let log = OrderJournal {}
+    live.engine.begin()
+    try {
+        for i in 0..items.len() {
+            let Mutation.Move { path, key, position } = decode_mutation(items.get(i))? else { fail bad_request("move") }
+            require_collection(live.engine.layout, path)?
+            let step = plan_move(live.engine.layout.rows, path, key, position)?
+            if step.from == step.to { continue }
+            remember_move(mut log, live.engine.layout.rows, step)
+            apply_move(mut live.engine.layout.rows, step, true)
+            log.steps.push(move step)
+        }
+        let paths = changed_orders(live.engine.layout.rows, log)
+        let commit = !preview && !paths.is_empty()
+        let status = if commit { committed_status(live) } else { live_status(live) }
+        let effects = update_positions(mut live.engine, log.steps)
+        let shifted = declaration_order(live.engine.layout, effects.calculations)
+        schedule_positions(mut live.engine, shifted)?
+        let change = delta(mut live.engine)?
+        let predicates = declaration_order(live.engine.layout, effects.predicates)
+        let changes = StructuralChanges { order: paths.clone(), predicates: predicates.clone() }
+        let reply = render_edit(live.engine, change, true, move changes, move status)?
+        if commit {
+            finish_commit(mut live.engine, change)
+            record_history(mut live, HistoryEntry.Moves {
+                steps: move log.steps, paths: move paths, predicates: move predicates, change: move change
+            })
+        } else {
+            revert_moves(mut live.engine, log.steps)?
+        }
+        reply
+    } catch {
+        error => {
+            revert_moves(mut live.engine, log.steps)?
+            fail error
+        },
+    }
+}

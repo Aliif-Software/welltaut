@@ -1,0 +1,63 @@
+namespace welltaut
+
+// Capture only operands that actually failed. Neither graph reachability
+// nor a second evaluation can identify which lazy branch was taken.
+priv fn mark_operand(mut issue: EvalIssue, node: Node) {
+    let Node.Bound { path, .. } = node else { return }
+    if !issue.operands.contains(path) { issue.operands.push(path.clone()) }
+}
+
+priv fn numeric_operand(value: Value) -> bool {
+    value is Value.Number { .. } || value is Value.Exact { .. }
+}
+
+priv fn binary_failure(move issue: EvalIssue, expr: Expression, op: str, left: u64, right: u64, a: Value, b: Value) -> EvalIssue {
+    if issue.code == "EVAL_NULL_OPERAND" {
+        if a is Value.Null { mark_operand(mut issue, expr.nodes[left]) }
+        if b is Value.Null { mark_operand(mut issue, expr.nodes[right]) }
+    } else if issue.code == "EVAL_DIVISION_BY_ZERO" {
+        mark_operand(mut issue, expr.nodes[right])
+    } else if issue.code == "EVAL_TYPE_MISMATCH" {
+        let compare = op == "==" || op == "!="
+        if !compare || a is Value.Exact { .. } || b is Value.Exact { .. } {
+            if !numeric_operand(a) { mark_operand(mut issue, expr.nodes[left]) }
+            if !numeric_operand(b) { mark_operand(mut issue, expr.nodes[right]) }
+        }
+    }
+    issue
+}
+
+priv fn call_failure(move issue: EvalIssue, expr: Expression, name: str, args: [u64]) -> EvalIssue {
+    if issue.code == "EVAL_DIVISION_BY_ZERO" {
+        // A negative power divides by its base. MOD divides by its second operand.
+        if name == "POWER" { mark_operand(mut issue, expr.nodes[args[0]]) }
+        if name == "MOD" { mark_operand(mut issue, expr.nodes[args[1]]) }
+    }
+    issue
+}
+
+// An upstream error already carries its proven operands. A report shares
+// the traversal allowance across all requested fields and counts each
+// visited path once, even when many consumers fail from the same source.
+priv fn cause_paths(mut visited: Set<str>, s: Session, problem: EvalIssue) -> Vec<str> {
+    if problem.chain.len() > 32 { return [] }
+    let inputs = problem.operands.clone()
+    if problem.code == "EVAL_UNDEFINED_RUNTIME_VALUE" && problem.chain.len() > 1 {
+        inputs.push(problem.chain[0].clone())
+    }
+    if inputs.is_empty() || inputs.len() > 8 { return [] }
+    for path in problem.chain {
+        if !visited.contains(path) && visited.len() >= 512 { return [] }
+        let _ = visited.insert(path.clone())
+    }
+    let result = Vec.new<str>()
+    for path in inputs {
+        let .Some(field) = s.layout.fields.get_view(path) else { continue }
+        if field.rule.is_some() || field.group || field.template.is_some() { continue }
+        if !visited.contains(path) && visited.len() >= 512 { return [] }
+        let _ = visited.insert(path.clone())
+        result.push(path.clone())
+    }
+    sort_by_name(mut result)
+    result
+}

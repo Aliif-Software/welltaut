@@ -1,0 +1,258 @@
+namespace welltaut
+
+// Save the first overwritten cell in each frame. Nested commits merge the
+// journal upward without publishing provisional validation or notifications.
+priv struct Savepoint {
+    patterns: PatternStats
+    before: Map<str, Cell>
+    visibility_before: Map<str, Visibility>
+    dirty_before: Set<str>
+    conditional_before: Set<str>
+}
+
+pub struct Edit {
+    path: str
+    value: Value
+}
+
+pub struct Delta {
+    before: Map<str, Cell>
+    after: Map<str, Cell>
+    added_containers: Vec<str> = []
+    visibility_before: Map<str, Visibility>
+    visibility_after: Map<str, Visibility>
+}
+
+priv fn empty_delta() -> Delta {
+    Delta { before: Map.new(), after: Map.new(), visibility_before: Map.new(), visibility_after: Map.new() }
+}
+
+pub fn Session.begin(mut s: Session) {
+    s.frames.push(Savepoint { patterns: s.patterns.stats, before: Map.new(), visibility_before: Map.new(), dirty_before: s.dirty.clone(), conditional_before: s.conditional.clone() })
+}
+
+priv fn no_transaction() -> SessionIssue {
+    SessionIssue { code: "WT_NO_ACTIVE_TRANSACTION", path: "" }
+}
+
+priv fn same_cell(a: Cell, b: Cell) -> bool {
+    match a {
+        Cell.Missing => b is Cell.Missing,
+        Cell.Column { .. } => false,
+        Cell.Failed { issue } => {
+            let Cell.Failed { issue: other } = b else { return false }
+            same_issue(issue, other)
+        },
+        Cell.Ready { value } => {
+            let Cell.Ready { value: other } = b else { return false }
+            same_value(value, other)
+        },
+    }
+}
+
+priv fn write_cell(mut s: Session, path: str, move next: Cell) {
+    if !s.frames.is_empty() {
+        let top = s.frames.len() - 1
+        if !s.frames[top].before.contains(path) {
+            if s.cells.lookup(path) is .Some(old) {
+                s.frames[top].before.insert(path.clone(), move old)
+            }
+        }
+    }
+    s.cells.insert(path.clone(), move next)
+}
+
+pub fn Session.stage(mut s: Session, path: str, move value: Value) fails { SessionIssue } {
+    if s.frames.is_empty() { fail no_transaction() }
+    let input = prepare_write(s, path, move value)?
+    stage_input(mut s, path, move input)
+}
+
+priv fn prepare_write(s: Session, path: str, move value: Value) -> Value fails { SessionIssue } {
+    if !s.graph.has_path(path) { fail SessionIssue { code: "WT_INVALID_COMMAND", path: path.clone() } }
+    let decimal = false
+    if s.layout.fields.get_view(path) is .Some(field) {
+        if field.group || field.template.is_some() { fail bad_request(path) }
+        decimal = decimal_input(s.layout, field)
+    }
+    if s.rules.contains(path) { fail SessionIssue { code: "WT_READONLY_COMPUTED_FIELD", path: path.clone() } }
+    normalize_input(path, move value, decimal, s.layout.decimal, "WT_INVALID_COMMAND")?
+}
+
+priv fn stage_input(mut s: Session, path: str, move normalized: Value) {
+    let next = Cell.Ready { value: move normalized }
+    if s.cells.get_view(path) is .Some(old) {
+        if same_cell(old, next) {
+            if s.trace.enabled { s.trace.skipped += 1 }
+            return
+        }
+    }
+    if !s.visibility.current.is_empty() { journal_visibility(mut s, path) }
+    write_cell(mut s, path, move next)
+    dirty_dependents(mut s, path)
+}
+
+priv fn dirty_dependents(mut s: Session, path: str) {
+    if s.trace.enabled { s.trace.dependency_reads.push(path.clone()) }
+    let stack = s.graph.consumers(path)
+    while stack.try_pop() is .Some(dep) {
+        if s.dirty.insert(dep.clone()) || s.conditional.remove(dep) {
+            if s.trace.enabled { s.trace.dependency_reads.push(dep.clone()) }
+            if s.graph.expanded.edges.is_empty() {
+                if s.graph.direct.edges.get_view(dep) is .Some(children) {
+                    for child in children.keys_view() { stack.push(child.clone()) }
+                }
+            } else {
+                for child in s.graph.consumers(dep) { stack.push(child.clone()) }
+            }
+        }
+    }
+}
+
+pub fn Session.read_staged(mut s: Session, path: str) -> Value fails { EvalIssue, SessionIssue } {
+    if s.frames.is_empty() { fail no_transaction() }
+    flush_path(mut s, path)?
+    observed_value(s, s.cells, path)?
+}
+
+priv fn flush_path(mut s: Session, path: str) fails { SessionIssue } {
+    if s.dirty.contains(path) {
+        let .Some(plan) = s.graph.targeted_plan(path, s.dirty) else {
+            fail SessionIssue { code: "COMPILE_CYCLE_DETECTED", path: path.clone() }
+        }
+        recompute(mut s, plan, true)?
+    }
+}
+
+pub fn Session.rollback(mut s: Session) fails { SessionIssue } {
+    let .Some(frame) = s.frames.try_pop() else { fail no_transaction() }
+    for i in 0..frame.before.len() {
+        s.cells.insert(frame.before.keys_view()[i].clone(), frame.before.values_view()[i].clone())
+    }
+    restore_patterns(mut s.patterns, frame.patterns)
+    restore_visibility(mut s.visibility, frame.visibility_before)
+    s.dirty = move frame.dirty_before
+    s.conditional = move frame.conditional_before
+}
+
+// The dirty set already contains unique paths in discovery order. For
+// independent sinks or a single chain that order is exactly the Kahn plan.
+priv fn ordered_dirty(g: Graph, paths: [str]) -> bool {
+    if !g.expanded.edges.is_empty() { return false }
+    let chain = g.direct.edges.contains(paths[0])
+    for i in 0..paths.len() {
+        if g.direct.edges.get_view(paths[i]) is .Some(children) {
+            if !chain || i + 1 == paths.len() || children.len() != 1 || children.keys_view()[0] != paths[i + 1] { return false }
+        } else if chain && i + 1 < paths.len() { return false }
+    }
+    true
+}
+
+priv fn flush_dirty(mut s: Session) fails { SessionIssue } {
+    if !s.dirty.is_empty() {
+        if ordered_dirty(s.graph, s.dirty.items_view()) {
+            let plan = s.dirty.items_view().to_vec()
+            recompute(mut s, plan, true)?
+            return
+        }
+        let .Some(plan) = s.graph.plan(s.dirty.items_view()) else {
+            fail SessionIssue { code: "COMPILE_CYCLE_DETECTED", path: "" }
+        }
+        recompute(mut s, plan, true)?
+    }
+}
+
+priv fn delta(mut s: Session) -> Delta fails { SessionIssue } {
+    let paths = Vec.new<str>()
+    collect_delta(mut s, true, mut paths)?
+}
+
+// A final reply without replay or history can read cells directly from the
+// session. Keep the savepoint intact until the reply passes its size check.
+priv fn collect_delta(mut s: Session, capture: bool, mut paths: Vec<str>) -> Delta fails { SessionIssue } {
+    flush_dirty(mut s)?
+    reset_hidden(mut s)?
+    let result = empty_delta()
+    let parents = Set.new<str>()
+    let top = s.frames.len() - 1
+    for i in 0..s.frames[top].before.len() {
+        let path = s.frames[top].before.keys_view()[i]
+        let original = s.frames[top].before.values_view()[i]
+        let .Some(current) = s.cells.get_view(path) else { continue }
+        if same_cell(original, current) { continue }
+        if original is Cell.Missing && !s.rules.contains(path) { include_parents(mut parents, path) }
+        if capture {
+            result.before.insert(path.clone(), original.clone())
+            result.after.insert(path.clone(), current.to_owned())
+        } else { paths.push(path.clone()) }
+    }
+    let saved = s.frames[top].visibility_before
+    for i in 0..saved.len() {
+        let name = saved.keys_view()[i]
+        let .Some(next) = s.visibility.current.get_view(name) else { continue }
+        if same_visibility(saved.values_view()[i], next) { continue }
+        result.visibility_before.insert(name.clone(), saved.values_view()[i].clone())
+        result.visibility_after.insert(name.clone(), next.to_owned())
+    }
+    for name in parents.items_view() {
+        if !s.layout.present.contains(name) { result.added_containers.push(name.clone()) }
+    }
+    result
+}
+
+pub fn Session.commit(mut s: Session) -> Delta fails { SessionIssue } {
+    if s.frames.is_empty() { fail no_transaction() }
+    if s.frames.len() > 1 {
+        let .Some(child) = s.frames.try_pop() else { fail no_transaction() }
+        let top = s.frames.len() - 1
+        for i in 0..child.before.len() {
+            let path = child.before.keys_view()[i].clone()
+            if !s.frames[top].before.contains(path) {
+                s.frames[top].before.insert(move path, child.before.values_view()[i].clone())
+            }
+        }
+        for i in 0..child.visibility_before.len() {
+            let path = child.visibility_before.keys_view()[i]
+            if !s.frames[top].visibility_before.contains(path) {
+                s.frames[top].visibility_before.insert(path.clone(), child.visibility_before.values_view()[i].clone())
+            }
+        }
+        return empty_delta()
+    }
+    let changes = delta(mut s)?
+    finish_commit(mut s, changes)
+    changes
+}
+
+priv fn finish_commit(mut s: Session, changes: Delta) {
+    finish_paths(mut s, changes, changes.after.keys_view())
+}
+
+priv fn finish_paths(mut s: Session, changes: Delta, paths: [str]) {
+    let _ = s.frames.try_pop()
+    reserve_pattern_slot(mut s.patterns)
+    for path in changes.added_containers { let _ = s.layout.present.insert(path.clone()) }
+    invalidate_validation(mut s, paths)
+    invalidate_validation(mut s, changes.visibility_after.keys_view())
+}
+
+pub fn Session.batch(mut s: Session, edits: [Edit], preview: bool) -> Delta fails { SessionIssue } {
+    if preview && !s.frames.is_empty() {
+        fail SessionIssue { code: "WT_TRANSACTION_ALREADY_ACTIVE", path: "" }
+    }
+    s.begin()
+    try {
+        for edit in edits { s.stage(edit.path, edit.value.clone())? }
+        if preview {
+            let changes = delta(mut s)?
+            s.rollback()?
+            return changes
+        }
+        s.commit()?
+    } catch {
+        SessionIssue { code, path, calls } => {
+            s.rollback()?
+            fail SessionIssue { code: code.clone(), path: path.clone(), calls: calls.clone() }
+        },
+    }
+}

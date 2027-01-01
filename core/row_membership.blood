@@ -1,0 +1,69 @@
+namespace welltaut
+
+// Collections can be used as ordered identities with no item declarations.
+// If an edit cannot affect a cell, only that identity belongs in history.
+priv struct RowMembership {
+    path: str
+    slot: u64
+    key: str
+    position: u64
+    append: bool
+}
+
+priv fn membership_only(s: Session, path: str) -> bool {
+    // A key-list expression can see a new row without reading any field.
+    if path.contains("[") || s.cells.contains("${path}[*]") { return false }
+    let .Some(field) = s.layout.fields.get_view(path) else { return false }
+    let .Some(id) = field.template else { return false }
+    s.layout.templates[id].is_empty() && s.layout.present.contains(path)
+}
+
+priv fn row_removal(s: Session, path: str, slot: u64) -> Option<RowMembership> {
+    if !membership_only(s, path) { return .None }
+    let prefix = "${path}[${slot}]"
+    if s.shape.children.contains(prefix) || s.layout.fields.contains(prefix) ||
+        s.layout.rows.descendants.members.contains(prefix) || s.layout.present.contains(prefix) { return .None }
+    let .Some(group) = s.layout.rows.roots.get_view(path) else { return .None }
+    let .Some(key) = group.keys.lookup(slot) else { return .None }
+    let .Some(position) = order_rank(group.order, slot) else { return .None }
+    .Some(RowMembership { path: path.clone(), slot, key: move key, position, append: false })
+}
+
+priv fn membership_edit(s: Session, operation: Mutation) -> Option<RowMembership> fails { SessionIssue } {
+    match operation {
+        Mutation.Append { path, overrides } => {
+            if !overrides.is_empty() || !membership_only(s, path) { return .None }
+            let .Some(group) = s.layout.rows.roots.get_view(path) else { return .None }
+            let key = next_row_key(s.layout.rows, path)?
+            .Some(RowMembership {
+                path: path.clone(), slot: group.next, key: move key, position: group.keys.len(), append: true
+            })
+        },
+        Mutation.Remove { path, index } => row_removal(s, path, index),
+        _ => .None,
+    }
+}
+
+priv fn apply_membership(mut rows: Rows, row: RowMembership, forward: bool) fails { SessionIssue } {
+    if row.append == forward {
+        register_row(mut rows, row.path, row.slot, row.key)?
+        if !row.append { let _ = move_row(mut rows, row.path, row.key, row.position)? }
+    } else {
+        if !remove_row(mut rows, row.path, row.slot) { fail bad_request(row.path) }
+    }
+}
+
+priv fn render_membership(s: Session, path: str, move status: str) -> str fails { SessionIssue } {
+    let changes = StructuralChanges { order: [path.clone()], membership: [path.clone()] }
+    render_changes(s, changes, move status)?
+}
+
+priv fn change_membership(mut live: LiveSession, operation: Mutation) -> Option<str> fails { SessionIssue } {
+    let .Some(row) = membership_edit(live.engine, operation)? else { return .None }
+    let status = committed_status(live)
+    let reply = render_membership(live.engine, row.path, move status)?
+    apply_membership(mut live.engine.layout.rows, row, true)?
+    if row.append { live.engine.layout.rows.sequence += 1 }
+    record_history(mut live, HistoryEntry.Membership { entry: move row })
+    .Some(move reply)
+}

@@ -6,6 +6,9 @@ WellTaut evaluates rules for named fields and collections. A schema can define c
 collection totals, visibility and validation. When a field changes, the engine re-evaluates
 affected rules. Core runs in browsers, Node.js and edge workers without runtime dependencies.
 
+For the two WellTaut implementations, see the [Blood and TypeScript benchmarks](BLOOD-BENCHMARKS.md).
+They use the same workloads and include the cost of calling WebAssembly from JavaScript.
+
 ## Calculation and decision engines
 
 | Tool | Model | When it fits |

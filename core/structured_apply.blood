@@ -1,0 +1,188 @@
+namespace welltaut
+
+// Filtering the retired regions once avoids a scan of every declaration for
+// every removed row. Preserve row-key sequence and unaffected presentation.
+priv fn retire_regions(mut draft: Draft, plan: RecordPlan) {
+    if plan.retirements.is_empty() { return }
+    let fields = std.mem.replace(mut draft.layout.fields, Map.new())
+    for i in 0..fields.len() {
+        let path = fields.keys_view()[i]
+        if in_replacement(plan, path) {
+            let _ = draft.inputs.remove(path)
+            let _ = draft.retired_fields.insert(path.clone())
+        } else { draft.layout.fields.insert(path.clone(), fields.values_view()[i].clone()) }
+    }
+    for path in draft.layout.present.items_view().to_vec() {
+        if in_replacement(plan, path) { let _ = draft.layout.present.remove(path) }
+    }
+    let rows = new_rows()
+    rows.sequence = draft.layout.rows.sequence
+    rows.limits = draft.layout.rows.limits
+    for i in 0..draft.layout.rows.roots.len() {
+        let path = draft.layout.rows.roots.keys_view()[i]
+        if in_replacement(plan, path) { continue }
+        if plan.regions.contains(path) { let _ = ensure_collection(mut rows, path) }
+        else {
+            let group = draft.layout.rows.roots.values_view()[i]
+            rows.count += group.keys.len()
+            add_member(mut rows.descendants, path)
+            rows.roots.insert(path.clone(), group.clone())
+        }
+    }
+    draft.layout.rows = move rows
+}
+
+priv fn set_record_presence(mut layout: Layout, path: str, present: bool) {
+    if present { let _ = layout.present.insert(path.clone()) }
+    else { let _ = layout.present.remove(path) }
+}
+
+priv fn apply_record_step(mut draft: Draft, step: RecordStep) fails { SessionIssue } {
+    match step {
+        .Presence { path, present } => set_record_presence(mut draft.layout, path, present),
+        .Write { path, value } => { draft.inputs.insert(path.clone(), value.clone()) },
+        .Delete { path } => { let _ = draft.inputs.remove(path) },
+        .Append { path } => { let _ = append_row(mut draft, path, false, Map.new())? },
+        .Retire { path, index } => remove_item(mut draft, path, index)?,
+    }
+}
+
+// Once the shape and all values are checked, pure field writes can use
+// the session journal. A changed container or deletion is still structural.
+priv fn record_edits(s: Session, plan: RecordPlan) -> Option<Vec<Edit>> fails { SessionIssue } {
+    if !plan.regions.is_empty() || !plan.retirements.is_empty() { return .None }
+    let edits = Vec.new<Edit>()
+    for step in plan.steps {
+        if step is RecordStep.Presence { path, present } {
+            if s.layout.present.contains(path) != present { return .None }
+            continue
+        }
+        let RecordStep.Write { path, value } = step else { return .None }
+        edits.push(Edit { path: path.clone(), value: input_from_cell(value, path)? })
+    }
+    .Some(move edits)
+}
+
+priv fn apply_record_plan(s: Session, plan: RecordPlan, staged: bool) -> Session fails { SessionIssue } {
+    let draft = current_draft(s)
+    retire_regions(mut draft, plan)
+    for step in plan.steps { apply_record_step(mut draft, step)? }
+    let candidate = compile_replacement(move draft, s, staged)?
+    // Generated rows derive from templates that passed the same shape check.
+    candidate.record_shapes = s.record_shapes.clone()
+    candidate
+}
+
+priv fn record_conflict(path: str) -> SessionIssue {
+    let at = Location {}
+    if parse_path(path, true) is .Some(parts) {
+        for part in parts {
+            if part is Segment.Field { name } { at = property_at(at, name) }
+            if part is Segment.Index { value } { at = element_at(at, value, .Some(value)) }
+        }
+    }
+    at.path = path.clone()
+    document_error("importStructuredData", at, "targetChanged")
+}
+
+// Planned steps are consumed by the core itself. Only commands issued by
+// plugins pass through this guard, including edits in nested savepoints.
+priv fn check_derived_edit(plan: RecordPlan, command: Mutation) fails { SessionIssue } {
+    let path = match command {
+        Mutation.Write { edit } => edit.path.clone(),
+        Mutation.Delete { path } | Mutation.Reset { path, .. } | Mutation.Patch { path, .. } |
+        Mutation.Append { path, .. } | Mutation.Remove { path, .. } | Mutation.RemoveKey { path, .. } |
+        Mutation.Move { path, .. } => path.clone(),
+    }
+    let targeted = plan.targets.contains(path) || in_replacement(plan, path)
+    if command is Mutation.Write { .. } || command is Mutation.Delete { .. } || command is Mutation.Reset { .. } {
+        if plan.supplied.contains(path) { fail record_conflict(path) }
+        if !(command is Mutation.Delete { .. }) && plan.absent.contains(path) { fail record_conflict(path) }
+        if command is Mutation.Reset { subtree, .. } {
+            if subtree && targeted { fail record_conflict(path) }
+        }
+    } else if plan.replace || targeted { fail record_conflict(path) }
+}
+
+priv fn verify_record_plan(s: Session, plan: RecordPlan) fails { SessionIssue } {
+    try { let _ = check_record_shape(s.layout, "importStructuredData")? } catch {
+        issue => fail record_conflict(issue.path),
+    }
+    for i in 0..plan.regions.len() {
+        let path = plan.regions.keys_view()[i]
+        let .Some(rows) = s.layout.rows.roots.get_view(path) else { fail record_conflict(path) }
+        if rows.keys.len() != plan.regions.values_view()[i].count { fail record_conflict(path) }
+        let order = ordered_slots(rows.order)
+        for slot in 0..order.len() {
+            if order[slot] != slot { fail record_conflict(path) }
+        }
+    }
+    for step in plan.steps {
+        if step is RecordStep.Presence { path, present } {
+            if s.layout.present.contains(path) != present { fail record_conflict(path) }
+        }
+    }
+}
+
+priv fn record_action(step: RecordStep) -> std.json.Value fails { SessionIssue } {
+    let action = std.json.object()
+    let kind = match step {
+        RecordStep.Presence { .. } => return std.json.Value.Null,
+        RecordStep.Write { path, value } => {
+            action.push("path", std.json.Value.Str { value: path.clone() })
+            let payload = try { encode_result(value)? } catch { EvalIssue { .. } => fail bad_request(path) }
+            action.push("payload", payload)
+            "SET_VALUE"
+        },
+        RecordStep.Append { path } => {
+            action.push("path", std.json.Value.Str { value: path.clone() })
+            "APPEND_ITEM"
+        },
+        RecordStep.Delete { path } => {
+            action.push("path", std.json.Value.Str { value: path.clone() })
+            "DELETE"
+        },
+        RecordStep.Retire { path, index } => {
+            action.push("path", std.json.Value.Str { value: path.clone() })
+            action.push("index", std.json.Value.from_f64(index.to_f64()))
+            "REMOVE_ITEM"
+        },
+    }
+    action.push("type", std.json.Value.Str { value: kind.clone() })
+    action.finish()
+}
+
+// Expose each command to plugins immediately. A read or a derived command
+// that needs bindings consolidates the draft before observing it.
+priv fn stage_record_step(mut stage: Stage, step: RecordStep) fails { SessionIssue } {
+    let pending = std.mem.replace(mut stage.pending_rows, .None)
+    let draft = if pending is .Some(existing) { move existing } else { current_draft(stage.state) }
+    let fields = draft.layout.fields.len()
+    let present = draft.layout.present.len()
+    apply_record_step(mut draft, step)?
+    extend_contents(mut draft, fields, present)
+    stage.append_only = false
+    stage.pending_rows = .Some(move draft)
+}
+
+priv fn advance_record_plan(mut live: LiveSession, index: u64, query: std.json.Value) -> str fails { SessionIssue } {
+    if !(query is std.json.Value.Null) { fail bad_request("structuredNext") }
+    loop {
+        let .Some(plan) = live.stages[index].plan else { fail bad_request("structuredNext") }
+        let cursor = live.stages[index].cursor
+        let retired = plan.retirements.len()
+        if cursor == retired + plan.steps.len() {
+            bind_pending_rows(mut live.stages[index])?
+            let .Some(completed) = live.stages[index].plan else { fail bad_request("structuredNext") }
+            verify_record_plan(live.stages[index].state, completed)?
+            live.stages[index].plan = .None
+            return "{\"ok\":true,\"action\":null${live_status(live)}}"
+        }
+        let step = if cursor < retired { plan.retirements[cursor].clone() } else { plan.steps[cursor - retired].clone() }
+        let response = record_action(step)?
+        let reply = check_reply(live.engine.layout.reply_limit, "{\"ok\":true,\"action\":${response.encode()}${live_status(live)}}")?
+        stage_record_step(mut live.stages[index], step)?
+        live.stages[index].cursor += 1
+        if !(response is std.json.Value.Null) { return reply }
+    }
+}

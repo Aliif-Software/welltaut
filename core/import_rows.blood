@@ -1,0 +1,261 @@
+namespace welltaut
+
+// A blank key requests a generated identity for an inferred legacy slot.
+// Reserve all explicit key suffixes before generating the first new key.
+priv struct ImportedRows {
+    slots: Map<str, Map<u64, str>>
+    sequence: u64
+    partial: Set<str> = Set.new()
+    inferred: Set<str> = Set.new()
+}
+
+priv fn key_sequence(key: str) -> u64 fails { SessionIssue } {
+    let start = key.len()
+    while start > 0 && digit(key.byte(start - 1)) { start -= 1 }
+    if start == 0 || key.byte(start - 1) != '#' { return 0 }
+    if key.len() - start > 16 { fail bad_request(key) }
+    let value: u64 = 0
+    for i in start..key.len() { value = value * 10 + (key.byte(i) - '0').to_u64() }
+    if value > 9007199254740991 { fail bad_request(key) }
+    value
+}
+
+priv fn inferred_slots(mut plan: ImportedRows, layout: Layout, paths: [str]) {
+    for path in paths {
+        if !path.contains("[") || !valid_declaration(path, false) { continue }
+        let scope = row_scope(path)
+        let registered = false
+        for i in 0..scope.starts.len() {
+            let root = path[..scope.starts[i]]
+            if !registered {
+                if !layout.rows.roots.contains(root) && !plan.inferred.contains(path[..scope.ends[i]]) { continue }
+                registered = true
+            }
+            let j = plan.slots.ensure(root.clone(), Map.new())
+            let slot = scope.indices[i]
+            plan.slots.with_value_mut(j) { mut slots => let _ = slots.ensure(slot, "") }
+        }
+    }
+}
+
+priv fn imported_rows(state: Snapshot, layout: Layout) -> ImportedRows fails { SessionIssue } {
+    let ordered = state.version == 2
+    if ordered && state.row_keys.len() != state.order.len() { fail bad_request("order") }
+    let plan = ImportedRows { slots: Map.new(), sequence: layout.rows.sequence }
+    for path in layout.fields.keys_view() {
+        if !path.contains("[") { continue }
+        let scope = row_scope(path)
+        if !scope.ends.is_empty() { let _ = plan.inferred.insert(path[..scope.ends[scope.ends.len() - 1]].clone()) }
+    }
+    let total: u64 = 0
+    for i in 0..state.row_keys.len() {
+        let root = state.row_keys.keys_view()[i]
+        let rows = state.row_keys.values_view()[i]
+        let keys = Set.new<str>()
+        let slots = Map.new<u64, str>()
+        let last: u64 = 0
+        for row in rows {
+            if trim_space(row.key).is_empty() || !keys.insert(row.key.clone()) || slots.contains(row.index) {
+                fail bad_request(root)
+            }
+            if ordered && !slots.is_empty() && row.index <= last { fail bad_request(root) }
+            if row.index > layout.rows.limits.max_index { fail collection_limit(root) }
+            let sequence = key_sequence(row.key)?
+            if sequence > plan.sequence { plan.sequence = sequence }
+            slots.insert(row.index, row.key.clone())
+            last = row.index
+        }
+        if ordered {
+            let .Some(order) = state.order.get_view(root) else { fail bad_request(root) }
+            if order.len() != rows.len() { fail bad_request(root) }
+            for key in order {
+                if !keys.remove(key) { fail bad_request(root) }
+            }
+        }
+        total += slots.len()
+        if total > layout.rows.limits.total || slots.len() > layout.rows.limits.per_collection {
+            fail collection_limit(root)
+        }
+        if ordered {
+            if layout.fields.get_view(root) is .Some(field) {
+                if field.template is .Some(id) {
+                    for slot in slots.keys_view() {
+                        if partial_row(layout, state, root, slot, id) { let _ = plan.partial.insert("${root}[$slot]") }
+                    }
+                }
+            }
+        }
+        plan.slots.insert(root.clone(), move slots)
+    }
+    if !ordered {
+        inferred_slots(mut plan, layout, state.values.keys_view())
+        inferred_slots(mut plan, layout, state.errors.keys_view())
+        // The V1 reader first materializes missing rows, then reconciles an
+        // explicit key map. Even a replaced provisional key consumed a number.
+        if state.has_keys {
+            let sequence = layout.rows.sequence
+            let symbols = collect_symbols(layout)?
+            for i in 0..plan.slots.len() {
+                let root = plan.slots.keys_view()[i]
+                if !resolves(symbols.names, "${root}[*]") || !owned_path(layout, plan, root) { continue }
+                for slot in plan.slots.values_view()[i].keys_view() {
+                    if row_position(layout.rows, root, slot).is_some() { continue }
+                    if sequence >= 9007199254740991 { fail bad_request(root) }
+                    sequence += 1
+                }
+            }
+            if sequence > plan.sequence { plan.sequence = sequence }
+        }
+    }
+    plan
+}
+
+priv fn has_slot(plan: ImportedRows, path: str, index: u64) -> bool {
+    let .Some(slots) = plan.slots.get_view(path) else { return false }
+    slots.contains(index)
+}
+
+// An explicit flat declaration can live below an undeclared ancestor. Once
+// a real collection is encountered, every enclosing concrete slot is required.
+priv fn owned_path(layout: Layout, plan: ImportedRows, path: str) -> bool {
+    if !path.contains("[") { return true }
+    let scope = row_scope(path)
+    let anchored = layout.fields.contains(path) || layout.rows.roots.contains(path)
+    let i = scope.indices.len()
+    while i > 0 {
+        i -= 1
+        let root = path[..scope.starts[i]]
+        if plan.partial.contains(path[..scope.ends[i]]) && !layout.fields.contains(path) { return false }
+        let exists = has_slot(plan, root, scope.indices[i])
+        if !exists && !anchored { return false }
+        if layout.fields.get_view(root) is .Some(field) {
+            if !exists && field.template.is_some() { return false }
+            anchored = true
+        }
+    }
+    true
+}
+
+priv fn install_order(mut rows: Rows, path: str, order: [str]) fails { SessionIssue } {
+    let .Some(i) = rows.roots.index_of_opt(path) else { fail bad_request(path) }
+    let set = rows.roots.values_view()[i]
+    if order.len() != set.keys.len() { fail bad_request(path) }
+    let slots = Vec.with_capacity<u64>(order.len())
+    let seen = Set.new<u64>()
+    for key in order {
+        let .Some(slot) = set.slots.lookup(key) else { fail bad_request(path) }
+        if !seen.insert(slot) { fail bad_request(path) }
+        slots.push(slot)
+    }
+    rows.roots.with_value_mut(i) { mut group =>
+        group.order = new_order(slots)
+    }
+}
+
+priv fn partial_row(prior: Layout, state: Snapshot, path: str, index: u64, template: u64) -> bool {
+    if state.version != 2 { return false }
+    let .Some(rows) = prior.rows.roots.get_view(path) else { return false }
+    if !rows.keys.contains(index) { return false }
+    let fields = prior.templates[template]
+    for i in 0..fields.len() {
+        if fields.values_view()[i].template.is_none() { continue }
+        let child = "${path}[${index}].${fields.keys_view()[i]}"
+        if !prior.fields.contains(child) && !state.row_keys.contains(child) { return true }
+    }
+    false
+}
+
+priv fn load_collection(mut draft: Draft, prior: Layout, state: Snapshot, root: str, slots: Map<u64, str>, plan: ImportedRows) fails { SessionIssue } {
+    let template: Option<u64> = .None
+    if draft.layout.fields.get_view(root) is .Some(field) { template = field.template }
+    let ordered = state.version == 2
+    if template.is_none() {
+        if !ordered && state.has_keys && !state.row_keys.contains(root) { return }
+        if slots.is_empty() {
+            if ordered { fail bad_request(root) }
+            return
+        }
+    }
+    let _ = ensure_collection(mut draft.layout.rows, root)
+    let indices = slots.keys()
+    indices.sort()
+    for index in indices {
+        if template.is_none() && !plan.inferred.contains("${root}[$index]") {
+            if ordered { fail bad_request(root) }
+            continue
+        }
+        let key = slots.lookup(index) ?? ""
+        if key.is_empty() && !state.has_keys {
+            if prior.rows.roots.get_view(root) is .Some(old) { key = old.keys.lookup(index) ?? "" }
+        }
+        if key.is_empty() { allocate_row(mut draft.layout.rows, root, index)? }
+        else { register_row(mut draft.layout.rows, root, index, key)? }
+        if template is .Some(id) {
+            if !plan.partial.contains("${root}[$index]") {
+                materialize_fields(mut draft, root, index, id, false)?
+            }
+        }
+    }
+    if state.order.get_view(root) is .Some(order) {
+        install_order(mut draft.layout.rows, root, order[..])?
+    }
+}
+
+// A retired intermediate collection cannot grant access to a still
+// declared descendant. Flat indexed fields have no inferred parent rows.
+priv fn reachable_collection(layout: Layout, path: str) -> bool {
+    let scope = row_scope(path)
+    let anchored = false
+    for start in scope.starts {
+        if layout.fields.get_view(path[..start]) is .Some(field) {
+            if field.template.is_none() { return false }
+            anchored = true
+        } else if anchored { return false }
+    }
+    true
+}
+
+priv fn import_layout(prior: Layout, state: Snapshot, plan: ImportedRows) -> Draft fails { SessionIssue } {
+    let layout = empty_layout()
+    layout.templates = prior.templates.clone()
+    layout.version = prior.version.clone()
+    layout.decimal = prior.decimal
+    layout.default_decimal = prior.default_decimal
+    layout.positions = prior.positions
+    layout.retain_history = prior.retain_history
+    layout.reply_limit = prior.reply_limit
+    layout.reset_limit = prior.reset_limit
+    layout.unresolved = prior.unresolved
+    layout.rows.sequence = plan.sequence
+    layout.rows.limits = prior.rows.limits
+    for i in 0..prior.fields.len() {
+        let path = prior.fields.keys_view()[i]
+        if !owned_path(prior, plan, path) { continue }
+        let field = prior.fields.values_view()[i]
+        if field.template.is_some() { let _ = ensure_collection(mut layout.rows, path) }
+        layout.fields.insert(path.clone(), field.clone())
+    }
+    let draft = Draft { layout: move layout, inputs: Map.new() }
+    let roots = plan.slots.keys()
+    roots.sort_by { a, b => a.len().cmp(b.len()) }
+    for root in roots {
+        if state.version == 1 && !reachable_collection(draft.layout, root) { continue }
+        if !owned_path(draft.layout, plan, root) && !owned_path(prior, plan, root) {
+            if state.version == 2 { fail bad_request(root) }
+            continue
+        }
+        let .Some(entries) = plan.slots.get_view(root) else { continue }
+        load_collection(mut draft, prior, state, root, entries, plan)?
+    }
+    if state.version == 2 {
+        for root in draft.layout.rows.roots.keys_view() {
+            if !plan.slots.contains(root) { fail bad_request(root) }
+        }
+    } else {
+        for root in draft.layout.rows.roots.keys_view() {
+            let _ = draft.layout.present.insert(root.clone())
+            include_parents(mut draft.layout.present, root)
+        }
+    }
+    draft
+}

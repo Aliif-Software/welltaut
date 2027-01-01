@@ -1,0 +1,173 @@
+namespace welltaut
+
+priv struct Predicate {
+    expr: Expression
+    dependencies: Vec<str>
+    explicit_decimal: bool
+}
+
+pub struct Visibility {
+    visible: bool = true
+    issue: Option<EvalIssue> = .None
+}
+
+priv struct VisibilityState {
+    rules: Map<str, Predicate>
+    current: Map<str, Visibility>
+    omit_on_hide: Set<str>
+    omitted: Set<str>
+    reset_on_hide: Set<str>
+}
+
+priv fn new_visibility() -> VisibilityState {
+    VisibilityState {
+        rules: Map.new(), current: Map.new(), omit_on_hide: Set.new()
+        omitted: Set.new(), reset_on_hide: Set.new()
+    }
+}
+
+pub fn Session.is_visible(s: Session, path: str) -> bool {
+    if s.visibility.current.get_view(path) is .Some(result) { return result.visible }
+    true
+}
+
+pub fn Session.visibility_issue(s: Session, path: str) -> Option<EvalIssue> {
+    let .Some(result) = s.visibility.current.get_view(path) else { return .None }
+    result.issue.clone()
+}
+
+priv fn same_issue(left: EvalIssue, right: EvalIssue) -> bool {
+    left.code == right.code && left.message == right.message && left.pattern == right.pattern &&
+    left.dependency == right.dependency && left.chain == right.chain && left.operands == right.operands
+}
+
+priv fn same_failure(left: Option<EvalIssue>, right: Option<EvalIssue>) -> bool {
+    let .Some(a) = left else { return right.is_none() }
+    let .Some(b) = right else { return false }
+    same_issue(a, b)
+}
+
+priv fn same_visibility(left: Visibility, right: Visibility) -> bool {
+    left.visible == right.visible && same_failure(left.issue, right.issue)
+}
+
+priv fn predicate_decimal(s: Session, path: str, rule: Predicate) -> bool {
+    // An explicit Standard mode controls the field value. Predicates can
+    // still promote through a Decimal dependency of their own.
+    if rule.explicit_decimal || s.exact.contains(path) { return true }
+    for dep in rule.dependencies { if s.exact.contains(dep) { return true } }
+    false
+}
+
+// Visibility reads stored values. Only calculations and validations see
+// the effective null of a hidden omit field.
+priv fn evaluate_visibility(s: Session, path: str, rule: Predicate, mut cache: PatternCache) -> Visibility {
+    let decimal = predicate_decimal(s, path, rule)
+    let result = calculate(path, rule.expr, s, decimal, Set.new(), "visibility", mut cache)
+    if result is Cell.Failed { issue } {
+        return Visibility { visible: false, issue: .Some(issue.clone()) }
+    }
+    if result is Cell.Ready { value } {
+        if value is Value.Boolean { value: shown } { return Visibility { visible: shown } }
+        let problem = EvalIssue {
+            code: "EVAL_TYPE_MISMATCH"
+            message: "Visibility rule expected boolean, got ${value_type(value)}"
+            chain: [path.clone()]
+        }
+        return Visibility { visible: false, issue: .Some(move problem) }
+    }
+    Visibility { visible: false }
+}
+
+priv fn install_visibility(mut state: VisibilityState, path: str, move result: Visibility) {
+    if state.omit_on_hide.contains(path) {
+        if result.visible { let _ = state.omitted.remove(path) }
+        else { let _ = state.omitted.insert(path.clone()) }
+    }
+    state.current.insert(path.clone(), move result)
+}
+
+priv fn restore_visibility(mut state: VisibilityState, saved: Map<str, Visibility>) {
+    for i in 0..saved.len() {
+        install_visibility(mut state, saved.keys_view()[i], saved.values_view()[i].clone())
+    }
+}
+
+priv fn journal_visibility(mut s: Session, path: str) {
+    if s.frames.is_empty() { return }
+    let top = s.frames.len() - 1
+    if s.frames[top].visibility_before.contains(path) { return }
+    if s.visibility.current.lookup(path) is .Some(previous) {
+        s.frames[top].visibility_before.insert(path.clone(), move previous)
+    }
+}
+
+priv fn refresh_node(mut s: Session, path: str, mut calls: Vec<std.json.Value>) {
+    let cache = std.mem.replace(mut s.patterns, PatternCache {})
+    defer std.mem.swap(mut s.patterns, mut cache)
+    if s.visibility.rules.get_view(path) is .Some(rule) {
+        let result = evaluate_visibility(s, path, rule, mut cache)
+        if result.issue is .Some(problem) {
+            if problem.invocation is .Some(call) { calls.push(call.clone()); return }
+            if s.trace.enabled {
+                let error = issue_record(s, path, problem, "visibility")
+                s.trace.visibility_errors.push(move error)
+            }
+        }
+        journal_visibility(mut s, path)
+        install_visibility(mut s.visibility, path, move result)
+    }
+    if s.rules.get_view(path) is .Some(expr) {
+        let result = calculate(path, expr, s, s.exact.contains(path), s.visibility.omitted, "value", mut cache)
+        if result is Cell.Failed { issue } {
+            if issue.invocation is .Some(call) { calls.push(call.clone()); return }
+        }
+        if s.trace.enabled {
+            s.trace.evaluated.push(path.clone())
+            if s.cells.get_view(path) is .Some(old) {
+                if same_cell(old, result) { s.trace.skipped += 1 }
+            }
+        }
+        write_cell(mut s, path, move result)
+    }
+}
+
+priv fn needs_reset(s: Session, path: str) -> bool {
+    let .Some(state) = s.visibility.current.get_view(path) else { return false }
+    if state.visible || state.issue.is_some() { return false }
+    let .Some(cell) = s.cells.get_view(path) else { return false }
+    let Cell.Ready { value } = cell else { return false }
+    !(value is Value.Null)
+}
+
+// Initial reset passes follow declaration order. In a batch, direct writes
+// are journaled as they arrive, before the dependent rules are flushed.
+priv fn reset_candidates(s: Session, all: bool) -> Vec<str> {
+    if all || s.frames.is_empty() { return s.visibility.reset_on_hide.items_view().to_vec() }
+    let frame = s.frames[s.frames.len() - 1]
+    let candidates = Vec.new<str>()
+    for name in frame.visibility_before.keys_view() {
+        if s.visibility.reset_on_hide.contains(name) { candidates.push(name.clone()) }
+    }
+    candidates
+}
+
+priv fn reset_hidden(mut s: Session) fails { SessionIssue } {
+    reset_visibility(mut s, false)?
+}
+
+priv fn reset_visibility(mut s: Session, all: bool) fails { SessionIssue } {
+    if s.visibility.reset_on_hide.is_empty() { return }
+    for pass in 0..s.layout.reset_limit + 1 {
+        let changed = false
+        for path in reset_candidates(s, all) {
+            if !needs_reset(s, path) { continue }
+            if pass == s.layout.reset_limit { fail SessionIssue { code: "MAX_HIDDEN_RESET_PASSES_EXCEEDED", path: path.clone() } }
+            write_cell(mut s, path, Cell.Ready { value: Value.Null })
+            dirty_dependents(mut s, path)
+            flush_dirty(mut s)?
+            changed = true
+        }
+        if !changed { return }
+    }
+}

@@ -1,0 +1,221 @@
+namespace welltaut
+
+// Keep an exact ratio until an explicit rounding or output boundary.
+pub struct Decimal {
+    priv numerator: std.bigint.BigInt
+    priv denominator: std.bigint.BigInt
+    // Nonnegative for a decimal coefficient over 10^scale. A reduced,
+    // non-terminating (or over-scale) fraction stays exact until output.
+    priv scale: i64 = 0
+}
+
+priv fn overflow() -> EvalIssue { EvalIssue { code: "EVAL_NUMERIC_OVERFLOW", message: "Decimal exceeds configured arithmetic limits" } }
+
+priv fn ten_power(n: u64) -> std.bigint.BigInt {
+    let product = std.bigint.BigInt.one()
+    let ten = std.bigint.BigInt.from_u64(10)
+    for _i in 0..n { product = product.mul(ten) }
+    product
+}
+
+priv fn ratio(a: std.bigint.BigInt, b: std.bigint.BigInt, policy: DecimalPolicy) -> Decimal fails { EvalIssue } {
+    if b.is_zero() { fail EvalIssue { code: "EVAL_DIVISION_BY_ZERO" } }
+    let x = a.abs()
+    let y = b.abs()
+    try {
+        while !y.is_zero() {
+            let remainder = x.rem(y)?
+            x = move y
+            y = move remainder
+        }
+        let numerator = a.div(x)?
+        let denominator = b.div(x)?
+        let limit = policy.intermediate_digits + 2 * policy.scale
+        if numerator.abs().to_str().len() > limit || denominator.abs().to_str().len() > limit { fail overflow() }
+        if denominator.is_neg() {
+            return finite_fraction(numerator.neg(), denominator.neg(), policy)?
+        }
+        finite_fraction(move numerator, move denominator, policy)?
+    } catch {
+        std.DivByZero { .. } => fail EvalIssue { code: "EVAL_DIVISION_BY_ZERO" },
+        _ => ?,
+    }
+}
+
+pub fn parse_decimal(text: str) -> Decimal fails { EvalIssue } {
+    parse_decimal_limited(text, 64, 36, 100)?
+}
+
+priv fn parse_decimal_limited(text: str, max_digits: u64, max_scale: u64, max_exponent: i64) -> Decimal fails { EvalIssue } {
+    if text.len() > 4000 { fail overflow() }
+    let negative = text.starts_with("-")
+    let i: u64 = if negative || text.starts_with("+") { 1 } else { 0 }
+    let whole = i
+    while i < text.len() && digit(text.byte(i)) { i += 1 }
+    let digits_text = text[whole..i].clone()
+    let scale: i64 = 0
+    if i < text.len() && text.byte(i) == '.' {
+        i += 1
+        let start = i
+        while i < text.len() && digit(text.byte(i)) { i += 1 }
+        digits_text.push(text[start..i])
+        scale = (i - start).to_i64()
+    }
+    if digits_text.is_empty() { fail mismatch() }
+    if i < text.len() && (text.byte(i) == 'e' || text.byte(i) == 'E') {
+        i += 1
+        let minus = i < text.len() && text.byte(i) == '-'
+        if minus || (i < text.len() && text.byte(i) == '+') { i += 1 }
+        if i == text.len() { fail mismatch() }
+        let exponent: i64 = 0
+        while i < text.len() {
+            if !digit(text.byte(i)) { fail mismatch() }
+            if exponent <= max_exponent { exponent = exponent * 10 + (text.byte(i) - '0').to_i64() }
+            i += 1
+        }
+        if exponent > max_exponent { fail overflow() }
+        scale += if minus { exponent } else { -exponent }
+    }
+    if i != text.len() { fail mismatch() }
+    let first: u64 = 0
+    let end = digits_text.len()
+    while first < end && digits_text.byte(first) == '0' { first += 1 }
+    if first == end {
+        return Decimal { numerator: std.bigint.BigInt.zero(), denominator: std.bigint.BigInt.one() }
+    }
+    while scale > 0 && digits_text.byte(end - 1) == '0' {
+        end -= 1
+        scale -= 1
+    }
+    let extra = if scale < 0 { (-scale).to_u64() } else { 0 }
+    if end - first + extra > max_digits || scale > max_scale.to_i64() { fail overflow() }
+    let magnitude = try { std.bigint.BigInt.parse(digits_text[first..end])? } catch {
+        std.Malformed { .. } => fail mismatch(),
+    }
+    let coefficient = magnitude.mul(ten_power(extra))
+    let denominator = if scale > 0 { ten_power(scale.to_u64()) } else { std.bigint.BigInt.one() }
+    Decimal { numerator: if negative { coefficient.neg() } else { move coefficient }, denominator: move denominator, scale: if scale < 0 { 0 } else { scale } }
+}
+
+// Exact quotients survive composition. Materialize terminating quotients
+// early only when they fit the decimal coefficient and scale limits.
+priv fn finite_fraction(move n: std.bigint.BigInt, move d: std.bigint.BigInt, policy: DecimalPolicy) -> Decimal fails { EvalIssue } {
+    if d == std.bigint.BigInt.one() && n.abs().to_str().len() <= policy.intermediate_digits {
+        return Decimal { numerator: move n, denominator: move d }
+    }
+    let (coefficient, remainder) = try { n.mul(ten_power(policy.scale)).div_rem(d)? } catch {
+        std.DivByZero { .. } => fail EvalIssue { code: "EVAL_DIVISION_BY_ZERO" },
+    }
+    if remainder.is_zero() {
+        let compact = scaled_string(coefficient, policy.scale.to_i64())
+        return try { decimal_result(compact, policy)? } catch {
+            EvalIssue { .. } => Decimal { numerator: move n, denominator: move d, scale: -1 },
+        }
+    }
+    Decimal { numerator: move n, denominator: move d, scale: -1 }
+}
+
+pub fn Decimal.combine(a: Decimal, op: str, b: Decimal) -> Decimal fails { EvalIssue } {
+    arithmetic(a, op, b, DecimalPolicy {})?
+}
+
+priv fn arithmetic(a: Decimal, op: str, b: Decimal, policy: DecimalPolicy) -> Decimal fails { EvalIssue } {
+    if op == "/" { return ratio(a.numerator.mul(b.denominator), a.denominator.mul(b.numerator), policy)? }
+    if a.scale < 0 || b.scale < 0 {
+        if op == "*" { return ratio(a.numerator.mul(b.numerator), a.denominator.mul(b.denominator), policy)? }
+        let left = a.numerator.mul(b.denominator)
+        let right = b.numerator.mul(a.denominator)
+        let n = if op == "+" { left.add(right) } else { left.sub(right) }
+        return ratio(n, a.denominator.mul(b.denominator), policy)?
+    }
+    if op == "*" {
+        return decimal_result(scaled_string(a.numerator.mul(b.numerator), a.scale + b.scale), policy)?
+    }
+    let scale = if a.scale > b.scale { a.scale } else { b.scale }
+    let left = a.numerator.mul(ten_power((scale - a.scale).to_u64()))
+    let right = b.numerator.mul(ten_power((scale - b.scale).to_u64()))
+    let n = match op {
+        "+" => left.add(right),
+        "-" => left.sub(right),
+        _ => fail mismatch(),
+    }
+    decimal_result(scaled_string(n, scale), policy)?
+}
+
+@derive(Copy)
+pub enum Rounding { HalfUp, HalfEven, Floor, Ceil }
+
+priv fn round_ratio(n: std.bigint.BigInt, d: std.bigint.BigInt, mode: Rounding) -> std.bigint.BigInt fails { EvalIssue } {
+    let (whole, remainder) = try { n.abs().div_rem(d)? } catch {
+        std.DivByZero { .. } => fail EvalIssue { code: "EVAL_DIVISION_BY_ZERO" },
+    }
+    let twice = remainder.add(remainder)
+    let increase = match mode {
+        Rounding.HalfUp => twice >= d,
+        Rounding.HalfEven => twice > d || (twice == d && !whole.bit_and(std.bigint.BigInt.one()).is_zero()),
+        Rounding.Floor => n.is_neg() && !remainder.is_zero(),
+        Rounding.Ceil => n.is_pos() && !remainder.is_zero(),
+    }
+    if increase { whole = whole.add(std.bigint.BigInt.one()) }
+    if n.is_neg() { whole.neg() } else { whole }
+}
+
+priv fn scaled_string(coefficient: std.bigint.BigInt, places: i64) -> str {
+    if coefficient.is_zero() { return "0" }
+    let result = if coefficient.is_neg() { "-" } else { "" }
+    let digits_text = coefficient.abs().to_str()
+    if places <= 0 {
+        result.push(digits_text)
+        result.push(std.text.repeat("0", (-places).to_u64()))
+        return result
+    }
+    let scale = places.to_u64()
+    if digits_text.len() <= scale {
+        result.push("0.")
+        result.push(std.text.repeat("0", scale - digits_text.len()))
+        result.push(digits_text)
+    } else {
+        let cut = digits_text.len() - scale
+        result.push(digits_text[..cut])
+        result.push(".")
+        result.push(digits_text[cut..])
+    }
+    let end = result.len()
+    while result.byte(end - 1) == '0' { end -= 1 }
+    if result.byte(end - 1) == '.' { end -= 1 }
+    result[..end].clone()
+}
+
+pub fn Decimal.rounded(x: Decimal, places: i64, mode: Rounding) -> str fails { EvalIssue } {
+    if places < -1000 || places > 1000 { fail invalid_argument() }
+    let n = if places > 0 { x.numerator.mul(ten_power(places.to_u64())) } else { x.numerator.clone() }
+    let d = if places < 0 { x.denominator.mul(ten_power((-places).to_u64())) } else { x.denominator.clone() }
+    scaled_string(round_ratio(n, d, mode)?, places)
+}
+
+pub fn Decimal.canonical(x: Decimal) -> str fails { EvalIssue } {
+    if x.scale >= 0 { return scaled_string(x.numerator, x.scale) }
+    x.rounded(34, Rounding.HalfUp)?
+}
+
+priv fn standard_round(x: f64, places: f64) -> Value fails { EvalIssue } {
+    if places.abs() > 15.0 || places != places.floor() { fail invalid_argument() }
+    let text = ""
+    std.text.push_f64_shortest(mut text, x)
+    let decimal = parse_decimal_limited(text, 400, 400, 400)?
+    parse_numeric(decimal.rounded(places.to_i64(), Rounding.HalfUp)?)?
+}
+
+test "exact decimal lexemes, ratios and signed rounding" {
+    let x = parse_decimal("1.2300e-1")?
+    assert x.canonical()? == "0.123"
+    let third = parse_decimal("1")?.combine("/", parse_decimal("3")?)?
+    assert third.canonical()? == "0.3333333333333333333333333333333333"
+    assert third.combine("*", parse_decimal("3")?)?.canonical()? == "1"
+    let tie = parse_decimal("-2.5")?
+    assert tie.rounded(0, Rounding.HalfUp)? == "-3"
+    assert tie.rounded(0, Rounding.HalfEven)? == "-2"
+    assert tie.rounded(0, Rounding.Floor)? == "-3"
+    assert tie.rounded(0, Rounding.Ceil)? == "-2"
+    assert as_number(standard_round(1.005, 2.0)?)? == 1.01
+}

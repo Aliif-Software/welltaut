@@ -1,0 +1,103 @@
+namespace welltaut
+
+@derive(std.Json)
+priv struct Scenario {
+    decimal: Vec<str>
+    standard: Vec<str>
+    inputs: Vec<Vec<str>>
+    rules: Vec<Vec<str>>
+    edits: Vec<Vec<str>>
+    reads: Vec<str>
+}
+
+priv fn decode_scalar(row: [str]) -> Value fails { SessionIssue } {
+    if row.len() != 3 { fail SessionIssue { code: "WT_INVALID_COMMAND", path: "" } }
+    match row[1] {
+        "number" => try { parse_numeric(row[2])? } catch {
+            EvalIssue { code } => fail SessionIssue { code: code.clone(), path: row[0].clone() },
+        },
+        "boolean" => Value.Boolean { value: row[2] == "true" },
+        "string" => Value.Text { value: row[2].clone() },
+        "null" => Value.Null,
+        _ => fail SessionIssue { code: "WT_INVALID_COMMAND", path: row[0].clone() },
+    }
+}
+
+priv fn snapshot(session: Session, paths: [str]) -> Vec<str> {
+    let values = Vec.new<str>()
+    for path in paths {
+        let value = try { session.read(path)? } catch {
+            EvalIssue { code } => {
+                values.push("error:$code")
+                continue
+            },
+        }
+        values.push(encode_value(value))
+    }
+    values
+}
+
+priv fn scenario_steps(s: Scenario) -> Vec<Vec<str>> fails { SessionIssue } {
+    let inputs = Map.new<str, Value>()
+    for row in s.inputs {
+        let v = decode_value(row, 0)?
+        inputs.insert(row[0].clone(), move v)
+    }
+    let rules = Map.new<str, str>()
+    for row in s.rules {
+        if row.len() != 2 { fail SessionIssue { code: "WT_INVALID_COMMAND", path: "" } }
+        rules.insert(row[0].clone(), row[1].clone())
+    }
+    let precision = Precision.new()
+    for path in s.decimal { let _ = precision.decimal.insert(path.clone()) }
+    for path in s.standard { let _ = precision.standard.insert(path.clone()) }
+    let session = compile_with_precision(inputs, rules, precision)?
+    let results = Vec.new<Vec<str>>()
+    results.push(snapshot(session, s.reads))
+    for row in s.edits {
+        let v = decode_value(row, 0)?
+        session.edit(row[0], move v)?
+        results.push(snapshot(session, s.reads))
+    }
+    results
+}
+
+@export("wt_probe_session")
+pub fn probe_session(input: [u8], mut output: [u8]) -> i32 {
+    let data = try { std.text.from_utf8_slice(input)? } catch { std.Malformed { .. } => return -1 }
+    let cases = try { std.json.decode<Vec<Scenario>>(data)? } catch { std.json.Bad { .. } => return -1 }
+    let results = Vec.new<Vec<Vec<str>>>()
+    for s in cases {
+        let rows: Vec<Vec<str>> = try { scenario_steps(s)? } catch {
+            SessionIssue { code, .. } => [["error:$code"]],
+        }
+        results.push(move rows)
+    }
+    let reply = std.json.encode(results)
+    if reply.len() > output.len() { return -2 }
+    for i in 0..reply.len() { output[i] = reply.byte(i) }
+    reply.len().to_i32()
+}
+
+priv fn encode_value(v: Value) -> str {
+    match v {
+        Value.Null => "null",
+        Value.Number { value } => "number:$value",
+        Value.Exact { value } => {
+            let text = try { value.canonical()? } catch { EvalIssue { code, .. } => return "error:$code" }
+            "decimal:$text"
+        },
+        Value.Boolean { value } => "boolean:$value",
+        Value.Text { value } => "string:$value",
+        Value.Packed { table } => {
+            let body = try { encode_table(table)?.encode() } catch { EvalIssue { code, .. } => return "error:$code" }
+            "packed:$body"
+        },
+        Value.Array { items } => {
+            let encoded = Vec.new<str>()
+            for item in items { encoded.push(encode_value(item)) }
+            let body = std.json.encode(encoded)
+            "array:$body"
+        },
+    }
+}

@@ -1,0 +1,159 @@
+namespace welltaut
+
+// V1 has no container-presence record. Infer roles from all surviving keys,
+// including fields that have errors but no successfully calculated value.
+pub struct LegacyPaths {
+    values: Vec<str>
+    errors: Vec<str>
+    collections: Vec<str>
+}
+
+pub struct MigrationConflict {
+    path: str
+}
+
+priv struct Shapes {
+    leaves: Set<str>
+    objects: Set<str>
+    collections: Set<str>
+}
+
+priv fn validate_destination(path: str) fails { MigrationConflict } {
+    let .Some(parts) = parse_path(path, false) else {
+        fail MigrationConflict { path: path.clone() }
+    }
+    for part in parts {
+        if part is Segment.Field { name } {
+            if name == "__proto__" { fail MigrationConflict { path: path.clone() } }
+        }
+    }
+}
+
+priv fn under_root(path: str, root: str) -> bool {
+    if !path.starts_with(root) { return false }
+    let n = root.len()
+    if n == path.len() || path.byte(n) == '.' { return true }
+    let end = row_end(path, n)
+    end > n && end + 1 < path.len() && path.byte(end) == '.' && parse_row_index(path[n + 1..end - 1]).is_some()
+}
+
+priv fn parents(path: str) -> Shapes {
+    let result = Shapes { leaves: Set.new(), objects: Set.new(), collections: Set.new() }
+    let has_rows = path.contains("[") && parse_path(path, false).is_some()
+    for i in 0..path.len() {
+        if path.byte(i) == '.' && (i == 0 || path.byte(i - 1) != ']') {
+            let _ = result.objects.insert(path[..i].clone())
+        }
+        if has_rows && path.byte(i) == '[' {
+            let _ = result.collections.insert(path[..i].clone())
+        }
+    }
+    result
+}
+
+priv fn Shapes.record(mut roles: Shapes, path: str, collection: bool) {
+    if collection { let _ = roles.collections.insert(path.clone()) }
+    else { let _ = roles.leaves.insert(path.clone()) }
+    let ancestors = parents(path)
+    for p in ancestors.objects.items_view() { let _ = roles.objects.insert(p.clone()) }
+    for p in ancestors.collections.items_view() { let _ = roles.collections.insert(p.clone()) }
+}
+
+priv fn Shapes.check(roles: Shapes, path: str) fails { MigrationConflict } {
+    if roles.leaves.contains(path) || roles.objects.contains(path) || roles.collections.contains(path) {
+        fail MigrationConflict { path: path.clone() }
+    }
+    let ancestors = parents(path)
+    for p in ancestors.objects.items_view() {
+        if roles.leaves.contains(p) || roles.collections.contains(p) { fail MigrationConflict { path: p.clone() } }
+    }
+    for p in ancestors.collections.items_view() {
+        if roles.leaves.contains(p) || roles.objects.contains(p) { fail MigrationConflict { path: p.clone() } }
+    }
+}
+
+priv fn surviving_shapes(paths: LegacyPaths, excluded: Option<str>) -> Shapes {
+    let roles = Shapes { leaves: Set.new(), objects: Set.new(), collections: Set.new() }
+    record_survivors(mut roles, paths.values, excluded, false)
+    record_survivors(mut roles, paths.errors, excluded, false)
+    record_survivors(mut roles, paths.collections, excluded, true)
+    roles
+}
+
+pub fn LegacyPaths.needs_default(paths: LegacyPaths, target: str) -> bool fails { MigrationConflict } {
+    if paths.values.contains(target) { return false }
+    validate_destination(target)?
+    let roles = surviving_shapes(paths, .None)
+    roles.check(target)?
+    true
+}
+
+pub fn LegacyPaths.rename_plan(paths: LegacyPaths, source: str, destination: str) -> Map<str, str> fails { MigrationConflict } {
+    validate_destination(destination)?
+    let changes = Map.new<str, str>()
+    if source == destination { return changes }
+    let roles = surviving_shapes(paths, .Some(source.clone()))
+    let occupied = Set.new<str>()
+    for path in paths.values { let _ = occupied.insert(path.clone()) }
+    for path in paths.errors { let _ = occupied.insert(path.clone()) }
+    for path in paths.collections { let _ = occupied.insert(path.clone()) }
+    for path in occupied.items_view() {
+        if !under_root(path, source) { continue }
+        let target = destination.clone()
+        target.push(path[source.len()..])
+        if occupied.contains(target) { fail MigrationConflict { path: move target } }
+        roles.check(target)?
+        changes.insert(path.clone(), move target)
+    }
+    changes
+}
+
+priv fn record_survivors(mut roles: Shapes, keys: [str], excluded: Option<str>, collection: bool) {
+    for path in keys {
+        if excluded is .Some(root) {
+            if under_root(path, root) { continue }
+        }
+        roles.record(path, collection)
+    }
+}
+
+priv fn rename_conflicts(paths: LegacyPaths, source: str, target: str) -> bool {
+    try {
+        let _ = paths.rename_plan(source, target)?
+        false
+    } catch { MigrationConflict { .. } => true }
+}
+
+priv fn default_conflicts(paths: LegacyPaths, target: str) -> bool {
+    try {
+        let _ = paths.needs_default(target)?
+        false
+    } catch { MigrationConflict { .. } => true }
+}
+
+test "legacy migrations distinguish scalars, objects and collections with or without row keys" {
+    for keyed in [false, true] {
+        let paths = LegacyPaths { values: ["a.x", "items[0].price"], errors: [], collections: [] }
+        if keyed { paths.collections.push("items") }
+        assert rename_conflicts(paths, "items", "a")
+        assert rename_conflicts(paths, "a", "items")
+        assert default_conflicts(paths, "a")
+        assert default_conflicts(paths, "a.x.y")
+        assert default_conflicts(paths, "items")
+        let changes = paths.rename_plan("a.x", "a.y")?
+        assert changes.lookup("a.x") == .Some("a.y")
+        assert changes.len() == 1
+        assert !paths.needs_default("a.x")?
+        assert paths.needs_default("a.y")?
+    }
+}
+
+test "error-only paths and empty collections constrain legacy migration targets" {
+    let paths = LegacyPaths { values: ["x"], errors: ["a.failure"], collections: ["empty"] }
+    assert rename_conflicts(paths, "x", "a")
+    assert rename_conflicts(paths, "x", "empty.child")
+    assert default_conflicts(paths, "a.failure.child")
+    assert default_conflicts(paths, "empty")
+    assert default_conflicts(paths, "x.__proto__.bad")
+    assert paths.needs_default("empty[1].value")?
+}

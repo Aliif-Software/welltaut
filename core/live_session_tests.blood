@@ -1,0 +1,191 @@
+namespace welltaut
+
+priv fn issue_code(mut s: LiveSession, request: str) -> str {
+    try { let _ = execute_command(mut s, request)?; "" } catch {
+        SessionIssue { code, .. } => code.clone(),
+    }
+}
+
+test "invalid commands, previews and rejected replacements leave committed history intact" {
+    let s = new_live_session()
+    assert issue_code(mut s, "{\"read\":null}") == "WT_ENGINE_NOT_COMPILED"
+    let _ = execute_command(mut s, "{\"compile\":{\"inputs\":{\"n\":1},\"rules\":{\"x\":\"2*n\"}}}")?
+    let _ = execute_command(mut s, "{\"batch\":[{\"path\":\"n\",\"value\":4}]}")?
+    assert s.revision == 2
+    assert issue_code(mut s, "{\"compile\":{\"rules\":{\"x\":\"x\"}}}") == "COMPILE_CYCLE_DETECTED"
+    let preview = execute_command(mut s, "{\"preview\":[{\"path\":\"n\",\"value\":6}]}")?
+    assert preview.contains("\"x\":12")
+    assert issue_code(mut s, "{\"batch\":[{\"path\":\"n\",\"value\":10},{\"path\":\"x\",\"value\":1}]}") == "WT_READONLY_COMPUTED_FIELD"
+    assert s.revision == 2
+    assert as_number(s.engine.read("x")?)? == 8.0
+    let _ = execute_command(mut s, "{\"undo\":null}")?
+    assert as_number(s.engine.read("x")?)? == 2.0
+    let _ = execute_command(mut s, "{\"batch\":[{\"path\":\"n\",\"value\":1}]}")?
+    assert s.future.len() == 1 && s.revision == 3
+    let _ = execute_command(mut s, "{\"redo\":null}")?
+    assert as_number(s.engine.read("x")?)? == 8.0
+    assert s.future.is_empty() && s.revision == 4
+}
+
+test "a pending response can be retrieved once and an expired handle cannot be reused" {
+    let handle = session_create_v1()
+    assert handle != 0
+    let request = "{\"compile\":{\"rules\":{\"a\":\"3\"}}}"
+    let n = session_submit_v1(handle, request)
+    assert n > 3
+    assert session_submit_v1(handle, request) == -3
+    let short = Vec.filled<u8>(2, 0)
+    assert session_take_v1(handle, mut short) == -n
+    let data = Vec.filled<u8>(n.to_u64(), 0)
+    assert session_take_v1(handle, mut data) == n
+    assert session_take_v1(handle, mut data) == -3
+    assert session_dispose_v1(handle) == 1
+    assert session_dispose_v1(handle) == 0
+    let other = session_create_v1()
+    assert other != handle
+    assert session_submit_v1(handle, request) == -2
+    assert session_take_v1(0, mut data) == -2
+    assert session_dispose_v1(other) == 1
+}
+
+test "history evicts the oldest transaction and clears redo only on an effective change" {
+    let s = new_live_session()
+    let _ = execute_command(mut s, "{\"compile\":{\"inputs\":{\"x\":0},\"rules\":{}}}")?
+    for i in 1..54 {
+        let _ = edit_session(mut s, [Edit { path: "x", value: Value.Number { value: i.to_f64() } }], EditMode.Commit)?
+    }
+    assert s.past.len() == 50
+    for _i in 0..51 { let _ = traverse_history(mut s, false)? }
+    assert as_number(s.engine.read("x")?)? == 3.0
+    assert s.past.is_empty() && s.future.len() == 50
+    let _ = edit_session(mut s, [Edit { path: "x", value: Value.Number { value: 0.0 } }], EditMode.Commit)?
+    assert s.future.is_empty() && s.past.len() == 1
+}
+
+test "removing a rule freezes its staged result and structural undo restores its edges" {
+    let s = new_live_session()
+    let _ = execute_command(mut s, "{\"compile\":{\"schema\":{\"x\":{\"value\":1},\"y\":{\"rule\":\"x + 1\"}}}}")?
+    let edits = "[{\"path\":\"x\",\"value\":5},{\"type\":\"PATCH_METADATA\",\"path\":\"y\",\"payload\":{},\"unset\":[\"rule\"]}]"
+    let _ = execute_command(mut s, "{\"preview\":$edits}")?
+    assert s.engine.rules.contains("y")
+    let _ = execute_command(mut s, "{\"batch\":$edits}")?
+    assert !s.engine.rules.contains("y")
+    assert as_number(s.engine.read("y")?)? == 6.0
+    let _ = traverse_history(mut s, false)?
+    assert s.engine.graph.consumers("x") == ["y"]
+    assert as_number(s.engine.read("y")?)? == 2.0
+    let _ = traverse_history(mut s, true)?
+    let _ = execute_command(mut s, "{\"batch\":[{\"type\":\"RESET\",\"path\":\"x\"}]}")?
+    assert as_number(s.engine.read("y")?)? == 6.0
+    assert as_number(s.engine.read("x")?)? == 1.0
+}
+
+test "subtree resets respect segment boundaries and skip calculated fields" {
+    let s = new_live_session()
+    let _ = execute_command(mut s, "{\"compile\":{\"schema\":{\"a.x\":{\"value\":1},\"a.y\":{\"rule\":\"a.x + 1\"},\"aa.x\":{\"value\":3}}}}")?
+    let _ = execute_command(mut s, "{\"batch\":[{\"path\":\"a.x\",\"value\":4},{\"path\":\"aa.x\",\"value\":9}]}")?
+    let _ = execute_command(mut s, "{\"batch\":[{\"type\":\"RESET\",\"path\":\"a\",\"payload\":{\"scope\":\"SUBTREE\"}}]}")?
+    assert as_number(s.engine.read("a.y")?)? == 2.0
+    assert as_number(s.engine.read("aa.x")?)? == 9.0
+}
+
+test "history-free commits roll back oversized replies and preserve change order" {
+    let s = new_live_session()
+    let _ = execute_command(mut s, "{\"compile\":{\"schema\":{\"n\":{\"value\":1},\"x\":{\"rule\":\"2*n\"},\"y\":{\"rule\":\"x+1\"}},\"options\":{\"retainHistory\":false}}}")?
+    let write = "{\"batch\":[{\"path\":\"n\",\"origin\":\"USER\",\"type\":\"SET_VALUE\",\"payload\":4}]}"
+    s.engine.layout.reply_limit = 10
+    assert issue_code(mut s, write) == "WT_RESPONSE_TOO_LARGE"
+    assert s.revision == 1 && as_number(s.engine.read("y")?)? == 3.0
+    s.engine.layout.reply_limit = 4096
+    let reply = execute_command(mut s, write)?
+    let .Some(std.json.Value.Object { keys, .. }) = parse_json_request(reply)?.get_view("values") else { assert false; return }
+    assert keys.len() == 3 && keys.get(0) == "n" && keys.get(1) == "x" && keys.get(2) == "y"
+    assert s.revision == 2 && s.past.is_empty()
+    let _ = execute_command(mut s, write)?
+    assert s.revision == 2
+    assert issue_code(mut s, "{\"batch\":[{\"path\":\"n\",\"origin\":\"bad\",\"type\":\"SET_VALUE\",\"payload\":3}]}") == "WT_INVALID_COMMAND"
+    assert as_number(s.engine.read("y")?)? == 9.0
+}
+
+test "prepared numbers reject a shared result and a repeated input before changing any cells" {
+    let s = new_live_session()
+    let _ = execute_command(mut s, "{\"compile\":{\"schema\":{\"a\":{\"value\":2},\"b\":{\"value\":3},\"c\":{\"rule\":\"a * b\"}},\"options\":{\"retainHistory\":false}}}")?
+    let a = Edit { path: "a", value: Value.Number { value: 4.0 } }
+    let b = Edit { path: "b", value: Value.Number { value: 5.0 } }
+    assert plan_numbers(s.engine, [a.clone(), move b]).is_none()
+    assert plan_numbers(s.engine, [a.clone(), a.clone()]).is_none()
+    let .Some(plan) = plan_numbers(s.engine, [move a]) else { assert false; return }
+    s.engine.layout.reply_limit = 10
+    let refused = try { let _ = commit_numbers(mut s, plan)?; false } catch {
+        SessionIssue { code } => code == "WT_RESPONSE_TOO_LARGE",
+    }
+    assert refused && s.revision == 1
+    assert as_number(s.engine.read("a")?)? == 2.0 && as_number(s.engine.read("c")?)? == 6.0
+}
+
+test "immediate numeric plans preserve write order, validation and atomic rejection" {
+    let live = new_live_session()
+    let _ = execute_command(mut live, "{\"compile\":{\"schema\":{\"a\":{\"value\":1},\"b\":{\"value\":2},\"c\":{\"value\":\"3.0\",\"precision\":\"DECIMAL\"}},\"options\":{\"retainHistory\":false}}}")?
+    let a = Edit { path: "a", value: Value.Number { value: 4.0 } }
+    let b = Edit { path: "b", value: Value.Number { value: 5.0 } }
+    let c = Edit { path: "c", value: Value.Number { value: 6.0 } }
+    assert number_plan(live.engine, [a.clone(), b.clone()], false).is_some()
+    assert number_plan(live.engine, [a.clone(), a.clone()], false).is_none()
+    assert number_plan(live.engine, [b.clone(), a.clone()], false).is_none()
+    assert number_plan(live.engine, [a.clone(), move c], false).is_none()
+    live.engine.layout.reply_limit = 12
+    let rejected = try { let _ = edit_session(mut live, [a.clone(), b.clone()], EditMode.Commit)?; false } catch {
+        SessionIssue { code } => code == "WT_RESPONSE_TOO_LARGE",
+    }
+    assert rejected && live.revision == 1 && as_number(live.engine.read("a")?)? == 1.0
+    live.engine.layout.reply_limit = 4096
+    let reply = edit_session(mut live, [move b, move a], EditMode.Commit)?
+    let .Some(std.json.Value.Object { keys, .. }) = parse_json_request(reply)?.get_view("values") else { assert false; return }
+    assert keys.len() == 2 && keys.get(0) == "b" && keys.get(1) == "a" && live.revision == 2
+    assert as_number(live.engine.read("b")?)? == 5.0 && as_number(live.engine.read("a")?)? == 4.0
+}
+
+test "rowless checkpoint restores inputs and recomputes rules before publication" {
+    let s = new_live_session()
+    let _ = execute_command(mut s, "{\"compile\":{\"schema\":{\"x\":{\"value\":1},\"y\":{\"rule\":\"x * 2 + 1\"}},\"options\":{\"retainHistory\":false}}}")?
+    let _ = execute_command(mut s, "{\"restore\":{\"schema\":{\"x\":{\"value\":1},\"y\":{\"rule\":\"x * 2 + 1\"}},\"state\":{\"version\":2,\"values\":{\"x\":3,\"y\":999},\"rowKeys\":{},\"errors\":{},\"order\":{},\"presentContainers\":[]}}}")?
+    assert as_number(s.engine.read("y")?)? == 7.0
+    let revision = s.revision
+    assert issue_code(mut s, "{\"restore\":{\"schema\":{\"g.x\":{}},\"state\":{\"version\":2,\"values\":{\"g.x\":3},\"rowKeys\":{},\"errors\":{},\"order\":{},\"presentContainers\":[]}}}") == "WT_INVALID_COMMAND"
+    assert issue_code(mut s, "{\"restore\":{\"schema\":{\"x\":{}},\"state\":{\"version\":2,\"values\":{},\"values\":{},\"rowKeys\":{},\"errors\":{},\"order\":{},\"presentContainers\":[]}}}") == "WT_INVALID_COMMAND"
+    assert issue_code(mut s, "{\"compile\":{\"inputs\":{},\"inputs\":{}}}") == "WT_INVALID_COMMAND"
+    assert s.revision == revision
+    assert as_number(s.engine.read("y")?)? == 7.0
+}
+
+test "small arithmetic trees retain numeric bounds and lazy branches" {
+    let s = new_live_session()
+    let _ = execute_command(mut s, "{\"compile\":{\"inputs\":{\"x\":0},\"rules\":{\"a\":\"x * 2 + 999999999999999\",\"b\":\"x + 1000000000000000\",\"c\":\"x != 0 && 1 / x > 0\"}}}")?
+    assert as_number(s.engine.read("a")?)? == 999999999999999.0
+    assert as_number(s.engine.read("b")?)? == 1000000000000000.0
+    assert s.engine.read("c")? is Value.Boolean { value: false }
+    let _ = execute_command(mut s, "{\"batch\":[{\"path\":\"x\",\"value\":2}]}")?
+    assert as_number(s.engine.read("a")?)? == 1000000000000003.0
+    assert s.engine.read("c")? is Value.Boolean { value: true }
+}
+
+test "cached positions read current operands and never publish a preview or a partial reply" {
+    let live = new_live_session()
+    let _ = execute_command(mut live, "{\"compile\":{\"schema\":{\"a\":{\"value\":2},\"b\":{\"value\":3},\"out\":{\"rule\":\"a * b\"}},\"options\":{\"retainHistory\":false}}}")?
+    let bytes = Vec.filled<u8>(256, 0)
+    let pending = ""
+    assert submit_scalar(mut live, mut pending, "a", Value.Number { value: 4.0 }, 0, false, mut bytes)? > 8
+    assert live.engine.scalar_slots.contains("a")
+    let _ = execute_command(mut live, "{\"batch\":[{\"path\":\"b\",\"value\":5}]}")?
+    let revision = live.revision
+    assert submit_scalar(mut live, mut pending, "a", Value.Number { value: 7.0 }, 1, false, mut bytes)? > 8
+    assert as_number(live.engine.read("out")?)? == 20.0
+    assert live.revision == revision
+    assert submit_scalar(mut live, mut pending, "a", Value.Number { value: 7.0 }, 0, false, mut bytes[0..18])? < -3
+    assert pending.contains("\"out\":35")
+    assert as_number(live.engine.read("out")?)? == 35.0
+    assert live.revision == revision + 1
+    let _ = execute_command(mut live, "{\"compile\":{\"schema\":{\"b\":{\"value\":2},\"a\":{\"rule\":\"b * 3\"}},\"options\":{\"retainHistory\":false}}}")?
+    assert !live.engine.scalar_slots.contains("a")
+    assert issue_code(mut live, "{\"batch\":[{\"path\":\"a\",\"value\":1}]}") == "WT_READONLY_COMPUTED_FIELD"
+}

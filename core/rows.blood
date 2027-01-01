@@ -1,0 +1,170 @@
+namespace welltaut
+
+@derive(std.Json)
+pub struct Row {
+    key: str
+    index: u64
+}
+
+@derive(Copy)
+pub struct RowLimits {
+    per_collection: u64 = 100000
+    total: u64 = 100000
+    max_index: u64 = 1000000
+}
+
+// Slots identify concrete field paths. Presentation order changes independently.
+// Store only occupied slots so a sparse imported index never forces a dense array.
+priv struct RowSet {
+    keys: Map<u64, str>
+    slots: Map<str, u64>
+    order: RowOrder = RowOrder {}
+    next: u64
+}
+
+priv struct Rows {
+    roots: Map<str, RowSet>
+    descendants: RowContents = RowContents {}
+    sequence: u64
+    count: u64
+    limits: RowLimits
+}
+
+priv fn new_rows() -> Rows {
+    Rows { roots: Map.new(), sequence: 0, count: 0, limits: RowLimits {} }
+}
+
+priv fn ensure_collection(mut rows: Rows, path: str) -> u64 {
+    if rows.roots.index_of_opt(path) is .Some(i) { return i }
+    add_member(mut rows.descendants, path)
+    rows.roots.ensure(path.clone(), RowSet {
+        keys: Map.new(), slots: Map.new(), next: 0
+    })
+}
+
+priv fn collection_limit(path: str) -> SessionIssue {
+    SessionIssue { code: "WT_COLLECTION_LIMIT_EXCEEDED", path: path.clone() }
+}
+
+priv fn register_row(mut rows: Rows, path: str, index: u64, key: str) fails { SessionIssue } {
+    let i = ensure_collection(mut rows, path)
+    let set = rows.roots.values_view()[i]
+    if key.is_empty() || set.keys.contains(index) || set.slots.contains(key) { fail bad_request(path) }
+    if index > rows.limits.max_index || rows.count >= rows.limits.total || set.keys.len() >= rows.limits.per_collection {
+        fail collection_limit(path)
+    }
+    rows.roots.with_value_mut(i) { mut group =>
+        group.keys.insert(index, key.clone())
+        group.slots.insert(key.clone(), index)
+        append_slot(mut group.order, index)
+        if index >= group.next { group.next = index + 1 }
+    }
+    rows.count += 1
+}
+
+priv fn next_row_key(rows: Rows, path: str) -> str fails { SessionIssue } {
+    if rows.sequence >= 9007199254740991 { fail collection_limit(path) }
+    "${path}#${rows.sequence + 1}"
+}
+
+priv fn allocate_row(mut rows: Rows, path: str, index: u64) fails { SessionIssue } {
+    let key = next_row_key(rows, path)?
+    register_row(mut rows, path, index, key)?
+    rows.sequence += 1
+}
+
+priv fn slot_for_key(rows: Rows, path: str, key: str) -> Option<u64> {
+    let .Some(group) = rows.roots.get_view(path) else { return .None }
+    group.slots.lookup(key)
+}
+
+priv fn row_position(rows: Rows, path: str, index: u64) -> Option<u64> {
+    let .Some(group) = rows.roots.get_view(path) else { return .None }
+    order_rank(group.order, index)
+}
+
+priv struct OrderStep {
+    path: str
+    slot: u64
+    from: u64
+    to: u64
+}
+
+priv fn plan_move(rows: Rows, path: str, key: str, to: u64) -> OrderStep fails { SessionIssue } {
+    let .Some(slot) = slot_for_key(rows, path, key) else { fail command_issue(path, "rowKey") }
+    let .Some(from) = row_position(rows, path, slot) else { fail bad_request(path) }
+    let .Some(i) = rows.roots.index_of_opt(path) else { fail bad_request(path) }
+    if to >= rows.roots.values_view()[i].keys.len() { fail command_issue(path, "position") }
+    OrderStep { path: path.clone(), slot, from, to }
+}
+
+priv fn apply_move(mut rows: Rows, step: OrderStep, forward: bool) {
+    let .Some(i) = rows.roots.index_of_opt(step.path) else { assert false; return }
+    let from = if forward { step.from } else { step.to }
+    let to = if forward { step.to } else { step.from }
+    rows.roots.with_value_mut(i) { mut group =>
+        relocate_slot(mut group.order, step.slot, from, to)
+    }
+}
+
+priv fn move_row(mut rows: Rows, path: str, key: str, to: u64) -> bool fails { SessionIssue } {
+    let step = plan_move(rows, path, key, to)?
+    if step.from == step.to { return false }
+    apply_move(mut rows, step, true)
+    true
+}
+
+priv fn remove_row(mut rows: Rows, path: str, index: u64) -> bool {
+    let order = Vec.new<str>()
+    let removed = detach_row(mut rows, path, index, mut order)
+    restore_entries(mut rows.roots, mut order)
+    removed
+}
+
+priv fn detach_row(mut rows: Rows, path: str, index: u64, mut order: Vec<str>) -> bool {
+    let .Some(position) = row_position(rows, path, index) else { return false }
+    let .Some(i) = rows.roots.index_of_opt(path) else { return false }
+    rows.roots.with_value_mut(i) { mut group =>
+        if group.keys.remove(index) is .Some(key) { let _ = group.slots.remove(key) }
+        remove_slot(mut group.order, index, position)
+        group.next = branch(group.order, group.order.root).maximum
+    }
+    rows.count -= 1
+    if rows.descendants.members.remove("${path}[${index}]") is .Some(nested) {
+        for root in nested.items_view() {
+            if detach_entry(mut rows.roots, mut order, root) is .Some(subtree) {
+                rows.count -= subtree.keys.len()
+                for child in subtree.keys.keys_view() {
+                    let _ = rows.descendants.members.remove("${root}[${child}]")
+                }
+            }
+        }
+    }
+    true
+}
+
+priv fn list_rows(rows: Rows, path: str, presentation: bool) -> Vec<Row> {
+    let .Some(group) = rows.roots.get_view(path) else { return [] }
+    let slots = if presentation { ordered_slots(group.order) } else { group.keys.keys() }
+    if !presentation { slots.sort() }
+    let result = Vec.with_capacity<Row>(slots.len())
+    for index in slots {
+        if group.keys.lookup(index) is .Some(key) { result.push(Row { key: move key, index }) }
+    }
+    result
+}
+
+priv fn wildcard_keys(rows: Rows, pattern: str) -> Value {
+    let roots = Vec.new<str>()
+    if pattern.contains("[*]") {
+        for root in rows.roots.keys_view() {
+            if matches_wildcard(pattern, root) { roots.push(root.clone()) }
+        }
+        sort_by_row(mut roots)
+    } else { roots.push(pattern.clone()) }
+    let items = Vec.new<Value>()
+    for root in roots {
+        for row in list_rows(rows, root, false) { items.push(Value.Text { value: row.key.clone() }) }
+    }
+    Value.Array { items: move items }
+}

@@ -1,0 +1,142 @@
+namespace welltaut
+
+// Paths here have already matched the same template. Canonical row tokens
+// compare by digit count, then by digits. Padded rows never reach this sort.
+priv fn compare_rows(a: str, b: str) -> std.Ordering {
+    let i: u64 = 0
+    while i < a.len() && i < b.len() {
+        if a.byte(i) == '[' {
+            let lhs = row_end(a, i)
+            let rhs = row_end(b, i)
+            if lhs != rhs { return lhs.cmp(rhs) }
+        }
+        if a.byte(i) != b.byte(i) { return a.byte(i).cmp(b.byte(i)) }
+        i += 1
+    }
+    a.len().cmp(b.len())
+}
+
+priv fn column_values(cells: Map<str, Cell>, omitted: Set<str>, paths: [str], runtime: Runtime) -> Value fails { EvalIssue } {
+    let items = Vec.with_capacity<Value>(paths.len())
+    for path in paths {
+        let .Some(cell) = cells.get_view(path) else { continue }
+        if cell is Cell.Missing && path != runtime.candidate_path { continue }
+        items.push(read_operand(cells, omitted, path, runtime)?)
+    }
+    Value.Array { items: move items }
+}
+
+priv fn read_column(cells: Map<str, Cell>, omitted: Set<str>, pattern: str, runtime: Runtime) -> Value fails { EvalIssue } {
+    if cells.get_view(pattern) is .Some(cell) {
+        if cell is Cell.Column { paths } { return column_values(cells, omitted, paths, runtime)? }
+        if cell is Cell.Ready { value } {
+            if is_array(value) { return value.clone() }
+        }
+    }
+    let paths = Vec.new<str>()
+    for path in cells.keys_view() {
+        if matches_wildcard(pattern, path) { paths.push(path.clone()) }
+    }
+    sort_by_row(mut paths)
+    column_values(cells, omitted, paths, runtime)?
+}
+
+test "wildcard columns sort sparse rows numerically before applying a terminal index" {
+    let cells = Map.new<str, Cell>()
+    cells.insert("g[1].items[10].x", Cell.Ready { value: Value.Number { value: 10.0 } })
+    cells.insert("g[1].items[2].x", Cell.Ready { value: Value.Number { value: 2.0 } })
+    cells.insert("g[01].items[1].x", Cell.Ready { value: Value.Number { value: 100.0 } })
+    assert as_number(parse_expression("g[*].items[*].x[0]")?.evaluate(cells)?)? == 2.0
+    assert as_number(parse_expression("SUM(g[*].items[*].x)")?.evaluate(cells)?)? == 12.0
+}
+
+// Fuse column reads with SUM. Fall back to ordinary evaluation on any
+// exceptional term so read errors still precede aggregate errors.
+priv fn sum_column(cells: Map<str, Cell>, omitted: Set<str>, paths: [str], runtime: Runtime) -> Option<Value> {
+    let total: f64 = 0.0
+    let coefficient: i64 = 0
+    let scale: i64 = -1
+    let masked = !omitted.is_empty()
+    // Template rows often place consecutive column members a fixed number
+    // of declarations apart. Check the key at the predicted slot before
+    // using it. Irregular rows, holes and swapped entries use the map.
+    let previous = 0u64
+    let predicted = 0u64
+    for path in paths {
+        let index = predicted
+        if index >= cells.len() || cells.keys_view()[index] != path {
+            let .Some(found) = cells.index_of_opt(path) else { continue }
+            index = found
+        }
+        predicted = if index > previous { index + (index - previous) } else { index + 1 }
+        previous = index
+        let cell = cells.values_view()[index]
+        if cell is Cell.Missing || (masked && omitted.contains(path)) { continue }
+        let Cell.Ready { value } = cell else { return .None }
+        if value is Value.Null { continue }
+        if !runtime.decimal {
+            let Value.Number { value: x } = value else { return .None }
+            total += x
+            continue
+        }
+        let Value.Exact { value: x } = value else { return .None }
+        if x.numerator.is_zero() { continue }
+        if scale < 0 { scale = x.scale }
+        if scale < 0 || x.scale != scale || scale > runtime.policy.scale.to_i64() { return .None }
+        // Bound both operands before adding. Every prefix then fits i64
+        // and the configured digit budget, even before removing zeros.
+        let n = try { x.numerator.to_i64_checked()? } catch { std.Overflow { .. } => return .None }
+        if n <= -1000000000000000000 || n >= 1000000000000000000 { return .None }
+        coefficient += n
+        if coefficient <= -1000000000000000000 || coefficient >= 1000000000000000000 { return .None }
+    }
+    if !runtime.decimal {
+        return try { .Some(numeric(total)?) } catch { EvalIssue { .. } => .None }
+    }
+    if runtime.policy.intermediate_digits < 18 { return .None }
+    let text = scaled_string(std.bigint.BigInt.from_i64(coefficient), if scale < 0 { 0 } else { scale })
+    try { .Some(Value.Exact { value: decimal_result(text, runtime.policy)? }) } catch { EvalIssue { .. } => .None }
+}
+
+test "column sums preserve order, masking and decimal limits" {
+    let cells = Map.new<str, Cell>()
+    let paths: Vec<str> = ["a", "b", "c", "d"]
+    let omitted = Set.new<str>()
+    let runtime = Runtime { decimal: false, today: .None }
+    cells.insert("a", Cell.Ready { value: Value.Number { value: 1e20 } })
+    cells.insert("b", Cell.Ready { value: Value.Number { value: -1e20 } })
+    cells.insert("c", Cell.Ready { value: Value.Number { value: 3.0 } })
+    cells.insert("d", Cell.Missing)
+    let .Some(total) = sum_column(cells, omitted, paths, runtime) else { assert false; return }
+    assert as_number(total)? == 3.0
+    let _ = omitted.insert("c")
+    runtime.decimal = true
+    cells.insert("a", Cell.Ready { value: Value.Exact { value: parse_decimal("1.25")? } })
+    cells.insert("b", Cell.Ready { value: Value.Exact { value: parse_decimal("-2.35")? } })
+    let .Some(Value.Exact { value }) = sum_column(cells, omitted, paths, runtime) else { assert false; return }
+    assert value.canonical()? == "-1.1"
+    runtime.policy.intermediate_digits = 3
+    assert sum_column(cells, omitted, paths, runtime).is_none()
+    runtime.policy.intermediate_digits = 128
+    cells.insert("b", Cell.Ready { value: Value.Exact { value: parse_decimal("2.3")? } })
+    assert sum_column(cells, omitted, paths, runtime).is_none()
+    cells.insert("b", Cell.Ready { value: Value.Exact { value: parse_decimal("99999999999999999999.99")? } })
+    assert sum_column(cells, omitted, paths, runtime).is_none()
+}
+
+test "sums verify the column stride across swapped slots, omissions and holes" {
+    let cells = Map.new<str, Cell>()
+    let runtime = Runtime { decimal: false, today: .None }
+    let names: Vec<str> = ["a", "x", "b", "y", "c", "z", "d", "e"]
+    for i in 0..names.len() {
+        cells.insert(names[i].clone(), Cell.Ready { value: Value.Number { value: (i + 1).to_f64() } })
+    }
+    let paths: Vec<str> = ["a", "b", "c", "unknown", "e", "d"]
+    let omitted = Set.new<str>()
+    let _ = omitted.insert("d")
+    let .Some(total) = sum_column(cells, omitted, paths, runtime) else { assert false; return }
+    assert as_number(total)? == 17.0
+    let _ = cells.remove("x")
+    let .Some(next) = sum_column(cells, omitted, paths, runtime) else { assert false; return }
+    assert as_number(next)? == 17.0
+}

@@ -1,0 +1,243 @@
+namespace welltaut
+
+// The v1 calculation request is self-contained. A call owns its compiled
+// session and all decoded data until the response has been copied out.
+priv fn bad_request(path: str) -> SessionIssue {
+    SessionIssue { code: "WT_INVALID_COMMAND", path: path.clone() }
+}
+
+priv fn decode_input(v: std.json.Value, path: str) -> Value fails { SessionIssue } {
+    match v {
+        .Null => Value.Null,
+        .Str { value } => Value.Text { value: value.clone() },
+        .Bool { value } => Value.Boolean { value },
+        .Number { .. } => {
+            let .Some(n) = v.as_f64() else { fail bad_request(path) }
+            Value.Number { value: if n == 0.0 { 0.0 } else { n } }
+        },
+        .List { items } => {
+            let values = Vec.new<Value>()
+            for i in 0..items.len() { values.push(decode_input(items.get(i), path)?) }
+            Value.Array { items: move values }
+        },
+        .Object { .. } => decode_table(v, path)?,
+    }
+}
+
+priv fn encode_result(v: Value) -> std.json.Value fails { EvalIssue } {
+    match v {
+        Value.Null => std.json.Value.Null,
+        Value.Number { value } => std.json.Value.from_f64(value),
+        Value.Text { value } => std.json.Value.Str { value: value.clone() },
+        Value.Boolean { value } => std.json.Value.Bool { value },
+        Value.Exact { value } => std.json.Value.Str { value: value.canonical()? },
+        Value.Packed { table } => encode_table(table)?,
+        Value.Array { items } => {
+            let result = std.buf.new<std.json.Value>()
+            for child in items { result.push(encode_result(child)?) }
+            std.json.Value.List { items: move result }
+        },
+    }
+}
+
+priv fn object_fields(obj: std.json.Value) -> Map<str, std.json.Value> fails { SessionIssue } {
+    let .Object { keys, values } = obj else { fail bad_request("") }
+    let fields = Map.new<str, std.json.Value>()
+    for i in 0..keys.len() {
+        let path = keys.get(i).clone()
+        if fields.contains(path) || !valid_declaration(path, false) { fail bad_request(path) }
+        fields.insert(move path, values.get(i).clone())
+    }
+    fields
+}
+
+priv fn decode_edits(v: std.json.Value) -> Vec<Edit> fails { SessionIssue } {
+    let .List { items } = v else { fail bad_request("edits") }
+    let edits = Vec.new<Edit>()
+    for i in 0..items.len() {
+        let row = object_fields(items.get(i))?
+        let .Some(key) = row.get_view("path") else { fail bad_request("edits") }
+        let .Some(path) = key.as_str() else { fail bad_request("path") }
+        let .Some(value) = row.get_view("value") else { fail bad_request(path) }
+        if row.len() != 2 { fail bad_request(path) }
+        let input = decode_input(value, path)?
+        edits.push(Edit { path: move path, value: move input })
+    }
+    edits
+}
+
+priv fn read_result(s: Session, cells: Map<str, Cell>, path: str) -> std.json.Value fails { EvalIssue } {
+    encode_result(observed_value(s, cells, path)?)?
+}
+
+priv fn render_fields(s: Session, cells: Map<str, Cell>, paths: [str], metadata: str) -> str {
+    let values = std.json.object()
+    let errors = std.json.object()
+    let decimals = Vec.new<str>()
+    let diagnostics = Map.new<str, std.json.Value>()
+    for path in paths {
+        if cells.get_view(path) is .Some(cell) {
+            if cell is Cell.Missing || cell is Cell.Column { .. } { continue }
+            if cell is Cell.Ready { value: Value.Number { value } } {
+                values.push(path, std.json.Value.from_f64(value))
+                continue
+            }
+        }
+        let result = try { read_result(s, cells, path)? } catch {
+            EvalIssue { code, .. } => {
+                errors.push(path, std.json.Value.Str { value: code.clone() })
+                if !metadata.is_empty() {
+                    if cells.get_view(path) is .Some(cell) {
+                        if cell is Cell.Failed { issue } { diagnostics.insert(path.clone(), issue_record(s, path, issue, "evaluate")) }
+                    }
+                }
+                continue
+            },
+        }
+        if s.rules.contains(path) && s.exact.contains(path) && result.is_str() {
+            if cells.get_view(path) is .Some(cell) {
+                if cell is Cell.Ready { value } {
+                    if value is Value.Exact { .. } { decimals.push(path.clone()) }
+                }
+            }
+        }
+        values.push(path, result)
+    }
+    let data = values.finish().encode()
+    let problems = errors.finish().encode()
+    let tags = std.json.encode(decimals)
+    if !diagnostics.is_empty() { tags.push(",\"diagnostics\":${std.json.encode(diagnostics)}") }
+    "{\"ok\":true,\"values\":$data,\"errors\":$problems,\"decimals\":${tags}${metadata}}"
+}
+
+priv fn parse_json_request(input: [u8]) -> std.json.Value fails { SessionIssue } {
+    let request = try { std.json.decode_value_bytes(input, 128)? } catch {
+        std.json.Bad { .. } => fail bad_request(""),
+    }
+    request
+}
+
+priv fn compile_request(request: std.json.Value) -> Session fails { SessionIssue } {
+    compile_host_request(request, HostFunctions {})?
+}
+
+// Compile and restore envelopes can contain an entire document. Validate
+// all property names before decoding any values, preserving error order,
+// but borrow the sections directly from the JSON tree.
+priv fn section_names(obj: std.json.Value) -> Set<str> fails { SessionIssue } {
+    let .Object { keys, .. } = obj else { fail bad_request("") }
+    let names = Set.new<str>()
+    for i in 0..keys.len() {
+        let key = keys.get(i)
+        if !valid_declaration(key, false) || !names.insert(key.clone()) { fail bad_request(key) }
+    }
+    names
+}
+
+priv fn compile_host_request(request: std.json.Value, host: HostFunctions) -> Session fails { SessionIssue } {
+    let fields = section_names(request)?
+    // The schema envelope needs no legacy input, rule or precision tables.
+    // Keep all other combinations on the ordered error path below.
+    if fields.len() == 1 || (fields.len() == 2 && fields.contains("options")) {
+        if request.get_view("schema") is .Some(schema) {
+            let layout = empty_layout()
+            let declared = decode_fields(schema, "", mut layout, 0)?
+            layout.fields = move declared
+            return compile_sections(request, move layout, .None, host, false)?
+        }
+    }
+    compile_with_inputs(request, fields, host)?
+}
+
+priv fn compile_with_inputs(request: std.json.Value, fields: Set<str>, host: HostFunctions) -> Session fails { SessionIssue } {
+    let .Object { keys, values } = request else { fail bad_request("") }
+    let today: Option<str> = .None
+    let inputs = Map.new<str, Value>()
+    let rules = Map.new<str, str>()
+    let precision = Precision.new()
+    let edits = Vec.new<Edit>()
+    for i in 0..fields.len() {
+        let section = keys.get(i).clone()
+        if section == "schema" || section == "options" { continue }
+        if section == "today" {
+            today = .Some(calendar_day(values.get(i))?)
+            continue
+        }
+        if section == "edits" {
+            edits = decode_edits(values.get(i))?
+            continue
+        }
+        if section != "inputs" && section != "rules" && section != "precision" { fail bad_request(section) }
+        let entries = object_fields(values.get(i))?
+        for j in 0..entries.len() {
+            let path = entries.keys_view()[j].clone()
+            if section == "inputs" {
+                let value = decode_input(entries.values_view()[j], path)?
+                inputs.insert(move path, move value)
+            } else {
+                let .Some(text) = entries.values_view()[j].as_str() else { fail bad_request(path) }
+                if section == "rules" { rules.insert(move path, move text) }
+                else if text == "STANDARD" { let _ = precision.standard.insert(move path) }
+                else if text == "DECIMAL" { let _ = precision.decimal.insert(move path) }
+                else { fail bad_request(path) }
+            }
+        }
+    }
+    let layout = empty_layout()
+    if request.get_view("schema") is .Some(schema) {
+        if fields.contains("rules") || fields.contains("inputs") || fields.contains("precision") { fail bad_request("schema") }
+        let declared = decode_fields(schema, "", mut layout, 0)?
+        layout.fields = move declared
+    } else {
+        if !fields.contains("rules") { fail bad_request("rules") }
+        layout = scalar_layout(inputs, rules, precision)?
+    }
+    let s = compile_sections(request, move layout, move today, host, !fields.contains("schema"))?
+    if host.inspecting {
+        if !edits.is_empty() { fail bad_request("edits") }
+        return s
+    }
+    if !edits.is_empty() { let _ = s.batch(edits, false)? }
+    s
+}
+
+priv fn needs_rows(layout: Layout) -> bool {
+    for i in 0..layout.fields.len() {
+        let path = layout.fields.keys_view()[i]
+        if path.contains("[") || path.contains(".") || layout.fields.values_view()[i].template.is_some() { return true }
+    }
+    false
+}
+
+priv fn compile_sections(request: std.json.Value, move layout: Layout, move today: Option<str>, host: HostFunctions, check_names: bool) -> Session fails { SessionIssue } {
+    if request.get_view("options") is .Some(options) { decode_options(mut layout, options)? }
+    if check_names || needs_rows(layout) { initialize_rows(mut layout)? }
+    compile_candidate(move layout, move today, .None, host, host.inspecting)?
+}
+
+pub fn calculate_json(input: [u8]) -> str fails { SessionIssue } {
+    let s = compile_request(decode_request(input)?)?
+    restore_units(render_fields(s, s.cells, s.graph.declarations.keys_view(), ""), UnitOutput.Json)
+}
+
+priv fn render_failure(issue: SessionIssue) -> str {
+    let SessionIssue { code, path, reason, message } = issue
+    let result = "{\"ok\":false,\"code\":${std.json.encode(code)},\"path\":${std.json.encode(path)}"
+    if !(issue.details is std.json.Value.Null) { result.push(",\"details\":${issue.details.encode()}") }
+    if !reason.is_empty() { result.push(",\"reason\":${std.json.encode(reason)}") }
+    if !message.is_empty() { result.push(",\"message\":${std.json.encode(message)}") }
+    result.push("}")
+    restore_units(move result, UnitOutput.Json)
+}
+
+@export("wt_calculate_v1")
+pub fn calculate_v1(input: [u8], mut output: [u8]) -> i32 {
+    if input.len() > 1048576 { return -1 }
+    let reply = try { calculate_json(input)? } catch {
+        error => render_failure(error),
+    }
+    if reply.len() > 4194304 { return -1 }
+    if output.len() < reply.len() { return -reply.len().to_i32() }
+    for i in 0..reply.len() { output[i] = reply.byte(i) }
+    reply.len().to_i32()
+}

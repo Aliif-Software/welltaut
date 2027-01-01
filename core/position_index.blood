@@ -1,0 +1,104 @@
+namespace welltaut
+
+// A rule inside a child collection can read its own rank and its parent's.
+// Keep both reverse links, independent of value edges and evaluation order.
+priv struct RankReaders {
+    fields: Set<str> = Set.new()
+}
+
+priv fn collect_rank_readers(mut readers: Map<str, RankReaders>, path: str, expr: Expression) {
+    for node in expr.nodes {
+        let Node.Position { row, .. } = node else { continue }
+        let i = readers.ensure(row.clone(), RankReaders {})
+        readers.with_value_mut(i) { mut entry => let _ = entry.fields.insert(path.clone()) }
+    }
+}
+
+priv fn mark_rank(mut order: RowOrder, slot: u64) {
+    let id = slot + 1
+    while id != 0 {
+        let .Some(node) = order.nodes.lookup(id) else { return }
+        if id == slot + 1 { node.tracked = true }
+        else if node.has_tracked { return }
+        node.has_tracked = true
+        order.nodes.insert(id, node)
+        id = node.parent
+    }
+}
+
+priv fn clear_ranks(mut order: RowOrder) {
+    if !branch(order, order.root).has_tracked { return }
+    for i in 0..order.nodes.len() {
+        order.nodes.with_value_mut(i) { mut node =>
+            node.tracked = false
+            node.has_tracked = false
+        }
+    }
+}
+
+priv fn index_positions(mut s: Session) {
+    for i in 0..s.rules.len() {
+        collect_rank_readers(mut s.rank_readers, s.rules.keys_view()[i], s.rules.values_view()[i])
+    }
+    for i in 0..s.visibility.rules.len() {
+        collect_rank_readers(mut s.rank_readers, s.visibility.rules.keys_view()[i], s.visibility.rules.values_view()[i].expr)
+    }
+    for i in 0..s.validation.checks.len() {
+        for check in s.validation.checks.values_view()[i] {
+            if check is CompiledCheck.Test { rule } {
+                collect_rank_readers(mut s.rank_readers, s.validation.checks.keys_view()[i], rule.expr)
+            }
+        }
+    }
+    for i in 0..s.layout.rows.roots.len() {
+        s.layout.rows.roots.with_value_mut(i) { mut group => clear_ranks(mut group.order) }
+    }
+    for row in s.rank_readers.keys_view() {
+        let scope = row_scope(row)
+        let k = scope.starts.len() - 1
+        let .Some(i) = s.layout.rows.roots.index_of_opt(row[..scope.starts[k]]) else { continue }
+        s.layout.rows.roots.with_value_mut(i) { mut group => mark_rank(mut group.order, scope.indices[k]) }
+    }
+}
+
+@derive(Copy)
+priv struct RankSpan {
+    start: u64
+    end: u64
+}
+
+@derive(Copy)
+priv struct RankChange {
+    slot: u64
+    rank: u64
+}
+
+priv fn collect_ranks(order: RowOrder, id: u64, base: u64, span: RankSpan, mut result: Vec<RankChange>) {
+    if id == 0 || base >= span.end { return }
+    let node = branch(order, id)
+    if !node.has_tracked || base + node.size <= span.start { return }
+    let rank = base + branch(order, node.left).size
+    collect_ranks(order, node.left, base, span, mut result)
+    if node.tracked && span.start <= rank && rank < span.end {
+        result.push(RankChange { slot: id - 1, rank })
+    }
+    collect_ranks(order, node.right, rank + 1, span, mut result)
+}
+
+// A batch can cross the same row many times. Walk each disjoint changed
+// interval once, using final ranks, and skip branches with no subscriptions.
+priv fn affected_ranks(order: RowOrder, spans: Vec<RankSpan>) -> Vec<RankChange> {
+    let ordered = spans.clone()
+    ordered.sort_by { a, b => a.start.cmp(b.start) }
+    let result = Vec.new<RankChange>()
+    let current = ordered[0]
+    for i in 1..ordered.len() {
+        let next = ordered[i]
+        if next.start > current.end {
+            collect_ranks(order, order.root, 0, current, mut result)
+            current = next
+        } else if next.end > current.end { current.end = next.end }
+    }
+    collect_ranks(order, order.root, 0, current, mut result)
+    result
+}

@@ -1,0 +1,75 @@
+namespace welltaut
+
+// For independent appended rows, a point query needs only the declarations
+// and current inputs under its first row. Reuse the normal compiler so a
+// subtotal observes exactly the same decimal, visibility and error rules.
+priv fn scoped_candidate(draft: Draft, source: Session, root: str, slot: u64, prefix: str) -> Option<Session> {
+    let .Some(members) = draft.contents.members.get_view(prefix) else { return .None }
+    let .Some(group) = draft.layout.rows.roots.get_view(root) else { return .None }
+    let .Some(key) = group.keys.lookup(slot) else { return .None }
+    let layout = empty_layout()
+    layout.decimal = draft.layout.decimal
+    layout.default_decimal = draft.layout.default_decimal
+    layout.retain_history = draft.layout.retain_history
+    layout.reply_limit = draft.layout.reply_limit
+    layout.templates = draft.layout.templates.clone()
+    let inputs = Map.new<str, Value>()
+    try {
+        register_row(mut layout.rows, root, slot, key)?
+        for name in members.items_view() {
+            let .Some(field) = draft.layout.fields.get_view(name) else { continue }
+            // Runtime rules may have been bound with unresolved dependencies.
+            if field.runtime && (field.rule.is_some() || field.visibility.is_some()) { return .None }
+            layout.fields.insert(name.clone(), field.to_owned())
+            if draft.inputs.lookup(name) is .Some(value) { inputs.insert(name.clone(), move value) }
+            if draft.layout.rows.roots.lookup(name) is .Some(children) {
+                layout.rows.roots.insert(name.clone(), move children)
+            }
+        }
+        let row = compile_candidate(move layout, source.today.clone(), .Some(move inputs), source.host, true)?
+        for deps in row.graph.declarations.values_view() {
+            for dep in deps { if !dep.starts_with(prefix) { return .None } }
+        }
+        .Some(move row)
+    } catch {
+        // A missing root input or another external binding requires the full graph.
+        SessionIssue { .. } => .None,
+    }
+}
+
+priv fn pending_row(mut stage: Stage, path: str, lookup: bool) -> Option<Session> {
+    if !stage.append_only || stage.pending_rows.is_none() || stage.state.trace.enabled { return .None }
+    let scope = row_scope(path)
+    if scope.ends.is_empty() || path.contains("[*]") { return .None }
+    if stage.local_reads.is_none() { stage.local_reads = .Some(references_local_rows(stage.state)) }
+    if !(stage.local_reads ?? false) { return .None }
+    let root = path[..scope.starts[0]].clone()
+    let prefix = path[..scope.ends[0]].clone()
+    let .Some(draft) = std.mem.replace(mut stage.pending_rows, .None) else { return .None }
+    index_contents(mut draft)
+    let row: Option<Session> = if lookup { .None } else { row_formula(draft, stage.state, path, prefix, mut stage.formula_cache) }
+    if row.is_none() { row = scoped_candidate(draft, stage.state, root, scope.indices[0], prefix) }
+    stage.pending_rows = .Some(move draft)
+    let .Some(candidate) = row else { return .None }
+    if !candidate.layout.fields.contains(path) { return .None }
+    // A root aggregate may consume this row without contributing any input.
+    // Include those downstream links in the explanation without evaluating it.
+    include_external_readers(mut candidate.graph, stage.state.graph, path, prefix)
+    .Some(move candidate)
+}
+
+priv fn read_pending_row(mut live: LiveSession, index: u64, request: std.json.Value) -> Option<str> fails { SessionIssue } {
+    if live.stages[index].pending_rows.is_none() { return .None }
+    let .Object { keys, values } = request else { return .None }
+    if keys.len() != 1 { return .None }
+    let kind = keys.get(0)
+    if kind != "cell" && kind != "explain" && kind != "lookup" { return .None }
+    let .Some(path) = values.get(0).as_str() else { return .None }
+    let .Some(row) = pending_row(mut live.stages[index], path, kind == "lookup") else { return .None }
+    flush_path(mut row, path)?
+    // Pattern cache activity belongs to the surrounding savepoint.
+    if row.patterns.stats.misses > 0 { return .None }
+    std.mem.swap(mut live.engine, mut row)
+    defer std.mem.swap(mut live.engine, mut row)
+    .Some(stage_query(live, kind, values.get(0))?)
+}

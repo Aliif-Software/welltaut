@@ -1,0 +1,231 @@
+namespace welltaut
+
+test "staged dependency reads, nested rollback and hidden reset leave committed reads intact" {
+    let live = new_live_session()
+    let _ = execute_command(mut live, "{\"compile\":{\"schema\":{\"x\":{\"value\":2},\"y\":{\"rule\":\"x*2\"},\"note\":{\"value\":\"hello\",\"visibility\":{\"rule\":\"y>0\",\"onHide\":\"reset\"}}}}}")?
+    let _ = execute_command(mut live, "{\"stage\":{\"begin\":true}}")?
+    let _ = execute_command(mut live, "{\"stage\":{\"apply\":{\"path\":\"x\",\"value\":3}}}")?
+    let _ = execute_command(mut live, "{\"stage\":{\"begin\":null}}")?
+    let _ = execute_command(mut live, "{\"stage\":{\"apply\":{\"path\":\"x\",\"value\":-1}}}")?
+    let query = "{\"stage\":{\"read\":{\"explain\":\"note\"}}}"
+    let hidden = execute_command(mut live, query)?
+    assert hidden.contains("\"visible\":false") && hidden.contains("\"value\":\"hello\"")
+    assert issue_code(mut live, "{\"batch\":[]}") == "WT_TRANSACTION_ALREADY_ACTIVE"
+    let _ = execute_command(mut live, "{\"stage\":{\"discard\":null}}")?
+    assert execute_command(mut live, query)?.contains("\"visible\":true")
+    let _ = execute_command(mut live, "{\"stage\":{\"apply\":{\"path\":\"x\",\"value\":0}}}")?
+    let reply = execute_command(mut live, "{\"stage\":{\"seal\":null}}")?
+    assert reply.contains("\"note\":null")
+    assert reply.contains("\"evaluatedPaths\":[\"y\",\"y\"]")
+    assert as_number(live.engine.read("y")?)? == 4.0
+    assert live.past.is_empty() && live.revision == 1
+    assert issue_code(mut live, "{\"stage\":{\"apply\":{\"path\":\"x\",\"value\":2}}}") == "WT_INVALID_COMMAND"
+    let _ = execute_command(mut live, "{\"stage\":{\"commit\":null}}")?
+    assert live.revision == 2 && live.past.len() == 1
+    assert as_number(live.engine.read("y")?)? == 0.0
+    assert live.engine.read("note")? is Value.Null
+    let _ = execute_command(mut live, "{\"undo\":null}")?
+    assert as_number(live.engine.read("y")?)? == 4.0
+}
+
+test "a discarded staged schema leaves no rows, keys, history or retained views" {
+    let live = new_live_session()
+    let _ = execute_command(mut live, "{\"compile\":{\"schema\":{\"items\":{\"collection\":{\"itemSchema\":{\"n\":{\"value\":1}}}},\"total\":{\"rule\":\"SUM(items[*].n)\"}}}}")?
+    let _ = execute_command(mut live, "{\"stage\":{\"begin\":null}}")?
+    let _ = execute_command(mut live, "{\"stage\":{\"apply\":{\"type\":\"APPEND_ITEM\",\"path\":\"items\"}}}")?
+    let query = "{\"stage\":{\"read\":{\"rows\":\"items\"}}}"
+    assert execute_command(mut live, query)?.contains("items#1")
+    assert execute_command(mut live, "{\"stage\":{\"seal\":null}}")?.contains("\"total\":1")
+    let _ = execute_command(mut live, "{\"stage\":{\"discard\":null}}")?
+    assert issue_code(mut live, query) == "WT_NO_ACTIVE_TRANSACTION"
+    assert live.engine.layout.rows.sequence == 0
+    assert live.past.is_empty() && live.revision == 1
+}
+
+test "structural edits invalidate changed dependency sets and preserve unrelated results" {
+    let live = new_live_session()
+    let _ = execute_command(mut live, "{\"compile\":{\"schema\":{\"x\":{\"value\":2},\"unrelated\":{\"rule\":\"x*2\"},\"items\":{\"collection\":{\"itemSchema\":{\"n\":{\"value\":1}}}},\"total\":{\"rule\":\"SUM(items[*].n)\"}}}}")?
+    let _ = execute_command(mut live, "{\"stage\":{\"begin\":true}}")?
+    let _ = execute_command(mut live, "{\"stage\":{\"apply\":{\"type\":\"APPEND_ITEM\",\"path\":\"items\"}}}")?
+    let reply = execute_command(mut live, "{\"stage\":{\"seal\":null}}")?
+    assert reply.contains("\"evaluatedPaths\":[\"total\"]")
+    let _ = execute_command(mut live, "{\"stage\":{\"commit\":null}}")?
+    assert as_number(live.engine.read("unrelated")?)? == 4.0
+    assert as_number(live.engine.read("total")?)? == 1.0
+}
+
+test "preview predicates own no committed dirty paths, precision or pattern state" {
+    let live = new_live_session()
+    let schema = "{\"source\":{\"value\":\"^X$$\"},\"x\":{\"value\":\"X\",\"validations\":[{\"rule\":\"MATCH(value,source)\",\"message\":\"Wrong\"}]},\"n\":{\"rule\":\"LEN(x)\"}}"
+    let _ = execute_command(mut live, "{\"compile\":{\"schema\":${schema}}}")?
+    let before = execute_command(mut live, "{\"export\":null}")?
+    let bindings = live.engine.graph.dependencies("n")
+    for i in 0..4 {
+        let _ = execute_command(mut live, "{\"stage\":{\"begin\":null}}")?
+        let _ = execute_command(mut live, "{\"stage\":{\"apply\":{\"path\":\"x\",\"value\":\"ZZ\"}}}")?
+        let _ = execute_command(mut live, "{\"stage\":{\"apply\":{\"path\":\"source\",\"value\":\"^ZZ$$\"}}}")?
+        let _ = execute_command(mut live, "{\"stage\":{\"apply\":{\"type\":\"PATCH_METADATA\",\"path\":\"n\",\"payload\":{\"precision\":\"DECIMAL\"}}}}")?
+        let _ = execute_command(mut live, "{\"stage\":{\"seal\":null}}")?
+        let status = execute_command(mut live, "{\"stage\":{\"read\":{\"validationView\":{\"query\":{},\"context\":{\"preview\":true}}}}}")?
+        assert status.contains("\"ready\":true")
+        assert live.stages[0].state.exact.contains("n")
+        let _ = execute_command(mut live, "{\"stage\":{\"discard\":null}}")?
+        assert execute_command(mut live, "{\"export\":null}")? == before
+        assert live.engine.graph.dependencies("n") == bindings
+        assert live.engine.dirty.is_empty() && live.engine.conditional.is_empty()
+        assert live.stages.is_empty() && live.engine.frames.is_empty()
+        assert !live.engine.exact.contains("n")
+        assert execute_command(mut live, "{\"validationStatus\":{}}")?.contains("\"ready\":true")
+    }
+}
+
+test "structured replacements retire complete rows and roll back a late computed write" {
+    let live = new_live_session()
+    let _ = execute_command(mut live, "{\"compile\":{\"schema\":{\"lines\":{\"collection\":{\"itemSchema\":{\"qty\":{\"value\":3},\"double\":{\"rule\":\"qty * 2\"}}}}}}}")?
+    let _ = execute_command(mut live, "{\"structuredImport\":{\"mode\":\"patch\",\"data\":{\"lines\":[{\"qty\":7}]}}}")?
+    let before = execute_command(mut live, "{\"export\":null}")?
+    let rev = live.revision
+    assert issue_code(mut live, "{\"structuredImport\":{\"mode\":\"patch\",\"data\":{\"lines\":[{\"qty\":9},{\"double\":20}]}}}") == "WT_READONLY_COMPUTED_FIELD"
+    assert live.revision == rev
+    assert execute_command(mut live, "{\"export\":null}")? == before
+    let _ = execute_command(mut live, "{\"structuredImport\":{\"mode\":\"patch\",\"data\":{\"lines\":[]}}}")?
+    assert execute_command(mut live, "{\"structuredExport\":{}}")?.contains("\"lines\":[]")
+    let _ = execute_command(mut live, "{\"undo\":null}")?
+    assert execute_command(mut live, "{\"structuredExport\":{}}")?.contains("\"qty\":7")
+    assert live.revision == rev + 2
+}
+
+test "standalone expressions keep literal text and isolate inputs from compiled cells" {
+    let live = new_live_session()
+    let _ = execute_command(mut live, "{\"compile\":{\"schema\":{\"x\":{\"value\":42}}}}")?
+    let parsed = execute_command(mut live, "{\"parse\":{\"source\":\"x + 1.2300\"}}")?
+    assert parsed.contains("\"raw\":\"1.2300\"") && parsed.contains("\"dependencies\":[\"x\"]")
+    let value = execute_command(mut live, "{\"evaluate\":{\"source\":\"x + 1.2300\",\"values\":{\"x\":0.1},\"decimal\":{}}}")?
+    assert value.contains("\"value\":\"1.33\"")
+    assert as_number(live.engine.read("x")?)? == 42.0
+    assert live.revision == 1 && live.past.is_empty()
+}
+
+test "unpopulated column readers share precision through a cycle of absent declarations" {
+    let live = new_live_session()
+    let _ = execute_command(mut live, "{\"compile\":{\"schema\":{\"d\":{\"value\":\"1\",\"precision\":\"DECIMAL\"},\"items\":{\"collection\":{\"itemSchema\":{\"a\":{},\"b\":{\"rule\":\"items[0].a\"}}}},\"total\":{\"rule\":\"SUM(items[*].a)\"}}}}")?
+    let _ = execute_command(mut live, "{\"batch\":[{\"type\":\"PATCH_METADATA\",\"path\":\"items[0].a\",\"payload\":{\"rule\":\"items[2].b + d\"}}]}")?
+    let paths: Vec<str> = ["items[*].a", "items[2].b", "total"]
+    assert precision_paths(live.engine, paths) == paths
+}
+
+test "an input deletion remains observable while unrelated subsequent commands are clean" {
+    let live = new_live_session()
+    let _ = execute_command(mut live, "{\"compile\":{\"schema\":{\"x\":{},\"y\":{}}}}")?
+    let remove = "{\"batch\":[{\"type\":\"DELETE\",\"path\":\"x\"}]}"
+    assert execute_command(mut live, remove)?.contains("\"deletedPaths\":[\"x\"]")
+    assert execute_command(mut live, remove)?.contains("\"deletedPaths\":[\"x\"]")
+    assert !execute_command(mut live, "{\"batch\":[{\"path\":\"y\",\"value\":2}]}")?.contains("deletedPaths")
+    assert live.past.len() == 3
+}
+
+test "failed operands are tied to the selected branch and survive upstream propagation" {
+    let live = new_live_session()
+    let _ = execute_command(mut live, "{\"compile\":{\"schema\":{\"flag\":{\"value\":true},\"a\":{\"value\":null},\"b\":{\"value\":null},\"x\":{\"rule\":\"IF(flag,a+1,b+1)\"},\"y\":{\"rule\":\"x*2\"}}}}")?
+    let query = "{\"validationStatus\":{}}"
+    assert execute_command(mut live, query)?.contains("\"causePaths\":[\"a\"]")
+    let _ = execute_command(mut live, "{\"batch\":[{\"path\":\"flag\",\"value\":false}]}")?
+    let result = execute_command(mut live, query)?
+    assert !result.contains("\"causePaths\":[\"a\"]") && result.contains("\"causePaths\":[\"b\"]")
+}
+
+test "pending appends validate immediately and bind once before read, nesting and seal" {
+    let live = new_live_session()
+    let _ = execute_command(mut live, "{\"compile\":{\"schema\":{\"items\":{\"collection\":{\"itemSchema\":{\"n\":{\"value\":1},\"folder\":{\"group\":true},\"twice\":{\"rule\":\"n*2\"}}}},\"total\":{\"rule\":\"SUM(items[*].n)\"}}}}")?
+    let start = "{\"stage\":{\"begin\":null}}"
+    let append = "{\"stage\":{\"apply\":{\"type\":\"APPEND_ITEM\",\"path\":\"items\"}}}"
+    let _ = execute_command(mut live, start)?
+    let _ = execute_command(mut live, append)?
+    assert issue_code(mut live, "{\"stage\":{\"apply\":{\"type\":\"APPEND_ITEM\",\"path\":\"items\",\"payload\":{\"folder\":4}}}}") == "WT_INVALID_COMMAND"
+    let _ = execute_command(mut live, append)?
+    assert live.stages[0].state.layout.rows.count == 0
+    assert live.stages[0].pending_rows.is_some()
+    assert execute_command(mut live, "{\"stage\":{\"read\":{\"row\":{\"path\":\"items\",\"index\":1}}}}")?.contains("items#2")
+    assert live.stages[0].state.layout.rows.count == 2
+    assert execute_command(mut live, "{\"row\":{\"path\":\"items\",\"index\":1}}")?.contains("\"row\":null")
+    let _ = execute_command(mut live, append)?
+    let _ = execute_command(mut live, start)?
+    let _ = execute_command(mut live, append)?
+    let _ = execute_command(mut live, "{\"stage\":{\"discard\":null}}")?
+    let _ = execute_command(mut live, append)?
+    assert execute_command(mut live, "{\"stage\":{\"seal\":null}}")?.contains("\"total\":4")
+    let _ = execute_command(mut live, "{\"stage\":{\"commit\":null}}")?
+    assert execute_command(mut live, "{\"row\":{\"path\":\"items\",\"rowKey\":\"items#4\"}}")?.contains("\"index\":3")
+    assert as_number(live.engine.read("items[3].twice")?)? == 2.0
+    assert live.engine.layout.rows.sequence == 4
+}
+
+test "value projections overlay reads, preserve async evidence and refuse publication" {
+    let live = new_live_session()
+    let _ = execute_command(mut live, "{\"compile\":{\"schema\":{\"x\":{\"value\":2},\"y\":{\"rule\":\"x*2\"},\"note\":{\"value\":\"hello\",\"visibility\":{\"rule\":\"y>0\",\"onHide\":\"reset\"}}}}}")?
+    let .Some(ticket) = live.engine.begin_validation("x", Value.Number { value: 2.0 }) else { assert false; return }
+    let result = execute_command(mut live, "{\"stage\":{\"project\":[{\"path\":\"x\",\"value\":-1}]}}")?
+    assert result.contains("\"note\":null") && result.contains("\"y\":-2")
+    assert live.stages.is_empty() && live.engine.frames.is_empty()
+    let .Some(view) = live.projection else { assert false; return }
+    assert view.changes.after.len() == 3 && view.changes.visibility_after.len() == 1
+    assert issue_code(mut live, "{\"stage\":{\"read\":{\"read\":[\"unknown\"]}}}") == "WT_INVALID_COMMAND"
+    assert execute_command(mut live, "{\"explain\":\"note\"}")?.contains("\"visible\":true")
+    assert execute_command(mut live, "{\"stage\":{\"read\":{\"explain\":\"note\"}}}")?.contains("\"visible\":false")
+    assert issue_code(mut live, "{\"stage\":{\"commit\":null}}") == "WT_TRANSACTION_ALREADY_ACTIVE"
+    assert issue_code(mut live, "{\"stage\":{\"begin\":null}}") == "WT_TRANSACTION_ALREADY_ACTIVE"
+    assert issue_code(mut live, "{\"batch\":[]}") == "WT_TRANSACTION_ALREADY_ACTIVE"
+    assert as_number(live.engine.read("y")?)? == 4.0
+    let _ = execute_command(mut live, "{\"stage\":{\"discard\":null}}")?
+    assert live.projection.is_none() && live.revision == 1 && live.past.is_empty()
+    assert live.engine.resolve_validation(ticket, [])
+    assert issue_code(mut live, "{\"stage\":{\"project\":[{\"path\":\"x\",\"value\":8},{\"path\":\"y\",\"value\":4}]}}") == "WT_READONLY_COMPUTED_FIELD"
+    assert live.projection.is_none() && live.engine.frames.is_empty()
+    assert as_number(live.engine.read("x")?)? == 2.0
+}
+
+test "point reads preserve pending nested drafts and include external subscribers" {
+    let live = new_live_session()
+    let _ = execute_command(mut live, "{\"compile\":{\"schema\":{\"orders\":{\"collection\":{\"itemSchema\":{\"lines\":{\"collection\":{\"itemSchema\":{\"p\":{\"value\":\"0.1\",\"precision\":\"DECIMAL\"}}}},\"subtotal\":{\"rule\":\"SUM(lines[*].p)\"}}}},\"grand\":{\"rule\":\"SUM(orders[*].subtotal)\"}}}}")?
+    let _ = execute_command(mut live, "{\"stage\":{\"begin\":null}}")?
+    let _ = execute_command(mut live, "{\"stage\":{\"apply\":{\"type\":\"APPEND_ITEM\",\"path\":\"orders\"}}}")?
+    let child = "{\"stage\":{\"apply\":{\"type\":\"APPEND_ITEM\",\"path\":\"orders[0].lines\"}}}"
+    let read = "{\"stage\":{\"read\":{\"explain\":\"orders[0].subtotal\"}}}"
+    let _ = execute_command(mut live, child)?
+    let initial = execute_command(mut live, read)?
+    assert initial.contains("\"value\":\"0.1\"") && initial.contains("\"dependents\":[\"grand\"]")
+    let _ = execute_command(mut live, child)?
+    let next = execute_command(mut live, read)?
+    assert next.contains("\"value\":\"0.2\"") && live.stages[0].pending_rows.is_some()
+    assert live.stages[0].state.layout.rows.count == 0
+    let _ = execute_command(mut live, "{\"stage\":{\"seal\":null}}")?
+    assert next == execute_command(mut live, read)?
+    let _ = execute_command(mut live, "{\"stage\":{\"commit\":null}}")?
+    assert execute_command(mut live, "{\"read\":[\"grand\"]}")?.contains("\"grand\":\"0.2\"")
+}
+
+test "projected row reads match sealed cells across empty columns, numeric slots and mixed precision" {
+    let live = new_live_session()
+    let _ = execute_command(mut live, "{\"compile\":{\"schema\":{\"orders\":{\"collection\":{\"itemSchema\":{\"fee\":{\"value\":1},\"items\":{\"collection\":{\"itemSchema\":{\"p\":{\"value\":\"0.1\",\"precision\":\"DECIMAL\"}}}},\"sum\":{\"rule\":\"fee + SUM(items[*].p)\"}}}}}}}")?
+    let _ = execute_command(mut live, "{\"stage\":{\"begin\":false}}")?
+    let _ = execute_command(mut live, "{\"stage\":{\"apply\":{\"type\":\"APPEND_ITEM\",\"path\":\"orders\"}}}")?
+    let cell = "{\"stage\":{\"read\":{\"cell\":\"orders[0].sum\"}}}"
+    let explain = "{\"stage\":{\"read\":{\"explain\":\"orders[0].sum\"}}}"
+    let empty = execute_command(mut live, cell)?
+    assert empty.contains("\"value\":\"1\"")
+    for i in 0..12 {
+        let _ = execute_command(mut live, "{\"stage\":{\"apply\":{\"type\":\"APPEND_ITEM\",\"path\":\"orders[0].items\",\"payload\":{\"p\":\"$i.1\"}}}}")?
+    }
+    let before = execute_command(mut live, cell)?
+    let details = execute_command(mut live, explain)?
+    assert before.contains("\"value\":\"68.2\"")
+    let .Some(draft) = live.stages[0].pending_rows else { assert false; return }
+    let parsed = Map.new<str, Expression>()
+    let .Some(row) = row_formula(draft, live.stages[0].state, "orders[0].sum", "orders[0]", mut parsed) else { assert false; return }
+    let .Some(Cell.Column { paths }) = row.cells.get_view("orders[0].items[*].p") else { assert false; return }
+    assert paths[2] == "orders[0].items[2].p" && paths[10] == "orders[0].items[10].p"
+    let _ = execute_command(mut live, "{\"stage\":{\"seal\":null}}")?
+    assert before == execute_command(mut live, cell)? && details == execute_command(mut live, explain)?
+    let _ = execute_command(mut live, "{\"stage\":{\"discard\":null}}")?
+    assert live.engine.layout.rows.count == 0 && live.revision == 1
+}

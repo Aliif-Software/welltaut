@@ -1,0 +1,177 @@
+namespace welltaut
+
+priv fn reset_fields(mut draft: Draft, path: str, subtree: bool, erase: bool) fails { SessionIssue } {
+    restore_declaration_order(mut draft)
+    if !subtree {
+        let .Some(field) = draft.layout.fields.get_view(path) else { fail bad_request(path) }
+        ensure_writable(field, path)?
+    }
+    for i in 0..draft.layout.fields.len() {
+        let name = draft.layout.fields.keys_view()[i]
+        if name != path && (!subtree || !under_root(name, path)) { continue }
+        let field = draft.layout.fields.values_view()[i]
+        if field.group || field.template.is_some() || field.rule.is_some() { continue }
+        if !erase {
+            if field.initial is .Some(initial) {
+                let value = normalize_input(name, initial.clone(), decimal_input(draft.layout, field), draft.layout.decimal, "WT_INVALID_COMMAND")?
+                draft.inputs.insert(name.clone(), move value)
+                include_parents(mut draft.layout.present, name)
+                continue
+            }
+        }
+        if draft.inputs.remove(name).is_some() { let _ = draft.deletions.insert(name.clone()) }
+    }
+}
+
+priv fn patchable(key: str) -> bool {
+    key == "value" || key == "rule" || key == "precision" || key == "validations" || key == "visibility"
+}
+
+priv fn clear_metadata(mut field: Declaration, key: str, path: str) fails { SessionIssue } {
+    match key {
+        "value" => { field.initial = .None },
+        "rule" => { field.rule = .None },
+        "precision" => { field.precision = .Infer },
+        "visibility" => { field.visibility = .None },
+        "validations" => { field.has_checks = false; field.checks.clear() },
+        _ => fail bad_request(path),
+    }
+}
+
+priv fn checked_patch_rule(source: str, path: str, host: HostFunctions) fails { SessionIssue } {
+    let expr = try { declared_rule(path, source)? } catch { SessionIssue { .. } => fail invalid_field(path) }
+    check_patterns(expr, path, host.definitions)?
+}
+
+priv fn set_metadata(mut field: Declaration, key: str, raw: std.json.Value, path: str, host: HostFunctions) fails { SessionIssue } {
+    if !patchable(key) { fail bad_request(path) }
+    match key {
+        "value" => { field.initial = .Some(decode_input(raw, path)?) },
+        "rule" => {
+            let rule = field_text(raw, path)?
+            checked_patch_rule(rule, path, host)?
+            field.rule = .Some(move rule)
+        },
+        "precision" => { field.precision = decode_numeric_mode(raw, path)? },
+        "visibility" => {
+            let rule = decode_visibility(raw, path)?
+            checked_patch_rule(rule.source, path, host)?
+            field.visibility = .Some(move rule)
+        },
+        "validations" => {
+            let checks = decode_checks(raw, path)?
+            for check in checks { checked_patch_rule(check.source, path, host)? }
+            field.checks = move checks
+            field.has_checks = true
+        },
+        _ => fail bad_request(path),
+    }
+}
+
+// Existing row owners need no template discovery for an ordinary leaf
+// update or an extension outside their template.
+priv fn patch_is_local(layout: Layout, path: str) -> bool {
+    let scope = row_scope(path)
+    if scope.starts.is_empty() { return true }
+    if scope.starts.len() == 1 {
+        // A flat, implicit row has no item schema to materialize.
+        let root = path[..scope.starts[0]]
+        if !layout.fields.contains(root) && row_position(layout.rows, root, scope.indices[0]).is_some() { return true }
+    }
+    for level in 0..scope.starts.len() {
+        let root = path[..scope.starts[level]]
+        // An explicit leaf can reserve a slot before its collection is
+        // materialized. Declaring that collection changes wildcard binding.
+        if !layout.fields.contains(root) || row_position(layout.rows, root, scope.indices[level]).is_none() { return false }
+    }
+    if layout.fields.contains(path) { return true }
+    let level = scope.starts.len() - 1
+    let .Some(root) = layout.fields.get_view(path[..scope.starts[level]]) else { return false }
+    let .Some(id) = root.template else { return false }
+    !layout.templates[id].contains(path[scope.ends[level]+1..])
+}
+
+// A patch on a declared template field can introduce a sparse row. Unknown
+// runtime extensions use an identity without filling unrelated defaults.
+priv fn materialize_patch(mut draft: Draft, path: str) fails { SessionIssue } {
+    if patch_is_local(draft.layout, path) { return }
+    let existing = draft.layout.fields.contains(path)
+    let names = collect_symbols(draft.layout)?
+    let templated = !existing && names.templates.contains(wildcard_column(path))
+    let scope = row_scope(path)
+    for level in 0..scope.starts.len() {
+        let root = path[..scope.starts[level]].clone()
+        let slot = scope.indices[level]
+        if !draft.layout.fields.contains(root) {
+            if names.templates.lookup(wildcard_column(root)) is .Some(field) {
+                if field.template.is_some() { draft.layout.fields.insert(root.clone(), move field) }
+            }
+        }
+        let template: Option<u64> = .None
+        if draft.layout.fields.get_view(root) is .Some(field) { template = field.template }
+        if template.is_none() { continue }
+        if row_position(draft.layout.rows, root, slot).is_none() {
+            allocate_row(mut draft.layout.rows, root, slot)?
+            let _ = draft.layout.present.insert(root.clone())
+            include_parents(mut draft.layout.present, root)
+        }
+        if templated {
+            if template is .Some(id) { materialize_fields(mut draft, root, slot, id, true)? }
+        }
+    }
+}
+
+priv fn input_from_cell(value: Value, path: str) -> Value fails { SessionIssue } {
+    if value is Value.Exact { value: x } {
+        let text = try { x.canonical()? } catch { EvalIssue { .. } => fail bad_request(path) }
+        return Value.Text { value: move text }
+    }
+    value.clone()
+}
+
+priv fn patch_metadata(mut draft: Draft, path: str, updates: Map<str, std.json.Value>, unset: [str], source: Session) fails { SessionIssue } {
+    restore_declaration_order(mut draft)
+    materialize_patch(mut draft, path)?
+    let field = draft.layout.fields.lookup(path) ?? Declaration {}
+    let calculated = field.rule.is_some()
+    let removed = Set.new<str>()
+    for name in unset {
+        if updates.contains(name) || !removed.insert(name.clone()) { fail bad_request(path) }
+        clear_metadata(mut field, name, path)?
+    }
+    for i in 0..updates.len() {
+        set_metadata(mut field, updates.keys_view()[i], updates.values_view()[i], path, source.host)?
+    }
+    if (field.group || field.template.is_some()) && (field.rule.is_some() || field.initial.is_some()) { fail bad_request(path) }
+    // An explicit rule patch requests evaluation, even if the text did
+    // not change. An absent ancestor may have appeared since its last run.
+    if updates.contains("rule") { let _ = draft.recheck.insert(path.clone()) }
+    field.runtime = true
+    if field.rule.is_none() && !field.group && field.template.is_none() {
+        let value = draft.inputs.lookup(path)
+        if updates.contains("value") { value = field.initial.clone() }
+        else if calculated {
+            // A removed formula leaves its most recent result as an editable input.
+            let previous = compile_draft(draft.clone(), source)?
+            value = field.initial.clone()
+            if previous.cells.get_view(path) is .Some(cell) {
+                if cell is Cell.Ready { value: current } { value = .Some(current.clone()) }
+            }
+        }
+        if value is .Some(input) {
+            let normalized = normalize_input(path, input_from_cell(input, path)?, decimal_input(draft.layout, field), draft.layout.decimal, "WT_INVALID_COMMAND")?
+            draft.inputs.insert(path.clone(), move normalized)
+            include_parents(mut draft.layout.present, path)
+        }
+    } else { let _ = draft.inputs.remove(path) }
+    draft.layout.fields.insert(path.clone(), move field)
+}
+
+priv fn metadata_changed(before: Layout, after: Layout, path: str) -> bool {
+    let .Some(next) = after.fields.get_view(path) else { return false }
+    let .Some(previous) = before.fields.get_view(path) else { return true }
+    if !next.runtime && !previous.runtime { return false }
+    try {
+        declaration_record(before, previous)?.encode() != declaration_record(after, next)?.encode()
+    } catch { SessionIssue { .. } => true }
+}

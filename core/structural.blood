@@ -1,0 +1,167 @@
+namespace welltaut
+
+// Structural candidates retain the original defaults separately from current
+// input presence. Rules and graph edges are rebuilt from declarations only.
+priv struct Draft {
+    layout: Layout
+    inputs: Map<str, Value>
+    recheck: Set<str> = Set.new()
+    deletions: Set<str> = Set.new()
+    retired_fields: Set<str> = Set.new()
+    contents: RowContents = RowContents {}
+    contents_indexed: bool = false
+    removals: RemovalOrder = RemovalOrder {}
+}
+
+priv fn current_draft(s: Session) -> Draft {
+    let inputs = Map.new<str, Value>()
+    for path in s.layout.fields.keys_view() {
+        if s.rules.contains(path) { continue }
+        if s.cells.get_view(path) is .Some(cell) {
+            if cell is Cell.Ready { value } { inputs.insert(path.clone(), value.clone()) }
+        }
+    }
+    Draft {
+        layout: s.layout.clone(), inputs: move inputs, deletions: s.deletions.clone()
+        retired_fields: s.retired_fields.clone()
+    }
+}
+
+priv fn collection_template(layout: Layout, path: str) -> u64 fails { SessionIssue } {
+    if layout.fields.get_view(path) is .Some(field) {
+        if field.template is .Some(index) { return index }
+    }
+    fail SessionIssue {
+        code: "COMPILE_INVALID_METADATA", path: path.clone()
+        message: "COMPILE_INVALID_METADATA: No collection schema defined at \"${path}\""
+    }
+}
+
+priv fn ensure_writable(field: Declaration, path: str) fails { SessionIssue } {
+    if field.group || field.template.is_some() { fail bad_request(path) }
+    if field.rule.is_some() { fail SessionIssue { code: "WT_READONLY_COMPUTED_FIELD", path: path.clone() } }
+}
+
+priv fn set_draft_input(mut draft: Draft, path: str, input: Value) fails { SessionIssue } {
+    let .Some(field) = draft.layout.fields.get_view(path) else { fail bad_request(path) }
+    ensure_writable(field, path)?
+    let value = normalize_input(path, input.clone(), decimal_input(draft.layout, field), draft.layout.decimal, "WT_INVALID_COMMAND")?
+    draft.inputs.insert(path.clone(), move value)
+    include_parents(mut draft.layout.present, path)
+}
+
+// Keep the validated paths in template order. Installation consumes them
+// after the row identity is reserved, without rebuilding a map of inputs.
+priv struct PreparedMember {
+    path: str
+    existing: bool
+    input: Option<Value> = .None
+}
+
+// A rejected append leaves both prior rows and the next identity untouched.
+priv fn prepare_row(draft: Draft, prefix: str, template: u64, defaults: bool, overrides: Map<str, Value>) -> Vec<PreparedMember> fails { SessionIssue } {
+    let fields = draft.layout.templates[template]
+    let members = Vec.with_capacity<PreparedMember>(fields.len())
+    let count = draft.layout.fields.len()
+    for i in 0..fields.len() {
+        let name = fields.keys_view()[i]
+        let key = "${prefix}${name}"
+        let field = fields.values_view()[i]
+        let existing = draft.layout.fields.get_view(key)
+        if existing.is_none() { count += 1 }
+        let input: Option<Value> = .None
+        if defaults && field.template.is_none() {
+            if overrides.get_view(name) is .Some(value) {
+                let target = if existing is .Some(prior) { prior.to_owned() } else { field.clone() }
+                ensure_writable(target, key)?
+                input = .Some(normalize_input(key, value.to_owned(), decimal_input(draft.layout, target), draft.layout.decimal, "WT_INVALID_COMMAND")?)
+            } else if existing.is_none() && field.rule.is_none() {
+                if field.initial is .Some(initial) {
+                    input = .Some(normalize_input(key, initial.clone(), decimal_input(draft.layout, field), draft.layout.decimal, "COMPILE_INVALID_METADATA")?)
+                }
+            }
+        }
+        members.push(PreparedMember { path: move key, existing: existing.is_some(), input: move input })
+    }
+    if defaults && count > 100000 { fail invalid_field("") }
+    members
+}
+
+priv fn install_row(mut draft: Draft, template: u64, defaults: bool, move members: Vec<PreparedMember>) {
+    let fields = draft.layout.templates[template]
+    for i in 0..members.len() {
+        let key = std.mem.replace(mut members[i].path, "")
+        if std.mem.replace(mut members[i].input, .None) is .Some(value) {
+            draft.inputs.insert(key.clone(), move value)
+            include_parents(mut draft.layout.present, key)
+        }
+        if members[i].existing { continue }
+        let field = fields.values_view()[i]
+        if field.template.is_some() {
+            let _ = ensure_collection(mut draft.layout.rows, key)
+            if defaults {
+                let _ = draft.layout.present.insert(key.clone())
+                include_parents(mut draft.layout.present, key)
+            }
+        }
+        let member = field.clone()
+        member.from_template = true
+        draft.layout.fields.insert(move key, move member)
+    }
+}
+
+priv fn materialize_fields(mut draft: Draft, path: str, slot: u64, template: u64, defaults: bool) fails { SessionIssue } {
+    let prefix = "${path}[${slot}]."
+    let values = prepare_row(draft, prefix, template, defaults, Map.new())?
+    install_row(mut draft, template, defaults, move values)
+}
+
+priv fn append_row(mut draft: Draft, path: str, defaults: bool, overrides: Map<str, Value>) -> u64 fails { SessionIssue } {
+    restore_declaration_order(mut draft)
+    let template = collection_template(draft.layout, path)?
+    let i = ensure_collection(mut draft.layout.rows, path)
+    let slot = draft.layout.rows.roots.values_view()[i].next
+    let prefix = "${path}[${slot}]."
+    let values = prepare_row(draft, prefix, template, defaults, overrides)?
+    allocate_row(mut draft.layout.rows, path, slot)?
+    let _ = draft.layout.present.insert(path.clone())
+    include_parents(mut draft.layout.present, path)
+    install_row(mut draft, template, defaults, move values)
+    slot
+}
+
+priv fn append_item(mut draft: Draft, path: str, overrides: Map<str, Value>) fails { SessionIssue } {
+    let _ = append_row(mut draft, path, true, overrides)?
+}
+
+priv fn require_collection(layout: Layout, path: str) fails { SessionIssue } {
+    let .Some(field) = layout.fields.get_view(path) else { fail command_issue(path, "collection") }
+    if field.template.is_none() { fail command_issue(path, "collection") }
+}
+
+priv fn apply_mutation(mut draft: Draft, command: Mutation, source: Session) fails { SessionIssue } {
+    let fields = draft.layout.fields.len()
+    let present = draft.layout.present.len()
+    match command {
+        Mutation.Write { edit } => set_draft_input(mut draft, edit.path, edit.value)?,
+        Mutation.Delete { path } => {
+            let .Some(field) = draft.layout.fields.get_view(path) else { fail bad_request(path) }
+            ensure_writable(field, path)?
+            // An explicit DELETE is observable even if the net value is absent.
+            let _ = draft.deletions.insert(path.clone())
+            let _ = draft.inputs.remove(path)
+        },
+        Mutation.Reset { path, subtree, erase } => reset_fields(mut draft, path, subtree, erase)?,
+        Mutation.Patch { path, updates, unset } => patch_metadata(mut draft, path, updates, unset, source)?,
+        Mutation.Append { path, overrides } => append_item(mut draft, path, overrides)?,
+        Mutation.Remove { path, index } => remove_item(mut draft, path, index)?,
+        Mutation.RemoveKey { path, key } => {
+            if slot_for_key(draft.layout.rows, path, key) is .Some(index) { remove_item(mut draft, path, index)? }
+        },
+        Mutation.Move { path, key, position } => {
+            require_collection(draft.layout, path)?
+            let _ = move_row(mut draft.layout.rows, path, key, position)?
+        },
+    }
+    extend_contents(mut draft, fields, present)
+}

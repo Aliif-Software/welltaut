@@ -1,0 +1,106 @@
+namespace welltaut
+
+// Value-only commits retain changed cells. Structural entries own the layout
+// and current inputs at the opposite end of the transition.
+priv enum HistoryEntry {
+    Values { change: Delta }
+    Membership { entry: RowMembership }
+    Moves { steps: Vec<OrderStep>, paths: Vec<str>, predicates: Vec<str>, change: Delta }
+    Structure { restore: Draft }
+}
+
+priv fn committed_status(live: LiveSession) -> str {
+    live_metadata(live.revision + 1, if live.engine.layout.retain_history { 1 } else { 0 }, 0)
+}
+
+priv fn record_history(mut live: LiveSession, move entry: HistoryEntry) {
+    live.revision += 1
+    if !live.engine.layout.retain_history { return }
+    live.future.clear()
+    if live.past.len() == 50 { live.past.drop_front(1) }
+    live.past.push(move entry)
+}
+
+priv fn restore_cells(mut s: Session, cells: Map<str, Cell>) {
+    for i in 0..cells.len() {
+        s.cells.insert(cells.keys_view()[i].clone(), cells.values_view()[i].clone())
+    }
+}
+
+// Replaying values and reading a projection share the cell and visibility
+// update. Only a committed replay invalidates outstanding validation tickets.
+priv fn install_delta(mut engine: Session, change: Delta, forward: bool) {
+    for name in change.added_containers {
+        if forward { let _ = engine.layout.present.insert(name.clone()) }
+        else { let _ = engine.layout.present.remove(name) }
+    }
+    if forward {
+        restore_visibility(mut engine.visibility, change.visibility_after)
+        restore_cells(mut engine, change.after)
+    } else {
+        restore_visibility(mut engine.visibility, change.visibility_before)
+        restore_cells(mut engine, change.before)
+    }
+}
+
+priv fn restore_delta(mut engine: Session, change: Delta, redo: bool) {
+    install_delta(mut engine, change, redo)
+    invalidate_validation(mut engine, change.after.keys_view())
+    invalidate_validation(mut engine, change.visibility_after.keys_view())
+}
+
+// Validate the replacement and its response before consuming a history entry.
+priv fn replay(mut engine: Session, mut source: Vec<HistoryEntry>, mut destination: Vec<HistoryEntry>, redo: bool, move status: str) -> str fails { SessionIssue } {
+    let entry = source[source.len() - 1]
+    if entry is HistoryEntry.Membership { entry: row } {
+        let reply = render_membership(engine, row.path, move status)?
+        apply_membership(mut engine.layout.rows, row, redo)?
+        if source.try_pop() is .Some(previous) { destination.push(move previous) }
+        return reply
+    }
+    if entry is HistoryEntry.Moves { steps, paths, predicates, change } {
+        let changes = StructuralChanges { order: paths.clone(), predicates: predicates.clone() }
+        let reply = render_edit(engine, change, redo, move changes, move status)?
+        replay_moves(mut engine.layout.rows, steps, redo)
+        let _ = update_positions(mut engine, steps)
+        restore_delta(mut engine, change, redo)
+        if source.try_pop() is .Some(previous) { destination.push(move previous) }
+        return reply
+    }
+    if entry is HistoryEntry.Structure { restore } {
+        let draft = restore.clone()
+        if draft.layout.rows.sequence < engine.layout.rows.sequence {
+            draft.layout.rows.sequence = engine.layout.rows.sequence
+        }
+        let candidate = compile_draft(move draft, engine)?
+        let changes = structural_changes(engine, candidate)
+        let reply = render_changes(candidate, changes, move status)?
+        destination.push(HistoryEntry.Structure { restore: current_draft(engine) })
+        let _ = source.try_pop()
+        transfer_validation(engine, mut candidate, false)
+        engine = move candidate
+        return reply
+    }
+    let HistoryEntry.Values { change } = entry else { fail bad_request("history") }
+    let reply = render_delta(engine, change, redo, move status)?
+    restore_delta(mut engine, change, redo)
+    if source.try_pop() is .Some(previous) { destination.push(move previous) }
+    reply
+}
+
+priv fn traverse_history(mut live: LiveSession, redo: bool) -> str fails { SessionIssue } {
+    let past = live.past.len()
+    let future = live.future.len()
+    if (redo && future == 0) || (!redo && past == 0) {
+        return render_fields(live.engine, live.engine.cells, [], live_status(live))
+    }
+    let reply = if redo {
+        let status = live_metadata(live.revision + 1, past + 1, future - 1)
+        replay(mut live.engine, mut live.future, mut live.past, true, move status)?
+    } else {
+        let status = live_metadata(live.revision + 1, past - 1, future + 1)
+        replay(mut live.engine, mut live.past, mut live.future, false, move status)?
+    }
+    live.revision += 1
+    reply
+}

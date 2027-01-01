@@ -1,0 +1,55 @@
+namespace welltaut
+
+test "write and undo distinguish an absent parent, an empty object and a null field" {
+    let s = new_live_session()
+    let _ = execute_command(mut s, "{\"compile\":{\"schema\":{\"address.info.city\":{},\"address.info.name\":{}}}}")?
+    let initial = encode_snapshot(export_state(s.engine)?)
+    let edits = "[{\"path\":\"address.info.city\",\"value\":null},{\"path\":\"address.info.name\",\"value\":\"A\"}]"
+    let preview = execute_command(mut s, "{\"preview\":$edits}")?
+    assert preview.contains("\"presenceChangedPaths\":[\"address\",\"address.info\"]")
+    assert initial == encode_snapshot(export_state(s.engine)?)
+    let _ = execute_command(mut s, "{\"batch\":$edits}")?
+    let saved = encode_snapshot(export_state(s.engine)?)
+    assert saved.contains("\"address.info.city\":null")
+    let reply = traverse_history(mut s, false)?
+    assert reply.contains("\"deletedPaths\":[\"address.info.city\",\"address.info.name\"]")
+    assert initial == encode_snapshot(export_state(s.engine)?)
+    let _ = traverse_history(mut s, true)?
+    assert saved == encode_snapshot(export_state(s.engine)?)
+    let _ = execute_command(mut s, "{\"batch\":[{\"type\":\"DELETE\",\"path\":\"address.info.city\"},{\"type\":\"DELETE\",\"path\":\"address.info.name\"}]}")?
+    assert s.engine.layout.present.contains("address.info")
+    assert s.engine.layout.present.contains("address")
+}
+
+test "ordered imports validate the complete candidate before changing history" {
+    let s = new_live_session()
+    let _ = execute_command(mut s, "{\"compile\":{\"schema\":{\"lines\":{\"collection\":{\"itemSchema\":{\"n\":{}}}},\"count\":{\"rule\":\"COUNT(lines[*])\"}}}}")?
+    let state = "{\"version\":2,\"values\":{\"count\":99},\"errors\":{},\"rowKeys\":{\"lines\":[{\"index\":6,\"key\":\"K#34\"}]},\"order\":{\"lines\":[\"K#34\"]},\"presentContainers\":[\"lines\"]}"
+    let _ = execute_command(mut s, "{\"import\":{\"state\":$state}}")?
+    assert as_number(s.engine.read("count")?)? == 1.0
+    let _ = traverse_history(mut s, false)?
+    let initial = encode_snapshot(export_state(s.engine)?)
+    let corrupt = "{\"version\":2,\"values\":{},\"errors\":{},\"rowKeys\":{\"lines\":[{\"index\":6,\"key\":\"K#55\"}]},\"order\":{\"lines\":[\"K#55\"]},\"presentContainers\":[]}"
+    assert issue_code(mut s, "{\"import\":{\"state\":$corrupt}}") == "WT_INVALID_COMMAND"
+    assert s.past.is_empty() && s.future.len() == 1
+    assert initial == encode_snapshot(export_state(s.engine)?)
+    let _ = traverse_history(mut s, true)?
+    let _ = execute_command(mut s, "{\"batch\":[{\"type\":\"APPEND_ITEM\",\"path\":\"lines\"}]}")?
+    let result = list_rows(s.engine.layout.rows, "lines", false)
+    assert result[1].index == 7 && result[1].key == "lines#35"
+}
+
+test "history declarations follow all row owners and disappear with an absent parent" {
+    let source = new_rows()
+    let target = new_rows()
+    register_row(mut source, "orders", 3, "outer")?
+    register_row(mut source, "orders[3].lines", 5, "inner")?
+    register_row(mut target, "orders", 1, "outer")?
+    register_row(mut target, "orders[1].lines", 7, "inner")?
+    let name = "orders[3].lines[5].extra"
+    assert checkpoint_path(name, source, target) == .Some("orders[1].lines[7].extra")
+    let replaced = new_rows()
+    register_row(mut replaced, "orders", 3, "other")?
+    register_row(mut replaced, "orders[3].lines", 5, "inner")?
+    assert checkpoint_path(name, source, replaced).is_none()
+}

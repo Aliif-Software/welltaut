@@ -1,0 +1,212 @@
+namespace welltaut
+
+test "moving rows changes presentation but leaves numeric ordering and keys alone" {
+    let rows = new_rows()
+    allocate_row(mut rows, "items", 7)?
+    allocate_row(mut rows, "items", 900000)?
+    allocate_row(mut rows, "items", 42)?
+    assert move_row(mut rows, "items", "items#3", 0)?
+    assert !move_row(mut rows, "items", "items#3", 0)?
+    assert list_rows(rows, "items", true)[0].index == 42
+    assert list_rows(rows, "items", false)[0].index == 7
+    assert row_position(rows, "items", 7) == .Some(1)
+    assert row_position(rows, "items", 900000) == .Some(2)
+    assert move_row(mut rows, "items", "items#3", 2)?
+    assert row_position(rows, "items", 42) == .Some(2)
+    assert remove_row(mut rows, "items", 900000)
+    assert rows.roots.values_view()[0].next == 43
+    assert row_position(rows, "items", 42) == .Some(1)
+}
+
+test "removal clears nested row registries and preserves neighbours with shared prefixes" {
+    let rows = new_rows()
+    allocate_row(mut rows, "orders", 1)?
+    allocate_row(mut rows, "orders", 10)?
+    allocate_row(mut rows, "orders[1].lines", 40)?
+    allocate_row(mut rows, "orders[1].lines[40].parts", 4)?
+    allocate_row(mut rows, "orders[10].lines", 0)?
+    let Value.Array { items } = wildcard_keys(rows, "orders[*].lines") else { assert false; return }
+    assert items.len() == 2
+    assert same_value(items[0], Value.Text { value: "orders[1].lines#3" })
+    assert remove_row(mut rows, "orders", 1)
+    assert !remove_row(mut rows, "orders", 1)
+    assert rows.count == 2
+    assert rows.roots.len() == 2
+    assert slot_for_key(rows, "orders[10].lines", "orders[10].lines#5") == .Some(0)
+}
+
+test "row limit failure does not allocate another identity" {
+    let rows = new_rows()
+    rows.limits.total = 1
+    allocate_row(mut rows, "items", 0)?
+    let failed = try { allocate_row(mut rows, "items", 1)?; false } catch {
+        SessionIssue { code } => code == "WT_COLLECTION_LIMIT_EXCEEDED",
+    }
+    assert failed
+    assert rows.sequence == 1 && rows.count == 1
+    assert remove_row(mut rows, "items", 0)
+    allocate_row(mut rows, "items", 0)?
+    assert slot_for_key(rows, "items", "items#2") == .Some(0)
+}
+
+priv fn check_order(order: RowOrder, root: u64, parent: u64) -> u64 {
+    if root == 0 { return 0 }
+    let node = branch(order, root)
+    assert node.parent == parent
+    let left = check_order(order, node.left, root)
+    let right = check_order(order, node.right, root)
+    assert left <= right + 1 && right <= left + 1
+    assert node.height == 1 + (if left > right { left } else { right })
+    let a = branch(order, node.left)
+    let b = branch(order, node.right)
+    assert node.size == 1 + a.size + b.size
+    let top = if a.maximum > b.maximum { a.maximum } else { b.maximum }
+    assert node.maximum == (if root > top { root } else { top })
+    node.height
+}
+
+test "sparse rank tree stays balanced under repeated moves and front removals" {
+    let n: u64 = 4096
+    let order = RowOrder {}
+    for i in 0..n { insert_slot(mut order, i * 101, i) }
+    assert check_order(order, order.root, 0) <= 24
+    for i in 0..n {
+        let slot = i * 101
+        assert order_rank(order, slot) == .Some(0)
+        remove_slot(mut order, slot, 0)
+        insert_slot(mut order, slot, n - 1)
+        assert order_rank(order, slot) == .Some(n - 1)
+    }
+    assert check_order(order, order.root, 0) <= 24
+    let slots = ordered_slots(order)
+    assert slots.len() == n
+    let rebuilt = new_order(slots)
+    assert check_order(rebuilt, rebuilt.root, 0) <= 13
+    for i in 0..n {
+        assert slots[i] == i * 101
+        assert order_rank(rebuilt, slots[i]) == .Some(i)
+        remove_slot(mut order, slots[i], 0)
+    }
+    assert order.root == 0 && order.nodes.is_empty()
+}
+
+test "mixed rank edits preserve every slot and all navigation links" {
+    let order = RowOrder {}
+    for i in 0..127 { insert_slot(mut order, i, (i*17) % (i+1)) }
+    for i in 0..600 {
+        let slot = (i * 71) % 127
+        let target = (i * 47 + 9) % 127
+        let .Some(rank) = order_rank(order, slot) else { assert false; return }
+        remove_slot(mut order, slot, rank)
+        insert_slot(mut order, slot, target)
+        let slots = ordered_slots(order)
+        assert slots[target] == slot && slots.len() == 127
+        assert check_order(order, order.root, 0) <= 14
+        for j in 0..slots.len() { assert order_rank(order, slots[j]) == .Some(j) }
+    }
+}
+
+test "move journals detect inverse edits, roll back faults and traverse compact history" {
+    let live = new_live_session()
+    let _ = execute_command(mut live, "{\"compile\":{\"schema\":{\"rows\":{\"collection\":{\"itemSchema\":{}}}}}}")?
+    let append = "{\"type\":\"APPEND_ITEM\",\"path\":\"rows\"}"
+    let _ = execute_command(mut live, "{\"batch\":[${append},${append},${append}]}")?
+    let front = "{\"type\":\"MOVE_ITEM\",\"path\":\"rows\",\"rowKey\":\"rows#1\",\"toPosition\":0}"
+    let end = "{\"type\":\"MOVE_ITEM\",\"path\":\"rows\",\"rowKey\":\"rows#1\",\"toPosition\":2}"
+    let bad = "{\"type\":\"MOVE_ITEM\",\"path\":\"rows\",\"rowKey\":\"rows#4\",\"toPosition\":0}"
+    assert issue_code(mut live, "{\"batch\":[${end},${bad}]}") == "WT_INVALID_COMMAND"
+    assert live.revision == 2 && row_position(live.engine.layout.rows, "rows", 0) == .Some(0)
+    assert execute_command(mut live, "{\"preview\":[${end}]}")?.contains("orderChangedPaths")
+    assert row_position(live.engine.layout.rows, "rows", 0) == .Some(0)
+    assert execute_command(mut live, "{\"batch\":[${end}]}")?.contains("orderChangedPaths")
+    assert live.revision == 3 && live.past[1] is HistoryEntry.Moves { .. }
+    assert row_position(live.engine.layout.rows, "rows", 0) == .Some(2)
+    let _ = execute_command(mut live, "{\"undo\":null}")?
+    assert !execute_command(mut live, "{\"batch\":[${end},${front}]}")?.contains("orderChangedPaths")
+    assert live.revision == 4 && live.future.len() == 1
+    let _ = execute_command(mut live, "{\"redo\":null}")?
+    assert row_position(live.engine.layout.rows, "rows", 0) == .Some(2)
+}
+
+test "identity-only removals restore the previous rank without rewinding the key sequence" {
+    let live = new_live_session()
+    let _ = execute_command(mut live, "{\"compile\":{\"schema\":{\"rows\":{\"collection\":{\"itemSchema\":{}}}}}}")?
+    let append = "{\"batch\":[{\"type\":\"APPEND_ITEM\",\"path\":\"rows\"}]}"
+    let _ = execute_command(mut live, append)?
+    let _ = execute_command(mut live, append)?
+    assert live.past[1] is HistoryEntry.Membership { .. }
+    let remove = "{\"batch\":[{\"type\":\"REMOVE_ITEM\",\"path\":\"rows\",\"rowKey\":\"rows#1\"}]}"
+    let _ = execute_command(mut live, remove)?
+    assert live.past[2] is HistoryEntry.Membership { .. }
+    let revision = live.revision
+    assert !execute_command(mut live, remove)?.contains("membershipChangedPaths")
+    assert live.revision == revision && live.past.len() == 3
+    let _ = execute_command(mut live, "{\"undo\":null}")?
+    assert row_position(live.engine.layout.rows, "rows", 0) == .Some(0)
+    let _ = execute_command(mut live, "{\"undo\":null}")?
+    let _ = execute_command(mut live, append)?
+    assert slot_for_key(live.engine.layout.rows, "rows", "rows#3") == .Some(1)
+    assert live.future.is_empty()
+}
+
+test "rank subscribers skip untouched subtrees and restore induced resets on undo" {
+    let live = new_live_session()
+    let schema = "{\"rows\":{\"collection\":{\"itemSchema\":{}}},\"rows[0].rank\":{\"rule\":\"$$position\"},\"rows[2].note\":{\"value\":\"A\",\"visibility\":{\"rule\":\"$$position == 1\",\"onHide\":\"reset\"}},\"rows[3].n\":{\"value\":0},\"twice\":{\"rule\":\"rows[0].rank * 2\"}}"
+    let _ = execute_command(mut live, "{\"compile\":{\"options\":{\"positionBindings\":true},\"schema\":${schema}}}")?
+    let order = live.engine.layout.rows.roots.values_view()[0].order
+    let ranks = affected_ranks(order, [RankSpan { start: 0, end: 3 }])
+    assert ranks.len() == 2 && ranks[0].slot == 0 && ranks[1].slot == 2
+    let .Some(key) = live.engine.layout.rows.roots.values_view()[0].keys.lookup(0) else { assert false; return }
+    let step = "{\"type\":\"MOVE_ITEM\",\"path\":\"rows\",\"rowKey\":\"${key}\",\"toPosition\":2}"
+    let preview = execute_command(mut live, "{\"preview\":[${step}]}")?
+    assert preview.contains("\"rows[2].note\":null") && preview.contains("\"twice\":4")
+    assert as_number(live.engine.read("twice")?)? == 0.0
+    let _ = execute_command(mut live, "{\"batch\":[${step}]}")?
+    assert as_number(live.engine.read("twice")?)? == 4.0
+    assert !live.engine.is_visible("rows[2].note")
+    let _ = execute_command(mut live, "{\"undo\":null}")?
+    assert as_number(live.engine.read("twice")?)? == 0.0
+    assert same_value(live.engine.read("rows[2].note")?, Value.Text { value: "A" })
+    let _ = execute_command(mut live, "{\"redo\":null}")?
+    assert live.engine.read("rows[2].note")? is Value.Null
+    assert as_number(live.engine.read("twice")?)? == 4.0
+}
+
+test "noncontiguous draft removals preserve field and root order across slot reuse" {
+    let live = new_live_session()
+    let child = "{\"collection\":{\"itemSchema\":{\"n\":{\"value\":1}}}}"
+    let parent = "{\"tag\":{},\"items\":$child}"
+    let schema = "{\"orders\":{\"collection\":{\"itemSchema\":$parent}},\"extra\":$child}"
+    let _ = execute_command(mut live, "{\"compile\":{\"schema\":$schema}}")?
+    let draft = current_draft(live.engine)
+    for i in 0..5 { let _ = append_row(mut draft, "orders", true, Map.new())? }
+    for i in 0..5 { let _ = append_row(mut draft, "orders[$i].items", true, Map.new())? }
+    remove_item(mut draft, "orders", 1)?
+    remove_item(mut draft, "orders", 0)?
+    remove_item(mut draft, "orders", 4)?
+    assert !draft.removals.fields.is_empty() && !draft.removals.roots.is_empty()
+    assert append_row(mut draft, "orders", true, Map.new())? == 4
+    assert draft.removals.fields.is_empty() && draft.removals.roots.is_empty()
+    let fields = std.text.join(draft.layout.fields.keys(), ",")
+    assert fields == "orders,extra,orders[2].tag,orders[2].items,orders[3].tag,orders[3].items,orders[2].items[0].n,orders[3].items[0].n,orders[4].tag,orders[4].items"
+    assert std.text.join(draft.layout.rows.roots.keys(), ",") == "orders,extra,orders[2].items,orders[3].items,orders[4].items"
+    assert draft.layout.rows.count == 5
+}
+
+test "tail insertion preserves sparse ranks, subtree maxima and existing rank subscriptions" {
+    let order = RowOrder {}
+    for i in 0..2000 {
+        let slot = (i * 673) % 2003
+        append_slot(mut order, slot)
+        if i % 17 == 0 { mark_rank(mut order, slot) }
+        if i % 73 == 0 { let _ = check_order(order, order.root, 0) }
+    }
+    let _ = check_order(order, order.root, 0)
+    for i in 0..2000 {
+        let slot = (i * 673) % 2003
+        assert order_rank(order, slot) == .Some(i)
+        let node = branch(order, slot + 1)
+        assert node.tracked == (i % 17 == 0)
+        assert node.has_tracked == (node.tracked || branch(order, node.left).has_tracked || branch(order, node.right).has_tracked)
+    }
+}

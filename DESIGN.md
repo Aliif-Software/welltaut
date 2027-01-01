@@ -40,6 +40,145 @@ why.
 5. Core owns the rules. Adapters read Core state. Do not reimplement visibility, validation, or
    coercion in adapter code.
 
+### Blood execution and publication
+
+The SDK shares the public value and error contracts with the TypeScript engine.
+Its implementation uses the following shortcuts.
+
+- `core/wildcard_values.blood` sums a bound numeric column in numeric row order
+  without materializing an array. The distance between the last two cell
+  offsets predicts the next one. Each prediction requires an in-bounds
+  offset and an exact path match. On a miss the engine looks up the path
+  in the map and continues in the same column order. The scan allocates
+  no additional index and retains no offsets across edits.
+  The exact path requires at least 18 intermediate digits. Nonzero
+  coefficients must share a nonnegative scale within the policy.
+  Each coefficient and running sum must have magnitude below `10^18`.
+  A failed guard retries ordinary evaluation to preserve error ordering.
+- `core/transaction.blood` reuses dirty paths only for independent sinks or a
+  verified single chain without expanded edges. Other cases run the graph planner.
+- The binding can send captured numeric batches, single edits, staged row
+  operations and callback batch boundaries through
+  [optional compact exports](docs/BLOOD-ABI.md#optional-compact-edits).
+  A declined operation can use JSON. A pending reply must be taken exactly once.
+  The handle owns a boxed session so moving the handle during a call does
+  not copy the entire session.
+- Compilation indexes the full graph by declaration order and records direct
+  edges before expanded edges, counting shared edges once. Kahn’s queue
+  preserves the order of the general planner. Callback stages reuse locality
+  checks for immutable row templates until another edit or a binding step.
+- Appends validate template members before reserving a key. Installation
+  consumes the prepared paths and inputs in declaration order. The AVL tree
+  updates sizes and maximum slots along the right branch, stopping height
+  calculations once the subtree height stabilizes. Moving an existing row
+  preserves its position subscriptions through the general insertion path.
+- During an append-only stage, a point read of the row’s only formula can
+  bind the expression against its local inputs. The evaluator uses concrete
+  members in numeric slot order and infers precision from those inputs.
+  Missing members, empty columns, chained rules, validation and visibility
+  use the scoped or full compiler. A read never publishes the draft.
+- With session history disabled, an isolated edit can compute a terminal
+  expression before changing either cell. A prepared numeric batch checks
+  for repeated inputs and shared outputs before publishing in declaration
+  order. Immediate numeric batches can reuse the plan when inputs have
+  no dependents and write order already matches declaration order. Each
+  immediate write still passes the usual validation. A flat numeric checkpoint
+  can reuse pure expressions after snapshot validation and comparison of all
+  declarations. Other edits use the journal.
+  Both paths check the reply size before committing. An oversized reply
+  leaves the document and revision unchanged.
+- Root formulas that use only declared, plain field references can bind
+  directly in expression order. Row scopes, positional references and
+  validation use the general binder. Precision inference can read ordinary
+  value dependencies from the graph. Templates retain their own inputs,
+  and visibility dependencies stay separate from value dependencies.
+- Compile and export have separate session handlers so a WebAssembly runtime
+  with lazy compilation can defer other commands until they are used.
+- Short binary expressions evaluate left to right with a limit of four
+  operator levels. Logical operators, errors and unsupported operands go
+  through the evaluator. An isolated visibility predicate reads stored values.
+  Resets, diagnostics and downstream consumers require the transaction planner.
+- While linting, Blood records whether any field or nested template
+  declares a calculation, visibility rule or validation. If none do,
+  declaration and default checks suffice. An invalid rule still counts
+  so the linter can report independent cycles in the same schema.
+- On a schema without rows or visibility rules, Blood caches up to 1,024
+  inputs with a single terminal formula lazily on the first eligible
+  numeric edit. Each entry stores the positions of the input, target and
+  expression. Every edit reads the current operands. Recompilation creates
+  a fresh session. In-place row edits are confined to collection schemas.
+- Flat schemas without templates, dots or brackets mark `Shape.flat` true
+  and skip building `Shape.children` at compile time. Callers that need
+  ordered children compute them on demand.
+- Optional compact exports `wt_session_compile_v1`, `wt_session_export_v1`,
+  `wt_session_edit_v2`, and `wt_session_numbers_v2` handle flat ASCII schemas,
+  flat primitive exports, single edits with exact decimals or retained history,
+  and numeric or boolean batch replies without JSON encoding.
+  `wt_session_edit_v2` adds tag 5 for canonical ASCII `Value.Exact` strings
+  (recorded in `decimals`), tag 6 for `canUndo: true`, and tag 7 for
+  `canRedo: true`. The C, .NET, Python, and TypeScript bindings use
+  `wt_session_edit_v2` when exported. The Python binding caches Wasmtime's
+  unchecked call path and a reusable scratch buffer with safe fallback.
+  The .NET binding formats compact replies into UTF-8 bytes directly for
+  `Protocol.Read`, formatting exact safe integer doubles without float
+  formatting overhead. Any unsupported input, error, non-ASCII string,
+  diagnostic, or oversized reply returns zero or falls back to the pending
+  JSON mailbox before mutating state.
+- The Node package also ships a slim import-free `welltaut-scalar.wasm`
+  module built from `scalar_core/`. It omits collections, visibility,
+  validation, custom precision policies, host extensions, retained history, `std.json`,
+  `std.num.parse_f64`, `std.text`, `std.bytes`, `Map`, and nested `Vec`
+  types. Names, string values, and rule sources live in one flat byte
+  buffer indexed by `u32` offsets and an FNV-1a table with a 64-probe
+  limit. Numeric literals use exact up-to-15-digit decimal parsing.
+  Under the default policy, a flat document with decimal string inputs
+  and integer operands can use checked fixed-point arithmetic. Slots
+  store an integer coefficient of at most 15 digits and a scale of at
+  most 15. Division must terminate within those bounds. Numeric branches
+  of a decimal expression must also stay exact. A failed check rolls
+  back tentative writes before the full engine evaluates the action.
+  Plain `WtEngine` instances in Node and browsers start on `welltaut-scalar.wasm`,
+  answer `isComputedField()` via `wt_scalar_is_rule_v1` without
+  promoting, and promote lazily to `welltaut.wasm` on any unsupported
+  schema feature, edit, error, inspection, or transaction API.
+  `dispatch()` invokes `clock` and `idGenerator` before mutating the
+  scalar session and re-checks whether a callback promoted the engine.
+  Promotion compiles the original compact schema bytes into
+  `welltaut.wasm`, reserves WebAssembly memory for large schemas, and
+  replays only edited scalar inputs so schema defaults remain intact
+  without exporting or importing the full document. If promotion fails,
+  the scalar session stays active.
+- The default browser entry embeds the full engine compressed with Zstandard.
+  It expands the bytes synchronously once, on first full use. The external
+  entry accepts a precompiled module through `installWasm`. Browser pattern
+  helpers use a separate build of Core's bounded matcher. Worker and Python
+  consumers use the full module. C and .NET use the native library.
+- Schemas without templates reuse `layout.fields` for symbol lookups
+  instead of copying all field names into a separate `Set`. Fresh compile
+  registrations skip `Graph.unregister` for unseen nodes.
+- The JavaScript binding defers builtin `FunctionRegistry` wrapper
+  creation until `getFunctionRegistry()` reads a builtin, fuses schema
+  depth, default, normalization and calendar checks into one pass, reuses
+  a single stateless lint session per runtime, and assigns monotonic
+  `transactionId` suffixes per engine.
+- A positive compact edit reply contains only primitive values and
+  visibility flags. The JavaScript binding checks the reply identity
+  before skipping structural work. A JSON reply, including one returned
+  through the pending mailbox, goes through full publication. Each
+  notification uses the observer list in effect when it started.
+- A restored checkpoint without rows can transfer its decoded declarations
+  into the new layout. Container presence comes from the snapshot. Inputs
+  still pass validation, and computed fields are recalculated.
+- Compact transport applies only to the exact command the JavaScript binding
+  submits synchronously. The binding consumes eligibility once and restores
+  the enclosing scope when a nested write returns or throws.
+- The JavaScript lifecycle exposes committed values and decimal tags to
+  synchronous observers during notification. Nested notifications restore
+  the outer context on exit. Missing values use the normal session read.
+- Large schema compilation can reserve WebAssembly pages once, accounting
+  for existing pages. The maximum advance target is 160 MiB. The allocator
+  may grow further. See the [benchmark report](docs/BLOOD-BENCHMARKS.md).
+
 ## 3. Verified invariants
 
 These behaviors are verified in the source. Do not rewrite or break them. If evidence contradicts

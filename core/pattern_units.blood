@@ -1,0 +1,168 @@
+namespace welltaut
+
+pub struct PatternIssue {
+    reason: str
+    offset: u64
+}
+
+priv fn pattern_error(reason: str, offset: u64) -> PatternIssue {
+    PatternIssue { reason: reason.clone(), offset }
+}
+
+priv fn utf16_units(text: str, limit: u64, reason: str) -> Vec<u32> fails { PatternIssue } {
+    let units = Vec.new<u32>()
+    let cursor = UnitCursor {}
+    loop {
+        let unit = next_unit(mut cursor, text)
+        if unit == UNIT_END { break }
+        if units.len() == limit { fail pattern_error(reason, if reason == "input" { 0 } else { limit }) }
+        units.push(unit)
+    }
+    units
+}
+
+priv struct PatternReader {
+    units: Vec<u32>
+    pos: u64
+    classes: Vec<Vec<Interval>>
+}
+
+@derive(Copy)
+priv struct Interval { lo: u32, hi: u32 }
+
+priv fn look(r: PatternReader, ahead: u64) -> u32 {
+    if r.pos + ahead >= r.units.len() { return 65536 }
+    r.units[r.pos + ahead]
+}
+
+priv fn consume(mut r: PatternReader, token: u32) -> bool {
+    if look(r, 0) != token { return false }
+    r.pos += 1
+    true
+}
+
+priv fn complement(ranges: [Interval]) -> Vec<Interval> {
+    let result = Vec.new<Interval>()
+    let start: u32 = 0
+    for span in ranges {
+        if span.lo > start { result.push(Interval { lo: start, hi: span.lo - 1 }) }
+        start = span.hi + 1
+    }
+    if start <= 65535 { result.push(Interval { lo: start, hi: 65535 }) }
+    result
+}
+
+priv fn shorthand(code: u32) -> Vec<Interval> {
+    let ranges: Vec<Interval> = [Interval { lo: 48, hi: 57 }]
+    if code == 'w' || code == 'W' {
+        ranges.push(Interval { lo: 65, hi: 90 })
+        ranges.push(Interval { lo: 95, hi: 95 })
+        ranges.push(Interval { lo: 97, hi: 122 })
+    }
+    if code == 's' || code == 'S' {
+        ranges = [
+            Interval { lo: 9, hi: 13 }, Interval { lo: 32, hi: 32 },
+            Interval { lo: 160, hi: 160 }, Interval { lo: 5760, hi: 5760 },
+            Interval { lo: 8192, hi: 8202 }, Interval { lo: 8232, hi: 8233 },
+            Interval { lo: 8239, hi: 8239 }, Interval { lo: 8287, hi: 8287 },
+            Interval { lo: 12288, hi: 12288 }, Interval { lo: 65279, hi: 65279 },
+        ]
+    }
+    if code == 'S' || code == 'D' || code == 'W' { return complement(ranges) }
+    ranges
+}
+
+priv enum Unit {
+    Literal { code: u32 }
+    Class { ranges: Vec<Interval> }
+}
+
+priv fn unit(mut r: PatternReader, in_class: bool) -> Unit fails { PatternIssue } {
+    let start = r.pos
+    let ch = look(r, 0)
+    if ch == 65536 { fail pattern_error("syntax", start) }
+    r.pos += 1
+    if ch != '\\' {
+        if in_class && (ch == '[' || ((ch == '&' || ch == '-') && ch == look(r, 0))) {
+            fail pattern_error("unsupported", start)
+        }
+        return Unit.Literal { code: ch }
+    }
+    let esc = look(r, 0)
+    if esc == 65536 { fail pattern_error("syntax", r.pos) }
+    r.pos += 1
+    for special in "^$$\\.*+?()[]{}|/".chars() {
+        if esc == special { return Unit.Literal { code: esc } }
+    }
+    if in_class && esc == '-' { return Unit.Literal { code: esc } }
+    for short in "dDwWsS".chars() {
+        if esc == short { return Unit.Class { ranges: shorthand(esc) } }
+    }
+    let code: u32 = match esc {
+        'n' => 10, 'r' => 13, 't' => 9, 'f' => 12, 'v' => 11,
+        'x' | 'u' => {
+            if esc == 'u' && look(r, 0) == '{' { fail pattern_error("unsupported", start) }
+            let width: u64 = if esc == 'x' { 2 } else { 4 }
+            let value: u32 = 0
+            for _i in 0..width {
+                let c = look(r, 0)
+                let hex = if c >= '0' && c <= '9' { c - 48 }
+                    else if c >= 'A' && c <= 'F' { c - 55 }
+                    else if c >= 'a' && c <= 'f' { c - 87 }
+                    else { fail pattern_error("syntax", r.pos) }
+                value = value * 16 + hex
+                r.pos += 1
+            }
+            value
+        },
+        _ => fail pattern_error("unsupported", start),
+    }
+    Unit.Literal { code }
+}
+
+priv fn character_class(mut r: PatternReader) -> Unit fails { PatternIssue } {
+    let start = r.pos - 1
+    let negated = consume(mut r, '^')
+    let ranges = Vec.new<Interval>()
+    while look(r, 0) != 65536 && look(r, 0) != ']' {
+        let left = r.pos
+        let a = unit(mut r, true)?
+        if r.units[left] == '-' && !ranges.is_empty() && look(r, 0) != ']' {
+            fail pattern_error("syntax", left)
+        }
+        if look(r, 0) == '-' && look(r, 1) != ']' {
+            let dash = r.pos
+            r.pos += 1
+            let Unit.Literal { code: lo } = a else { fail pattern_error("unsupported", dash) }
+            if look(r, 0) == '-' { fail pattern_error("unsupported", dash) }
+            let Unit.Literal { code: hi } = unit(mut r, true)? else { fail pattern_error("unsupported", dash) }
+            if lo > hi { fail pattern_error("syntax", dash) }
+            ranges.push(Interval { lo, hi })
+        } else {
+            match a {
+                Unit.Literal { code } => ranges.push(Interval { lo: code, hi: code }),
+                Unit.Class { ranges: spans } => {
+                    for span in spans { ranges.push(span) }
+                },
+            }
+        }
+    }
+    if ranges.is_empty() || !consume(mut r, ']') { fail pattern_error("syntax", r.pos) }
+    Unit.Class { ranges: merge_intervals(move ranges, negated, start)? }
+}
+
+priv fn merge_intervals(move ranges: Vec<Interval>, negated: bool, start: u64) -> Vec<Interval> fails { PatternIssue } {
+    ranges.sort_by { a, b => a.lo.cmp(b.lo) }
+    let merged = Vec.new<Interval>()
+    for span in ranges {
+        if merged.is_empty() || span.lo > merged[merged.len() - 1].hi + 1 {
+            merged.push(span)
+        } else {
+            let last = merged.len() - 1
+            if merged[last].hi < span.hi { merged[last].hi = span.hi }
+        }
+    }
+    if negated { merged = complement(merged) }
+    if merged.len() > 256 { fail pattern_error("storage", start) }
+    merged
+}

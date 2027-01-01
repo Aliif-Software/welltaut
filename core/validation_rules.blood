@@ -1,0 +1,160 @@
+namespace welltaut
+
+priv enum CompiledCheck {
+    Required
+    RequiredTrue
+    Email
+    Test { rule: Predicate }
+}
+
+pub struct ValidationMessage {
+    rule: str
+    message: str
+    code: str = ""
+}
+
+pub struct ValidationResult {
+    path: str
+    errors: Vec<ValidationMessage> = []
+    warnings: Vec<ValidationMessage> = []
+    priv calls: Vec<std.json.Value> = []
+}
+
+priv fn builtin_check(source: str) -> Option<CompiledCheck> {
+    match trim_space(source) {
+        "required" => .Some(.Required),
+        "requiredTrue" => .Some(.RequiredTrue),
+        "email" => .Some(.Email),
+        _ => .None,
+    }
+}
+
+priv fn compile_checks(mut s: Session, path: str, field: Declaration, names: Set<str>, symbolic: bool) fails { SessionIssue } {
+    let checks = Vec.new<CompiledCheck>()
+    let dependencies = Vec.new<str>()
+    for check in field.checks {
+        match builtin_check(check.source) {
+            .Some(builtin) => checks.push(move builtin),
+            .None => {
+                let expr = declared_rule(path, check.source)?
+                inspect_calls(mut s.host, expr, path)?
+                let inputs = bind_expression(path, mut expr, names, s.layout, true)?
+                for name in inputs { dependencies.push(name.clone()) }
+                let explicit_decimal = field.precision is NumericMode.Infer && calls_decimal(expr)
+                let rule = Predicate { expr: move expr, dependencies: move inputs, explicit_decimal }
+                checks.push(CompiledCheck.Test { rule: move rule })
+            },
+        }
+    }
+    if !symbolic {
+        s.validation.watchers.register(path, dependencies)
+        s.validation.checks.insert(path.clone(), move checks)
+    }
+}
+
+priv fn valid_email(text: str) -> bool {
+    let units = try { utf16_units(text, 254, "input")? } catch {
+        PatternIssue { .. } => return false,
+    }
+    let whitespace = shorthand('s')
+    let separator = units.len()
+    for i in 0..units.len() {
+        let cp = units[i]
+        for span in whitespace {
+            if cp >= span.lo && cp <= span.hi { return false }
+        }
+        if cp == 64 {
+            if separator < units.len() || i == 0 || i > 64 { return false }
+            separator = i
+        }
+    }
+    if units.is_empty() || separator >= units.len() - 1 { return false }
+    if text.starts_with(".") || text.ends_with(".") || text.contains("..") || text.contains(".@") || text.contains("@.") { return false }
+    for i in separator + 1..units.len() { if units[i] == 46 { return true } }
+    false
+}
+
+priv fn required(value: Value) -> bool {
+    if value is Value.Null { return false }
+    if value is Value.Text { value: text } { return !text.is_empty() }
+    true
+}
+
+priv fn test_builtin(check: CompiledCheck, value: Value) -> bool {
+    match check {
+        CompiledCheck.Required => required(value),
+        CompiledCheck.RequiredTrue => {
+            let Value.Boolean { value: flag } = value else { return false }
+            flag
+        },
+        CompiledCheck.Email => {
+            if !required(value) { return true }
+            let Value.Text { value: text } = value else { return false }
+            valid_email(text)
+        },
+        CompiledCheck.Test { .. } => false,
+    }
+}
+
+priv fn test_check(s: Session, path: str, check: CompiledCheck, candidate: Option<Value>, context: ValidationContext, index: u64) -> bool fails { EvalIssue } {
+    if check is CompiledCheck.Test { rule } {
+        let today = if context.today.is_some() { context.today.clone() } else { evaluation_day(s) }
+        let runtime = Runtime { decimal: predicate_decimal(s, path, rule), policy: s.layout.decimal, today: move today }
+        if candidate.is_some() {
+            runtime.candidate_path = path.clone()
+            runtime.candidate = candidate.clone()
+        }
+        let frame = function_frame(s.host, path, "validate:$index")
+        let value = evaluate_node(rule.expr, s.cells, s.visibility.omitted, runtime, mut frame, [], rule.expr.root)?
+        let Value.Boolean { value: passed } = value else { return false }
+        return passed
+    }
+    if candidate is .Some(value) { return test_builtin(check, value) }
+    if s.cells.get_view(path) is .Some(cell) {
+        if cell is Cell.Ready { value } { return test_builtin(check, value) }
+    }
+    check is CompiledCheck.Email
+}
+
+pub fn Session.validate_field(s: Session, path: str, candidate: Option<Value>) -> ValidationResult {
+    evaluate_checks(s, path, candidate, ValidationContext {})
+}
+
+priv fn evaluate_checks(s: Session, path: str, candidate: Option<Value>, context: ValidationContext) -> ValidationResult {
+    let result = ValidationResult { path: path.clone() }
+    if candidate.is_none() && !s.is_visible(path) { return result }
+    let .Some(checks) = s.validation.checks.get_view(path) else { return result }
+    let .Some(field) = s.layout.fields.get_view(path) else { return result }
+    for i in 0..checks.len() {
+        let check = field.checks[i]
+        let problem = ValidationMessage { message: check.message.clone(), rule: check.source.clone() }
+        let supplied = supplied_check(context, path, check.source)
+        if supplied is .Some(raw) {
+            let .Some(passed) = raw.as_bool() else {
+                problem.message = "Validation rule \"${check.source}\" threw an unexpected error"
+                if context.preview {
+                    problem.code = "WT_PREVIEW_VALIDATOR"
+                    problem.message = "Cannot evaluate validator \"${check.source}\" in a preview"
+                }
+                result.errors.push(move problem)
+                continue
+            }
+            if passed { continue }
+        } else {
+            let passed = try { test_check(s, path, checks[i], candidate, context, i)? } catch {
+                EvalIssue { code, message, pattern, invocation } => {
+                    if invocation is .Some(call) { result.calls.push(call.clone()) }
+                    if !pattern.is_empty() {
+                        problem.code = code.clone()
+                        problem.message = message.clone()
+                    }
+                    false
+                },
+            }
+            if passed { continue }
+        }
+        if check.severity == "warning" && problem.code.is_empty() { result.warnings.push(move problem) }
+        else { result.errors.push(move problem) }
+    }
+    result
+}

@@ -2,6 +2,8 @@ packages:
   - packages/*
   - internal/*
   - apps/*/*
+  - apps/site
+  - apps/docs
 allowBuilds:
   '@parcel/watcher': true
   cypress: true

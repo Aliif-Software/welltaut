@@ -1,0 +1,89 @@
+namespace welltaut
+
+@derive(Copy)
+priv struct CaseMapping {
+    first: u32
+    last: u32
+    mapped: u32
+    step: u32 = 1
+    second: u32 = 0
+    third: u32 = 0
+}
+
+priv fn inside_property(bounds: [u32], cp: u32) -> bool {
+    let lo: u64 = 0
+    let hi = bounds.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if bounds[mid] <= cp { lo = mid + 1 } else { hi = mid }
+    }
+    lo % 2 == 1
+}
+
+priv fn push_mapping(mut result: str, table: [CaseMapping], cp: u32) {
+    let lo: u64 = 0
+    let hi = table.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        let entry = table[mid]
+        if cp < entry.first { hi = mid }
+        else if cp > entry.last { lo = mid + 1 }
+        else {
+            let offset = cp - entry.first
+            if offset % entry.step != 0 { break }
+            std.text.push_scalar(mut result, entry.mapped + offset)
+            if entry.second != 0 { std.text.push_scalar(mut result, entry.second) }
+            if entry.third != 0 { std.text.push_scalar(mut result, entry.third) }
+            return
+        }
+    }
+    std.text.push_scalar(mut result, cp)
+}
+
+// The final sigma rule considers the adjacent cased letters, skipping
+// case-ignorable characters such as combining accents on both sides.
+priv fn followed_by_cased(text: str, offset: u64) -> bool {
+    for cp in text[offset..].chars() {
+        if !inside_property(CASE_IGNORABLE, cp) { return inside_property(CASED, cp) }
+    }
+    false
+}
+
+priv fn change_case(text: str, upper: bool) -> str {
+    let result = ""
+    let context = !upper && text.contains("Σ")
+    let preceded = false
+    let i: u64 = 0
+    while i < text.len() {
+        let cp = std.text.scalar_at(text, i)
+        i += std.text.scalar_len(text.byte(i))
+        if cp < 128 {
+            let b = cp.to_u8()
+            let mapped = if upper { std.text.ascii_upper(b) } else { std.text.ascii_lower(b) }
+            std.text.push_scalar(mut result, mapped.to_u32())
+        } else if upper { push_mapping(mut result, UPPERCASE, cp) }
+        else if cp == 931 && preceded && !followed_by_cased(text, i) { result.push("ς") }
+        else { push_mapping(mut result, LOWERCASE, cp) }
+        if context && !inside_property(CASE_IGNORABLE, cp) { preceded = inside_property(CASED, cp) }
+    }
+    result
+}
+
+priv fn js_space(cp: u32) -> bool {
+    if cp < 128 { return cp == ' ' || (cp >= 9 && cp <= 13) }
+    inside_property(SPACE, cp)
+}
+
+priv fn trim_space(text: str) -> str {
+    let start: u64 = 0
+    let end = text.len()
+    while start < end && js_space(std.text.scalar_at(text, start)) {
+        start += std.text.scalar_len(text.byte(start))
+    }
+    while end > start {
+        let prior = text.floor_char_boundary(end - 1)
+        if !js_space(std.text.scalar_at(text, prior)) { break }
+        end = prior
+    }
+    text[start..end].clone()
+}

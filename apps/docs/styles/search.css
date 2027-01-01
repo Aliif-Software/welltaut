@@ -1,0 +1,116 @@
+#search-dialog {
+  padding: 0;
+  margin: min(12vh, 104px) auto auto;
+  color: var(--ink);
+  background: var(--bg);
+  width: min(640px, calc(100% - 24px));
+  max-width: none;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 16px 68px #0e2f3c38;
+  max-height: 82dvh;
+}
+#search-dialog::backdrop {
+  background: #122e3980;
+}
+#search-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+.query,
+.search-hints {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.query {
+  padding: 12px 14px 12px 22px;
+  border-bottom: 1px solid var(--line);
+  color: var(--dim);
+}
+.query input {
+  flex: 1;
+  padding: 6px 0;
+  min-width: 0;
+  color: var(--ink);
+  font-size: 1.09rem;
+}
+.query:focus-within {
+  border-color: var(--focus);
+}
+.query input:focus-visible {
+  outline: 0;
+}
+.query input::placeholder {
+  color: var(--dim);
+  opacity: 1;
+}
+.search-status {
+  margin: 13px 21px 7px;
+  color: var(--dim);
+  font-size: 0.9rem;
+}
+#results {
+  overflow-y: auto;
+  min-height: 0;
+  padding: 0 8px 8px;
+  scroll-padding-block: 8px;
+}
+#results a {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  color: var(--ink);
+  text-decoration: none;
+}
+#results a:hover {
+  background: var(--well);
+}
+#results a[aria-selected='true'] {
+  background: var(--mint);
+  color: var(--brand);
+}
+#results span {
+  font-size: 0.95rem;
+  color: var(--dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#results strong {
+  font-size: 1.02rem;
+  overflow-wrap: anywhere;
+}
+.search-hints {
+  font-size: 0.86rem;
+  color: var(--dim);
+  border-top: 1px solid var(--line);
+  padding: 10px 20px;
+}
+.search-hints span:first-child {
+  margin-right: auto;
+}
+@media (max-width: 660px) {
+  #search-dialog {
+    margin-top: 15px;
+    max-height: min(90dvh, 640px);
+  }
+  .search-hints {
+    display: none;
+  }
+  .query {
+    gap: 7px;
+    padding: 7px 6px 7px 13px;
+  }
+  .query input {
+    font-size: 1rem;
+  }
+}
+
+#results mark {
+  color: var(--active);
+  background: none;
+  font-weight: 700;
+}

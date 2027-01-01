@@ -1,0 +1,451 @@
+name: WellTaut SDK
+
+on:
+  pull_request:
+    paths: &inputs
+      - .github/workflows/blood-native.yml
+      - .github/actions/setup-sdk/**
+      - core/**
+      - bindings/**
+      - conformance/blood-release.py
+      - scripts/blood_release.py
+      - scripts/pack-blood*.mjs
+      - scripts/archive-blood-sdk.py
+      - conformance/NativeConsumer*
+      - conformance/native-assets.py
+      - scripts/blood-native.py
+      - scripts/blood_nuget.py
+      - scripts/setup-blood-ci.py
+  push:
+    branches: [blood]
+    paths: *inputs
+  workflow_dispatch:
+    inputs:
+      delivery:
+        description: Operation on the blood branch
+        type: choice
+        options: [verify, inspect, stage-npm, publish-pypi, sign, publish-nuget, draft]
+        default: verify
+      run_id:
+        description: Successful verification run ID, or signing run ID when author signing is enabled
+        type: string
+      version:
+        description: Confirm the exact SDK version for any operation after verification
+        type: string
+
+concurrency:
+  group: blood-sdk-${{ inputs.delivery && inputs.delivery != 'verify' && inputs.version || github.run_id }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  DOTNET_NOLOGO: '1'
+
+jobs:
+  native:
+    if: github.event_name != 'workflow_dispatch' || inputs.delivery == 'verify'
+    name: Build ${{ matrix.name || matrix.rid }}
+    runs-on: ${{ matrix.builder }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { rid: linux-x64, target: linux-x64, builder: ubuntu-24.04 }
+          - { rid: linux-arm64, target: linux-arm64, builder: ubuntu-24.04-arm }
+          - { rid: osx-arm64, target: macos-arm64, builder: macos-26, name: macOS (arm64 and x64) }
+          - { rid: win-x64, target: windows-x64, builder: windows-2025 }
+          - { rid: win-arm64, target: windows-arm64, builder: windows-2025 }
+    env:
+      TARGET: ${{ matrix.target }}
+      BLOOD_TOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - run: python scripts/setup-blood-ci.py
+      - name: Build against Debian 12
+        if: runner.os == 'Linux'
+        run: |
+          mkdir "$RUNNER_TEMP/native"
+          docker run --rm -e TARGET -e BLOOD_TOOLCHAIN -w /project \
+            -v "$GITHUB_WORKSPACE:/project:ro" -v "$RUNNER_TEMP/blood:/compiler:ro" \
+            -v "$RUNNER_TEMP/native:/out" debian:bookworm-slim sh -ec '
+              apt-get update -q
+              apt-get install -qy --no-install-recommends clang-16 gcc libc6-dev python3
+              export PATH="/compiler:/usr/lib/llvm-16/bin:$PATH"
+              python3 scripts/blood-native.py /out --target "$TARGET"
+            '
+      - name: Build both macOS libraries with the Apple silicon compiler
+        if: runner.os == 'macOS'
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '15.0'
+        run: |
+          python scripts/blood-native.py "$RUNNER_TEMP/native" --target "$TARGET"
+          python scripts/blood-native.py "$RUNNER_TEMP/intel" --target macos-x64
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: runner.os == 'macOS'
+        with:
+          name: osx-x64
+          path: |
+            ${{ runner.temp }}/intel/welltaut.native
+            ${{ runner.temp }}/intel/welltaut.h
+            ${{ runner.temp }}/intel/native.json
+          if-no-files-found: error
+      - name: Build with MSVC and the Windows SDK
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 Microsoft.VisualStudio.Component.VC.Tools.ARM64 -property installationPath
+          if (!$vs) { throw 'Visual C++ x64 and ARM64 tools are required' }
+          Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $vs -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          $env:PATH = "$env:ProgramFiles\LLVM\bin;$env:PATH"
+          $env:BLOOD_CC = (Get-Command clang.exe).Source
+          Get-Command lld-link.exe
+          python scripts/blood-native.py "$env:RUNNER_TEMP/native" --target "$env:TARGET"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.rid }}
+          path: |
+            ${{ runner.temp }}/native/welltaut.native
+            ${{ runner.temp }}/native/welltaut.h
+            ${{ runner.temp }}/native/native.json
+          if-no-files-found: error
+
+  package:
+    name: Test and pack the SDK with all six runtimes
+    needs: native
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      BLOOD_TOOLCHAIN: local
+      WT_NATIVE_MATRIX: ${{ github.workspace }}/build/blood/matrix
+    outputs:
+      sha256: ${{ steps.hash.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-sdk
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: '*-*64'
+          path: ${{ env.WT_NATIVE_MATRIX }}
+      - run: pnpm run check:blood
+      - run: pnpm run docs:test:sdk
+      - run: python3 -B conformance/verify-wheel.py --test-wasmtime
+      - run: python3 -B conformance/blood-release.py
+      - id: hash
+        run: |
+          echo "sha256=$(sha256sum build/blood/sdk/nuget/*.nupkg | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          sha256sum build/blood/welltaut-sdk-*.tar.gz build/blood/sdk/{npm,python,nuget}/* >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nuget-unsigned
+          path: build/blood/sdk/nuget/*.nupkg
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sdk-candidate
+          path: build/blood/welltaut-sdk-*.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+
+  consumer:
+    name: Test NuGet on ${{ matrix.rid }}
+    needs: package
+    runs-on: ${{ matrix.consumer }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { rid: linux-x64, consumer: ubuntu-24.04 }
+          - { rid: linux-arm64, consumer: ubuntu-24.04-arm }
+          - { rid: osx-x64, consumer: macos-15-intel }
+          - { rid: osx-arm64, consumer: macos-26 }
+          - { rid: win-x64, consumer: windows-2025 }
+          - { rid: win-arm64, consumer: windows-11-arm }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '9.0.x'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nuget-unsigned
+          path: build/blood/sdk/nuget
+      - name: Restore from the local package feed and run outside the SDK
+        shell: pwsh
+        env:
+          RID: ${{ matrix.rid }}
+          SHA256: ${{ needs.package.outputs.sha256 }}
+        run: |
+          $packages = @(Get-ChildItem build/blood/sdk/nuget/*.nupkg -File)
+          if ($packages.Count -ne 1) { throw 'Expected one package' }
+          $package = $packages[0]
+          if ((Get-FileHash $package).Hash -ne $env:SHA256) { throw 'Unexpected package digest' }
+          $work = "$env:RUNNER_TEMP/nuget-test"
+          $aot = $env:RID -eq 'osx-arm64'
+          dotnet publish conformance/NativeConsumer.csproj -c Release -r $env:RID --self-contained true `
+            -p:PublishAot=$aot -p:RestoreConfigFile="$PWD/conformance/NativeConsumer.nuget.config" `
+            -p:RestorePackagesPath="$work/cache" --disable-build-servers --artifacts-path "$work/artifacts" -o "$work/client"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $asset = Get-Item "$work/cache/welltaut/*/runtimes/$env:RID/native/welltaut.native"
+          if ((Get-FileHash $asset).Hash -ne (Get-FileHash "$work/client/welltaut.native").Hash) {
+            throw 'Published application selected the wrong native asset'
+          }
+          Set-Location "$work/client"
+          if ($IsWindows) { ./NativeConsumer.exe $env:RID } else { ./NativeConsumer $env:RID }
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        if: matrix.rid == 'linux-x64'
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+      - name: Run the installed consumer under .NET 10 and 11
+        if: matrix.rid == 'linux-x64'
+        run: |
+          for tfm in net10.0 net11.0; do
+            work="$RUNNER_TEMP/$tfm"
+            dotnet build conformance/NativeConsumer.csproj -c Release -p:ConsumerTarget="$tfm" \
+              -p:RestoreConfigFile="$PWD/conformance/NativeConsumer.nuget.config" \
+              -p:RestorePackagesPath="$work/cache" --artifacts-path "$work/artifacts" -o "$work/client"
+            (cd "$work/client" && dotnet NativeConsumer.dll linux-x64)
+          done
+
+  select:
+    name: Verify the requested run and select its release files
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.delivery != 'verify' &&
+      github.repository == 'Aliif-Software/welltaut' && github.ref == 'refs/heads/blood'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    timeout-minutes: 10
+    outputs:
+      sha256: ${{ steps.select.outputs.sha256 }}
+    steps:
+      - name: Verify branch protection
+        if: github.ref_protected != true
+        run: |
+          echo '::error::The blood release branch must be protected.'
+          exit 1
+      - name: Require the registry switch for an upload
+        if: >-
+          (inputs.delivery == 'stage-npm' && vars.BLOOD_NPM_STAGE != 'true') ||
+          (inputs.delivery == 'publish-pypi' && vars.BLOOD_PYPI_PUBLISH != 'true') ||
+          (inputs.delivery == 'publish-nuget' && vars.BLOOD_NUGET_PUBLISH != 'true')
+        run: |
+          echo '::error::The requested registry is disabled. See docs/BLOOD-RELEASE.md.'
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+          VERSION: ${{ inputs.version }}
+          DELIVERY: ${{ inputs.delivery }}
+          SIGNER: ${{ vars.BLOOD_SIGNING_CERT_SHA256 }}
+        run: |
+          args=()
+          if [ "$DELIVERY" = "publish-nuget" ] && [ -n "$SIGNER" ]; then
+            if ! printf '%s' "$SIGNER" | grep -Eq '^[0-9a-f]{64}$'; then
+              echo '::error::Expected a 64-character lowercase SHA-256 signer fingerprint.'
+              exit 1
+            fi
+            args+=(--signed)
+          fi
+          python3 -B scripts/blood_release.py --run "$RUN_ID" --version "$VERSION" --mode "$DELIVERY" \
+            "${args[@]}" --output "$RUNNER_TEMP/selected" | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.delivery != 'inspect'
+        with:
+          name: selected
+          path: ${{ runner.temp }}/selected/*
+          if-no-files-found: error
+          compression-level: 0
+
+  # Author signing is optional for NuGet releases. NuGet.org applies its own
+  # repository signature on ingest. Enable this path by setting
+  # BLOOD_SIGNING_CERT_SHA256 and attaching an isolated Windows signing host
+  # (or replacing it with cloud signing such as Azure Artifact Signing).
+  # Note: dotnet nuget sign signs only the .nupkg archive, not the inner
+  # welltaut.native binaries. OS-level trust (Authenticode / codesign and
+  # notarization) must sign those binaries before packing.
+  sign:
+    if: inputs.delivery == 'sign'
+    needs: select
+    permissions:
+      actions: read
+    environment: blood-signing
+    runs-on:
+      group: blood-signing
+      labels: windows
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: selected
+          path: ${{ runner.temp }}/unsigned
+      - name: Sign and verify the selected package
+        shell: pwsh
+        env:
+          SIGNER: ${{ vars.BLOOD_SIGNING_CERT_SHA256 }}
+          TIMESTAMP_URL: ${{ vars.BLOOD_TIMESTAMP_URL }}
+          SHA256: ${{ needs.select.outputs.sha256 }}
+        run: |
+          $packages = @(Get-ChildItem "$env:RUNNER_TEMP/unsigned/*.nupkg" -File)
+          if ($packages.Count -ne 1) { throw 'Expected one unsigned package' }
+          $package = $packages[0]
+          if ((Get-FileHash $package).Hash -ne $env:SHA256) { throw 'Unexpected package digest' }
+          if ($env:SIGNER -notmatch '^[0-9a-f]{64}$') { throw 'Expected a SHA-256 signer fingerprint' }
+          if ($env:TIMESTAMP_URL -notmatch '^https?://') { throw 'Set the RFC 3161 timestamp service URL' }
+          $out = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/signed"
+          dotnet nuget sign $package.FullName --output $out.FullName `
+            --certificate-fingerprint $env:SIGNER --timestamper $env:TIMESTAMP_URL
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $signed = Join-Path $out.FullName $package.Name
+          dotnet nuget verify $signed --all --certificate-fingerprint $env:SIGNER
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Get-FileHash $signed | Format-List
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nuget-signed
+          path: ${{ runner.temp }}/signed/*.nupkg
+          if-no-files-found: error
+
+  publish-nuget:
+    if: inputs.delivery == 'publish-nuget' && vars.BLOOD_NUGET_PUBLISH == 'true'
+    needs: select
+    runs-on: windows-2025
+    environment: blood-nuget
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: selected
+          path: ${{ runner.temp }}/nuget
+      - name: Verify the exact package before requesting a token
+        shell: pwsh
+        env:
+          SHA256: ${{ needs.select.outputs.sha256 }}
+          SIGNER: ${{ vars.BLOOD_SIGNING_CERT_SHA256 }}
+        run: |
+          $packages = @(Get-ChildItem "$env:RUNNER_TEMP/nuget/*.nupkg" -File)
+          if ($packages.Count -ne 1) { throw 'Expected one NuGet package' }
+          $package = $packages[0]
+          if ((Get-FileHash $package).Hash -ne $env:SHA256) { throw 'Unexpected package digest' }
+          if ($env:SIGNER) {
+            if ($env:SIGNER -notmatch '^[0-9a-f]{64}$') { throw 'Expected a SHA-256 signer fingerprint' }
+            dotnet nuget verify $package.FullName --all --certificate-fingerprint $env:SIGNER
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          } else {
+            Write-Host 'Publishing unsigned package via NuGet Trusted Publishing; NuGet.org adds its repository signature.'
+          }
+      - uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        id: login
+        with:
+          user: ${{ vars.NUGET_USER }}
+      - name: Publish WellTaut
+        shell: pwsh
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: |
+          $package = Get-Item "$env:RUNNER_TEMP/nuget/*.nupkg"
+          dotnet nuget push $package.FullName --api-key $env:NUGET_API_KEY --source https://api.nuget.org/v3/index.json
+
+  stage-npm:
+    if: inputs.delivery == 'stage-npm' && vars.BLOOD_NPM_STAGE == 'true'
+    needs: select
+    environment: blood-npm
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24'
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - run: npm install -g npm@11.19.1 --ignore-scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: selected
+          path: ${{ runner.temp }}/packages
+      - name: Stage the tested tarballs for npm approval
+        env:
+          VERSION: ${{ inputs.version }}
+          npm_config_ignore_scripts: 'true'
+        run: |
+          for package in @welltaut/core @welltaut/json-schema @welltaut/react @welltaut/angular welltaut; do
+            filename="${package#@}"
+            node scripts/release-registry.mjs stage "$package" "$VERSION" blood \
+              "$RUNNER_TEMP/packages/${filename/\//-}-$VERSION.tgz"
+          done
+
+  publish-pypi:
+    if: inputs.delivery == 'publish-pypi' && vars.BLOOD_PYPI_PUBLISH == 'true'
+    needs: select
+    environment: blood-pypi
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: selected
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  draft:
+    if: inputs.delivery == 'draft'
+    needs: select
+    environment: blood-release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: selected
+      - name: Prepare a private draft for the SDK preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ inputs.version }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          sha256sum -c SHA256SUMS
+          gh release create "sdk-v$VERSION" --draft --prerelease --latest=false \
+            --title "WellTaut SDK $VERSION" --target "$GITHUB_SHA" \
+            --notes "SDK preview for six native runtimes and WebAssembly. Includes the tested unsigned NuGet build. Verified in https://github.com/$GH_REPO/actions/runs/$RUN_ID." \
+            welltaut-sdk-*.tar.gz SHA256SUMS

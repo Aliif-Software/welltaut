@@ -1,0 +1,59 @@
+namespace welltaut
+
+// A staged cell or explanation with a single calculation in the row needs
+// only its immediate inputs. The draft already holds normalized values.
+// Keep lookup, visibility, chained calculations and missing/empty columns
+// on the scoped compiler, which also resolves template precision.
+priv fn row_formula(draft: Draft, source: Session, path: str, prefix: str, mut parsed: Map<str, Expression>) -> Option<Session> {
+    let .Some(field) = draft.layout.fields.get_view(path) else { return .None }
+    if field.rule.is_none() || field.runtime || source.layout.positions || !source.host.definitions.is_empty() { return .None }
+    let .Some(members) = draft.contents.members.get_view(prefix) else { return .None }
+    let row = empty_session(Set.new(), source.today.clone())
+    row.layout.decimal = draft.layout.decimal
+    row.layout.default_decimal = draft.layout.default_decimal
+    row.layout.reply_limit = draft.layout.reply_limit
+    let names = Set.new<str>()
+    for name in members.items_view() {
+        let .Some(member) = draft.layout.fields.get_view(name) else { continue }
+        if member.visibility.is_some() || member.has_checks || member.runtime { return .None }
+        if name != path && member.rule.is_some() { return .None }
+        let _ = names.insert(name.clone())
+        if member.template is .Some(id) {
+            index_template_names(draft.layout, name, id, mut names)
+        }
+    }
+    let inferred = Map.new<str, Vec<str>>()
+    try { compile_field(mut row, path, field, names, false, mut inferred, mut parsed)? } catch { SessionIssue { .. } => return .None }
+    let .Some(deps) = row.graph.declarations.get_view(path) else { return .None }
+    let decimal = false
+    for dep in deps {
+        if !dep.starts_with(prefix) || dep == path || dep.ends_with("[*]") { return .None }
+        if dep.contains("[*]") {
+            let column = Vec.new<str>()
+            for name in members.items_view() {
+                if !matches_wildcard(dep, name) { continue }
+                let .Some(input) = draft.layout.fields.get_view(name) else { continue }
+                if input.rule.is_some() || input.template.is_some() || input.group { return .None }
+                if field_decimal(draft.layout, input) { decimal = true }
+                let .Some(value) = draft.inputs.lookup(name) else { return .None }
+                row.cells.insert(name.clone(), Cell.Ready { value: move value })
+                column.push(name.clone())
+            }
+            if column.is_empty() { return .None }
+            sort_column(mut column)
+            row.cells.insert(dep.clone(), Cell.Column { paths: move column })
+        } else {
+            let .Some(input) = draft.layout.fields.get_view(dep) else { return .None }
+            if input.rule.is_some() || input.template.is_some() || input.group { return .None }
+            if field_decimal(draft.layout, input) { decimal = true }
+            let .Some(value) = draft.inputs.lookup(dep) else { return .None }
+            row.cells.insert(dep.clone(), Cell.Ready { value: move value })
+        }
+    }
+    if decimal && field.precision is NumericMode.Infer { let _ = row.exact.insert(path.clone()) }
+    row.layout.fields.insert(path.clone(), field.to_owned())
+    let calls = Vec.new<std.json.Value>()
+    refresh_node(mut row, path, mut calls)
+    if !calls.is_empty() || row.cells.get_view(path) is .Some(Cell.Failed { .. }) { return .None }
+    .Some(move row)
+}

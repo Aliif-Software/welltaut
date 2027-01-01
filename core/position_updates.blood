@@ -1,0 +1,97 @@
+namespace welltaut
+
+priv struct PositionEffects {
+    calculations: Set<str> = Set.new()
+    predicates: Set<str> = Set.new()
+}
+
+priv fn update_rank(mut expr: Expression, row: str, rank: u64) -> bool {
+    let changed = false
+    for i in 0..expr.nodes.len() {
+        let Node.Position { row: name, value } = expr.nodes[i] else { continue }
+        if name == row && value != rank {
+            expr.nodes[i] = Node.Position { row: row.clone(), value: rank }
+            changed = true
+        }
+    }
+    changed
+}
+
+priv fn update_subscriber(mut s: Session, path: str, row: str, rank: u64, mut effects: PositionEffects) {
+    if s.rules.index_of_opt(path) is .Some(i) {
+        s.rules.with_value_mut(i) { mut expr =>
+            if update_rank(mut expr, row, rank) { let _ = effects.calculations.insert(path.clone()) }
+        }
+    }
+    if s.visibility.rules.index_of_opt(path) is .Some(i) {
+        s.visibility.rules.with_value_mut(i) { mut rule =>
+            if update_rank(mut rule.expr, row, rank) { let _ = effects.calculations.insert(path.clone()) }
+        }
+    }
+    if s.validation.checks.index_of_opt(path) is .Some(i) {
+        s.validation.checks.with_value_mut(i) { mut checks =>
+            for j in 0..checks.len() {
+                let CompiledCheck.Test { rule } = checks[j] else { continue }
+                let next = rule.clone()
+                if update_rank(mut next.expr, row, rank) {
+                    checks[j] = CompiledCheck.Test { rule: move next }
+                    let _ = effects.predicates.insert(path.clone())
+                }
+            }
+        }
+    }
+}
+
+priv fn update_positions(mut s: Session, steps: [OrderStep]) -> PositionEffects {
+    let effects = PositionEffects {}
+    if s.rank_readers.is_empty() { return effects }
+    let spans = Map.new<str, Vec<RankSpan>>()
+    for step in steps {
+        let start = if step.from < step.to { step.from } else { step.to }
+        let end = if step.from < step.to { step.to } else { step.from }
+        let i = spans.ensure(step.path.clone(), [])
+        spans.with_value_mut(i) { mut ranges => ranges.push(RankSpan { start, end: end + 1 }) }
+    }
+    for i in 0..spans.len() {
+        let path = spans.keys_view()[i]
+        let .Some(group) = s.layout.rows.roots.get_view(path) else { continue }
+        let ranks = affected_ranks(group.order, spans.values_view()[i])
+        for change in ranks {
+            let row = "${path}[${change.slot}]"
+            let .Some(readers) = s.rank_readers.lookup(row) else { continue }
+            for name in readers.fields.items_view() {
+                update_subscriber(mut s, name, row, change.rank, mut effects)
+            }
+        }
+    }
+    effects
+}
+
+// Notifications follow declaration order, even though the rank tree visits
+// rows in their new presentation order. Sort only the affected declarations.
+priv fn declaration_order(layout: Layout, paths: Set<str>) -> Vec<str> {
+    ordered_paths(layout, paths.items_view())
+}
+
+priv fn ordered_paths(layout: Layout, paths: [str]) -> Vec<str> {
+    let indices = Vec.with_capacity<u64>(paths.len())
+    for path in paths {
+        if layout.fields.index_of_opt(path) is .Some(index) { indices.push(index) }
+    }
+    indices.sort()
+    let result = Vec.with_capacity<str>(indices.len())
+    for i in indices { result.push(layout.fields.keys_view()[i].clone()) }
+    result
+}
+
+priv fn schedule_positions(mut s: Session, shifted: [str]) fails { SessionIssue } {
+    if shifted.is_empty() { return }
+    for path in shifted {
+        let _ = s.dirty.insert(path.clone())
+        let _ = s.conditional.remove(path)
+    }
+    let .Some(affected) = s.graph.plan(shifted) else { fail cycle_issue() }
+    for path in affected {
+        if s.dirty.insert(path.clone()) { let _ = s.conditional.insert(path.clone()) }
+    }
+}

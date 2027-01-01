@@ -1,0 +1,69 @@
+namespace welltaut
+
+// JSON permits escaped UTF-16 units that are not Unicode scalars. Blood str
+// always holds UTF-8. Encode each isolated unit in U+F0000..U+F07FF internally.
+// A real scalar in that private range is represented by its TWO units, so
+// user text cannot collide with a single escaped unit. Ordinary text stays
+// byte-for-byte unchanged, including well-formed supplementary characters.
+priv const UNIT_BASE: u32 = 983040
+priv const HIGH_BASE: u32 = 55296
+priv const LOW_BASE: u32 = 56320
+
+priv fn encoded_unit(cp: u32) -> bool {
+    cp >= UNIT_BASE && cp < UNIT_BASE + 2048
+}
+
+priv fn high_unit(cp: u32) -> u32 { HIGH_BASE + (cp - 65536) / 1024 }
+priv fn low_unit(cp: u32) -> u32 { LOW_BASE + (cp - 65536) % 1024 }
+
+// The sentinel is one greater than any UTF-16 unit.
+priv const UNIT_END: u32 = 65536
+
+@derive(Copy)
+priv struct UnitCursor {
+    at: u64 = 0
+    trail: u32 = 0
+}
+
+priv fn next_unit(mut cursor: UnitCursor, text: str) -> u32 {
+    if cursor.trail != 0 { return std.mem.replace(mut cursor.trail, 0) }
+    if cursor.at == text.len() { return UNIT_END }
+    let cp = std.text.scalar_at(text, cursor.at)
+    cursor.at += std.text.scalar_len(text.byte(cursor.at))
+    if cp < 65536 { return cp }
+    if encoded_unit(cp) { return cp - UNIT_BASE + HIGH_BASE }
+    cursor.trail = low_unit(cp)
+    high_unit(cp)
+}
+
+priv fn utf16_length(text: str) -> u64 {
+    let units: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        let size = std.text.scalar_len(text.byte(i))
+        if size == 4 && !encoded_unit(std.text.scalar_at(text, i)) { units += 1 }
+        units += 1
+        i += size
+    }
+    units
+}
+
+// A single surrogate can match half of a supplementary character in JS.
+// Only inputs containing such a needle need the expanded representation.
+priv fn split_supplementary(text: str) -> str {
+    let result = ""
+    for cp in text.chars() {
+        if cp < 65536 || encoded_unit(cp) { std.text.push_scalar(mut result, cp) }
+        else {
+            std.text.push_scalar(mut result, UNIT_BASE + high_unit(cp) - HIGH_BASE)
+            std.text.push_scalar(mut result, UNIT_BASE + low_unit(cp) - HIGH_BASE)
+        }
+    }
+    result
+}
+
+priv fn includes_text(text: str, needle: str) -> bool {
+    if text.contains(needle) { return true }
+    if std.bytes.find_byte_opt(needle, 243).is_none() { return false }
+    split_supplementary(text).contains(split_supplementary(needle))
+}

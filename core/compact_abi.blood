@@ -1,0 +1,253 @@
+namespace welltaut
+
+// Binary fast path for flat schemas without collections, visibility,
+// validations, custom decimal policies, host extensions or calendar calls.
+// Returns 0 before mutating session state so callers can fall back to JSON
+// for unsupported envelopes, errors or exact response diagnostics.
+priv const COMPACT_VERSION: u8 = 1
+priv const COMPACT_HEADER: u64 = 32
+priv const EXPORT_HEADER: u64 = 16
+
+priv fn read_u16(input: [u8], at: u64) -> u64 {
+    input[at].to_u64() | (input[at + 1].to_u64() << 8)
+}
+
+priv fn read_u32(input: [u8], at: u64) -> u64 {
+    input[at].to_u64() |
+        (input[at + 1].to_u64() << 8) |
+        (input[at + 2].to_u64() << 16) |
+        (input[at + 3].to_u64() << 24)
+}
+
+priv fn read_f64(input: [u8], at: u64) -> f64 {
+    let bits: u64 = 0
+    for i in 0..8 { bits |= input[at + i].to_u64() << (8 * i) }
+    std.f64.from_bits(bits)
+}
+
+priv fn put_u16(mut output: [u8], at: u64, value: u64) {
+    output[at] = (value & 255).to_u8()
+    output[at + 1] = ((value >> 8) & 255).to_u8()
+}
+
+priv fn put_u32(mut output: [u8], at: u64, value: u64) {
+    output[at] = (value & 255).to_u8()
+    output[at + 1] = ((value >> 8) & 255).to_u8()
+    output[at + 2] = ((value >> 16) & 255).to_u8()
+    output[at + 3] = ((value >> 24) & 255).to_u8()
+}
+
+priv fn ascii_text(input: [u8], start: u64, end: u64) -> Option<str> {
+    for i in start..end {
+        if input[i] >= 128 { return .None }
+    }
+    try { .Some(std.text.from_utf8_slice(input[start..end])?) } catch {
+        std.Malformed { .. } => .None,
+    }
+}
+
+priv fn flat_name_ok(name: str) -> bool {
+    if name.is_empty() || name == "__proto__" { return false }
+    if name.contains(".") || name.contains("[") || name.contains("]") { return false }
+    !trim_space(name).is_empty()
+}
+
+priv fn decode_compact_layout(input: [u8]) -> Option<(Layout, u64)> {
+    if input.len() < COMPACT_HEADER || input[0] != COMPACT_VERSION { return .None }
+    let flags = input[1]
+    if flags > 1 || input[2] != 0 || input[3] != 0 { return .None }
+    let reset_limit = read_u32(input, 4)
+    let per_collection = read_u32(input, 8)
+    let total = read_u32(input, 12)
+    let max_index = read_u32(input, 16)
+    let reply_limit = read_u32(input, 20)
+    let count = read_u32(input, 24)
+    if reset_limit == 0 || per_collection == 0 || total == 0 || max_index == 0 { return .None }
+    if reply_limit == 0 || reply_limit > MAX_SESSION_BYTES || count > 100000 { return .None }
+    let layout = empty_layout()
+    layout.retain_history = flags == 1
+    layout.reset_limit = reset_limit
+    layout.rows.limits.per_collection = per_collection
+    layout.rows.limits.total = total
+    layout.rows.limits.max_index = max_index
+    layout.reply_limit = reply_limit
+    let bound: u64 = 256
+    let at = COMPACT_HEADER
+    for _ in 0..count {
+        if at + 3 > input.len() { return .None }
+        let name_len = read_u16(input, at)
+        at += 2
+        if name_len == 0 || at + name_len + 1 > input.len() { return .None }
+        let .Some(name) = ascii_text(input, at, at + name_len) else { return .None }
+        if !flat_name_ok(name) || layout.fields.contains(name) { return .None }
+        at += name_len
+        let tag = input[at]
+        at += 1
+        let field = Declaration {}
+        bound += 48 + 6 * name_len
+        if tag == 0 {
+        } else if tag == 1 {
+            field.initial = .Some(Value.Null)
+        } else if tag == 2 {
+            field.initial = .Some(Value.Boolean { value: false })
+        } else if tag == 3 {
+            field.initial = .Some(Value.Boolean { value: true })
+        } else if tag == 4 {
+            if at + 8 > input.len() { return .None }
+            let n = read_f64(input, at)
+            if !n.is_finite() { return .None }
+            field.initial = .Some(Value.Number { value: if n == 0.0 { 0.0 } else { n } })
+            bound += 64
+            at += 8
+        } else if tag == 5 || tag == 6 || tag == 7 {
+            if at + 4 > input.len() { return .None }
+            let len = read_u32(input, at)
+            at += 4
+            if at + len > input.len() { return .None }
+            let .Some(text) = ascii_text(input, at, at + len) else { return .None }
+            at += len
+            if tag == 5 || tag == 7 {
+                // Keep the declared spelling for getSchema and reset when a
+                // scalar session promotes after editing a different input.
+                if tag == 7 { field.precision = .Decimal }
+                field.initial = .Some(Value.Text { value: move text })
+                bound += 6 * len
+            } else {
+                field.rule = .Some(move text)
+                bound += 256
+            }
+        } else {
+            return .None
+        }
+        layout.fields.insert(move name, move field)
+    }
+    if at != input.len() { return .None }
+    .Some((move layout, bound))
+}
+
+@export("wt_session_compile_v1")
+pub fn session_compile_v1(handle: u64, input: [u8], mut output: [u8]) -> i32 {
+    if output.len() < 8 || input.len() < COMPACT_HEADER || input.len() > MAX_SESSION_BYTES { return 0 }
+    let result = std.hot.try_with_box_mut<Mailbox, i64>(handle) { mut box =>
+        if !box.pending.is_empty() { return -3 }
+        let live = box.live.view_of_mut()
+        if live[0].projection.is_some() || !live[0].stages.is_empty() { return 0 }
+        if !live[0].engine.host.definitions.is_empty() ||
+            !live[0].engine.validation.registered.is_empty() ||
+            live[0].engine.validation.next > 0 { return 0 }
+        let .Some((layout, bound)) = decode_compact_layout(input) else { return 0 }
+        if bound > layout.reply_limit { return 0 }
+        let reply_limit = layout.reply_limit
+        let candidate = try { compile_candidate(move layout, .None, .None, HostFunctions {}, false)? } catch {
+            SessionIssue { .. } => return 0,
+        }
+        // Verify computed values still fit conservatively inside reply_limit.
+        let size = bound
+        for cell in candidate.cells.values_view() {
+            if cell is Cell.Failed { .. } { return 0 }
+            if cell is Cell.Ready { value: Value.Text { value } } {
+                size += 6 * value.len()
+            } else if cell is Cell.Ready { value: Value.Exact { value } } {
+                let text = try { value.canonical()? } catch { EvalIssue { .. } => return 0 }
+                size += 6 * text.len()
+            } else if !(cell is Cell.Ready { value: Value.Number { .. } }) &&
+                !(cell is Cell.Ready { value: Value.Boolean { .. } }) &&
+                !(cell is Cell.Ready { value: Value.Null }) &&
+                !(cell is Cell.Missing) {
+                return 0
+            }
+        }
+        if size > reply_limit { return 0 }
+        if live[0].revision > 0 { std.mem.swap(mut candidate.patterns, mut live[0].engine.patterns) }
+        live[0].engine = move candidate
+        live[0].revision += 1
+        live[0].past.clear()
+        live[0].future.clear()
+        live[0].revision.to_i64()
+    }
+    let rev = result ?? -2
+    if rev <= 0 { return rev.to_i32() }
+    put_word(mut output, 0, rev.to_u64())
+    8
+}
+
+priv fn write_ascii(mut output: [u8], at: u64, text: str) -> bool {
+    if at + text.len() > output.len() { return false }
+    for i in 0..text.len() {
+        let byte = text.byte(i)
+        if byte >= 128 { return false }
+        output[at + i] = byte
+    }
+    true
+}
+
+priv fn encode_export_buffer(live: LiveSession, mut output: [u8]) -> u64 {
+    let s = live.engine
+    if !s.layout.rows.roots.is_empty() || !s.layout.present.is_empty() || s.layout.version.is_some() { return 0 }
+    let at = EXPORT_HEADER
+    let entries: u64 = 0
+    let bound: u64 = 256
+    for i in 0..s.layout.fields.len() {
+        let path = s.layout.fields.keys_view()[i]
+        let .Some(cell) = s.cells.get_view(path) else { continue }
+        let Cell.Ready { value } = cell else {
+            if cell is Cell.Failed { .. } { return 0 }
+            continue
+        }
+        if path.len() > 65535 || at + 3 + path.len() > output.len() { return 0 }
+        put_u16(mut output, at, path.len())
+        if !write_ascii(mut output, at + 2, path) { return 0 }
+        at += 2 + path.len()
+        bound += 48 + 6 * path.len()
+        match value {
+            Value.Null => {
+                output[at] = 0
+                at += 1
+            },
+            Value.Boolean { value: flag } => {
+                output[at] = if flag { 2 } else { 1 }
+                at += 1
+            },
+            Value.Number { value: n } => {
+                if at + 9 > output.len() { return 0 }
+                output[at] = 3
+                put_word(mut output, at + 1, (if n == 0.0 { 0.0 } else { n }).to_bits())
+                at += 9
+                bound += 64
+            },
+            Value.Text { value: text } => {
+                if at + 5 + text.len() > output.len() { return 0 }
+                output[at] = 4
+                put_u32(mut output, at + 1, text.len())
+                if !write_ascii(mut output, at + 5, text) { return 0 }
+                at += 5 + text.len()
+                bound += 6 * text.len()
+            },
+            Value.Exact { .. } | Value.Array { .. } | Value.Packed { .. } => return 0,
+        }
+        if bound > s.layout.reply_limit { return 0 }
+        entries += 1
+    }
+    put_word(mut output, 0, live.revision)
+    put_u32(mut output, 8, entries)
+    put_u32(mut output, 12, 0)
+    at
+}
+
+@export("wt_session_export_v1")
+pub fn session_export_v1(handle: u64, mut output: [u8]) -> i32 {
+    if output.len() < EXPORT_HEADER { return 0 }
+    let result = std.hot.try_with_box_mut<Mailbox, i32>(handle) { mut box =>
+        if !box.pending.is_empty() { return -3 }
+        let live = box.live.view_of_mut()
+        if live[0].revision == 0 { return 0 }
+        let capacity = if output.len() > 65536 { 65536 } else { output.len() }
+        if box.scratch.len() < capacity { box.scratch = Vec.filled<u8>(capacity, 0) }
+        let buffer = std.mem.replace(mut box.scratch, [])
+        defer std.mem.swap(mut box.scratch, mut buffer)
+        let n = encode_export_buffer(live[0], mut buffer[0..capacity])
+        if n > 0 { for i in 0..n { output[i] = buffer[i] } }
+        n.to_i32()
+    }
+    result ?? -2
+}

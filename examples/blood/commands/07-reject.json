@@ -1,0 +1,6 @@
+{
+  "batch": [
+    { "path": "items[0].quantity", "value": 12 },
+    { "path": "total", "value": "10" }
+  ]
+}

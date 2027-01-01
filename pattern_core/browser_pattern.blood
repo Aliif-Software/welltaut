@@ -1,0 +1,29 @@
+namespace welltaut
+
+// Read little-endian UTF-16 directly. Retain the first unit beyond each
+// limit so the common matcher applies its ordinary error precedence.
+priv fn browser_units(input: [u8]) -> Vec<u32> {
+    let units = Vec.new<u32>()
+    for i in 0..input.len() / 2 {
+        units.push(input[2 * i].to_u32() + 256 * input[2 * i + 1].to_u32())
+    }
+    units
+}
+
+@export("wt_browser_pattern_v1")
+pub fn browser_pattern(source: [u8], subject: [u8], search: i32, mut output: [u8]) -> i32 {
+    if source.len() > 402 || source.len() % 2 != 0 || subject.len() > 32770 || subject.len() % 2 != 0 { return -1 }
+    let input: Option<Vec<u32>> = if search == 0 { .None } else { .Some(browser_units(subject)) }
+    // Zero reports a successful check or a miss, one a match. On
+    // failure the reply contains a two-byte offset and the ASCII reason.
+    let result = try { check_or_search(browser_units(source), input)? } catch {
+        PatternIssue { reason, offset } => {
+            if output.len() < 2 + reason.len() { return -1 }
+            output[0] = (offset & 255).to_u8()
+            output[1] = (offset >> 8).to_u8()
+            for i in 0..reason.len() { output[2 + i] = reason.byte(i) }
+            return 2 + reason.len().to_i32()
+        },
+    }
+    if result is .Some(true) { 1 } else { 0 }
+}

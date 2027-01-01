@@ -1,0 +1,180 @@
+namespace welltaut
+
+// A cross-row reference can close a cycle as soon as a new row appears.
+// Rows that read only siblings or independent root inputs cannot do so.
+priv fn reads_local_values(source: str, fields: Map<str, Declaration>, layout: Layout) -> bool {
+    let expr = try { parse_expression(source)? } catch { ParseIssue { .. } => return false }
+    for name in expr.dependencies() {
+        if layout.positions && name == "$$position" { continue }
+        if name.starts_with("$$") { return false }
+        if name.contains("[") {
+            if !local_column(name, fields, layout) { return false }
+            continue
+        }
+        if fields.contains(name) { continue }
+        let .Some(input) = layout.fields.get_view(name) else { return false }
+        if input.rule.is_some() || input.visibility.is_some() || input.template.is_some() || input.group { return false }
+    }
+    true
+}
+
+// A child aggregate remains row-local if every level is a declared
+// collection. A concrete index or fallback to a root value needs rebinding.
+priv fn local_column(name: str, fields: Map<str, Declaration>, layout: Layout) -> bool {
+    let split = try { name.find("[*]")? } catch { std.NotFound { .. } => return false }
+    let .Some(group) = fields.get_view(name[..split]) else { return false }
+    let .Some(child) = group.template else { return false }
+    let end = split + 3
+    if end == name.len() { return true }
+    if name.byte(end) != '.' { return false }
+    let leaf = name[end+1..]
+    let children = layout.templates[child]
+    children.contains(leaf) || local_column(leaf, children, layout)
+}
+
+priv fn local_template(layout: Layout, id: u64) -> bool {
+    let fields = layout.templates[id]
+    for field in fields.values_view() {
+        if field.template is .Some(child) {
+            if !local_template(layout, child) { return false }
+        }
+        if field.rule is .Some(source) {
+            if !reads_local_values(source, fields, layout) { return false }
+        }
+        if field.visibility is .Some(guard) {
+            if !reads_local_values(guard.source, fields, layout) { return false }
+        }
+    }
+    true
+}
+
+priv fn can_defer_binding(layout: Layout, path: str, mut local: Set<u64>) -> bool {
+    let .Some(owner) = layout.fields.get_view(path) else { return false }
+    let .Some(id) = owner.template else { return false }
+    if local.contains(id) { return true }
+    if !local_template(layout, id) { return false }
+    let _ = local.insert(id)
+    true
+}
+
+// Removing a row that a different row references directly can rebind a
+// name to its root declaration. Check the original graph once per draft.
+priv fn references_local_rows(s: Session) -> bool {
+    if s.layout.positions { return false }
+    for i in 0..s.graph.declarations.len() {
+        let target = s.graph.declarations.keys_view()[i]
+        for dependency in s.graph.declarations.values_view()[i] {
+            if !dependency.contains("[") { continue }
+            let scope = row_scope(dependency)
+            for j in 0..scope.starts.len() {
+                if dependency.byte(scope.starts[j] + 1) == '*' { continue }
+                if !target.starts_with(dependency[..scope.ends[j]]) { return false }
+            }
+        }
+    }
+    true
+}
+
+// Literal expressions and row rank reads introduce no value edges. Keep
+// declarations with other inputs on the immediate cycle-checking path.
+priv fn local_rank_rule(source: str) -> bool {
+    let expr = try { parse_expression(source)? } catch { ParseIssue { .. } => return false }
+    if !expr.called_functions().is_empty() { return false }
+    for name in expr.dependencies() { if name != "$$position" { return false } }
+    true
+}
+
+priv fn local_rank_patch(path: str, key: str, value: std.json.Value) -> bool {
+    try {
+        match key {
+            "rule" => local_rank_rule(field_text(value, path)?),
+            "visibility" => local_rank_rule(decode_visibility(value, path)?.source),
+            "validations" => {
+                for check in decode_checks(value, path)? {
+                    if !local_rank_rule(check.source) { return false }
+                }
+                true
+            },
+            _ => false,
+        }
+    } catch { SessionIssue { .. } => false }
+}
+
+priv fn can_defer_patch(layout: Layout, path: str, updates: Map<str, std.json.Value>) -> bool {
+    if layout.positions && path == "$$position" { return false }
+    if layout.positions && path.ends_with(".position") {
+        let owner = path[..path.len()-9]
+        // A literal position declaration may shadow a descendant's parent
+        // binding, including a not-yet-materialized template.
+        if !layout.templates.is_empty() || layout.rows.descendants.members.contains(owner) { return false }
+    }
+    for i in 0..updates.len() {
+        let key = updates.keys_view()[i]
+        if key == "value" || key == "precision" { continue }
+        if !layout.positions || !path.contains("[") || !layout.fields.contains(path) { return false }
+        if !local_rank_patch(path, key, updates.values_view()[i]) { return false }
+    }
+    if !patch_is_local(layout, path) { return false }
+    if layout.fields.get_view(path) is .Some(field) {
+        return field.rule.is_none() && field.template.is_none() && !field.group
+    }
+    true
+}
+
+priv fn may_group_mutation(mut stage: Stage, operation: Mutation) -> bool {
+    if operation is Mutation.Append { path, .. } {
+        if stage.pending_rows is .Some(draft) { return can_defer_binding(draft.layout, path, mut stage.local_templates) }
+        return can_defer_binding(stage.state.layout, path, mut stage.local_templates)
+    }
+    if operation is Mutation.Patch { path, updates, unset } {
+        if !unset.is_empty() { return false }
+        if stage.pending_rows is .Some(draft) { return can_defer_patch(draft.layout, path, updates) }
+        return can_defer_patch(stage.state.layout, path, updates)
+    }
+    if !(operation is Mutation.Remove { .. }) && !(operation is Mutation.RemoveKey { .. }) { return false }
+    if stage.local_reads is .Some(local) { return local }
+    let local = references_local_rows(stage.state)
+    stage.local_reads = .Some(local)
+    local
+}
+
+// Validate and apply edits immediately, but share a draft until the next
+// graph-dependent operation. Nested batches and staged reads are barriers.
+priv fn stage_structure(mut stage: Stage, operation: Mutation) fails { SessionIssue } {
+    // Appends share an immutable template arena and cannot change a root
+    // declaration. Invalidate on any other edit or when binding the draft.
+    if !(operation is Mutation.Append { .. }) {
+        stage.append_only = false
+        stage.local_templates.clear()
+    }
+    let pending = std.mem.replace(mut stage.pending_rows, .None)
+    let draft = if pending is .Some(existing) { move existing } else { current_draft(stage.state) }
+    if stage.state.trace.enabled { trace_removal(mut stage.state.trace, draft.layout.rows, operation) }
+    try { apply_mutation(mut draft, operation, stage.state)? } catch {
+        error => {
+            stage.pending_rows = .Some(move draft)
+            fail error
+        },
+    }
+    stage.pending_rows = .Some(move draft)
+}
+
+priv fn bind_pending_rows(mut stage: Stage) fails { SessionIssue } {
+    if stage.binding_failure is .Some(error) { fail error.clone() }
+    let .Some(draft) = std.mem.replace(mut stage.pending_rows, .None) else { return }
+    stage.local_reads = .None
+    stage.local_templates.clear()
+    stage.formula_cache.clear()
+    stage.append_only = true
+    try {
+        let candidate = compile_replacement(move draft, stage.state, true)?
+        replace_stage(mut stage.state, move candidate)
+    } catch {
+        error => {
+            // The draft was consumed. A caught read failure must never let
+            // a later seal silently publish the state from before the batch.
+            stage.binding_failure = .Some(error.clone())
+            fail error
+        },
+    }
+}

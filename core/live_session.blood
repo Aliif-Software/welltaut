@@ -1,0 +1,230 @@
+namespace welltaut
+
+// Preview evaluation may compile temporary patterns. The counters belong to
+// the projection even after its speculative cache entries have been released.
+priv struct ValueProjection {
+    changes: Delta
+    patterns: PatternStats
+}
+
+// Revisions count successful replacements and effective committed changes.
+priv struct LiveSession {
+    engine: Session
+    revision: u64
+    past: Vec<HistoryEntry>
+    future: Vec<HistoryEntry>
+    stages: Vec<Stage> = []
+    projection: Option<ValueProjection> = .None
+    graphs: GraphStore = GraphStore {}
+}
+
+priv fn new_live_session() -> LiveSession {
+    LiveSession { engine: empty_session(Set.new(), .None), revision: 0, past: [], future: [] }
+}
+
+priv fn live_metadata(revision: u64, past: u64, future: u64) -> str {
+    ",\"revision\":$revision,\"canUndo\":${past > 0},\"canRedo\":${future > 0}"
+}
+
+priv fn live_status(live: LiveSession) -> str {
+    live_metadata(live.revision, live.past.len(), live.future.len())
+}
+
+priv fn check_reply(limit: u64, move encoded: str) -> str fails { SessionIssue } {
+    let reply = restore_units(move encoded, UnitOutput.Json)
+    if reply.len() > limit { fail SessionIssue { code: "WT_RESPONSE_TOO_LARGE", path: "" } }
+    reply
+}
+
+priv fn replace_session(mut live: LiveSession, request: std.json.Value) -> str fails { SessionIssue } {
+    let candidate = compile_host_request(request, live.engine.host)?
+    let meta = live_metadata(live.revision + 1, 0, 0)
+    let reply = check_reply(candidate.layout.reply_limit, render_fields(candidate, candidate.cells, candidate.graph.declarations.keys_view(), meta))?
+    // A replacement must not evict the programs owned by the live schema.
+    // The first successful compile owns its entries. Later candidates drop
+    // their speculative programs along with the old schema.
+    if live.revision > 0 { std.mem.swap(mut candidate.patterns, mut live.engine.patterns) }
+    if live.revision > 0 || live.engine.validation.next > 0 || !live.engine.validation.registered.is_empty() {
+        transfer_validation(live.engine, mut candidate, true)
+    }
+    live.engine = move candidate
+    live.revision += 1
+    live.past.clear()
+    live.future.clear()
+    reply
+}
+
+priv fn select_fields(live: LiveSession, selection: std.json.Value) -> str fails { SessionIssue } {
+    let status = live_status(live)
+    if selection is std.json.Value.Null {
+        return check_reply(live.engine.layout.reply_limit, render_fields(live.engine, live.engine.cells, live.engine.graph.declarations.keys_view(), status))?
+    }
+    let .List { items } = selection else { fail bad_request("read") }
+    let paths = Set.new<str>()
+    for i in 0..items.len() {
+        let .Some(path) = items.get(i).as_str() else { fail bad_request("read") }
+        if !live.engine.graph.has_path(path) { fail bad_request(path) }
+        let _ = paths.insert(move path)
+    }
+    check_reply(live.engine.layout.reply_limit, render_fields(live.engine, live.engine.cells, paths.items_view(), status))?
+}
+
+@derive(Copy)
+priv enum EditMode {
+    Commit
+    Preview
+    Project
+}
+
+priv fn changed_values(changes: Delta) -> bool {
+    !changes.after.is_empty() || !changes.visibility_after.is_empty()
+}
+
+priv fn publish_values(mut live: LiveSession, move changes: Delta) {
+    finish_commit(mut live.engine, changes)
+    record_history(mut live, HistoryEntry.Values { change: move changes })
+}
+
+priv fn edit_session(mut live: LiveSession, edits: [Edit], mode: EditMode) -> str fails { SessionIssue } {
+    if edits.len() > 1 && mode is EditMode.Commit {
+        if number_plan(live.engine, edits, false) is .Some(plan) { return commit_numbers(mut live, plan)? }
+    }
+    live.engine.begin()
+    try {
+        for edit in edits { live.engine.stage(edit.path, edit.value.clone())? }
+        if !live.engine.layout.retain_history && mode is EditMode.Commit {
+            return commit_current(mut live, false)?
+        }
+        let changes = delta(mut live.engine)?
+        let publish = mode is EditMode.Commit && changed_values(changes)
+        let status = if publish { committed_status(live) } else { live_status(live) }
+        // Size checks happen while rollback is still possible.
+        let reply = render_delta(live.engine, changes, true, move status)?
+        if publish {
+            publish_values(mut live, move changes)
+        } else {
+            let patterns = live.engine.patterns.stats
+            live.engine.rollback()?
+            if mode is EditMode.Project { live.projection = .Some(ValueProjection { changes: move changes, patterns }) }
+        }
+        reply
+    } catch {
+        error => {
+            live.engine.rollback()?
+            fail error
+        },
+    }
+}
+
+priv fn execute_command(mut live: LiveSession, input: [u8]) -> str fails { SessionIssue } {
+    dispatch_command(mut live, decode_request(input)?, true)?
+}
+
+priv fn dispatch_command(mut live: LiveSession, request: std.json.Value, extensions: bool) -> str fails { SessionIssue } {
+    let .Object { keys, values } = request else { fail bad_request("") }
+    if keys.len() != 1 { fail bad_request("") }
+    let op = keys.get(0).clone()
+    if op == "withFunctions" {
+        if !extensions { fail bad_request(op) }
+        return execute_host_command(mut live, values.get(0))?
+    }
+    if (live.projection.is_some() || !live.stages.is_empty()) && (op == "compile" || op == "batch" || op == "preview" || op == "undo" || op == "redo" || op == "restore" || op == "import" || op == "structuredImport") {
+        fail SessionIssue { code: "WT_TRANSACTION_ALREADY_ACTIVE", path: op.clone() }
+    }
+    // Keep document creation and snapshots independent of the larger
+    // command handlers, which WebAssembly hosts can compile on demand.
+    if op == "compile" { return replace_session(mut live, values.get(0))? }
+    if op == "export" {
+        if live.revision == 0 { fail SessionIssue { code: "WT_ENGINE_NOT_COMPILED", path: "" } }
+        if !(values.get(0) is std.json.Value.Null) { fail bad_request(op) }
+        return snapshot_reply(export_state(live.engine)?, live_status(live), live.engine.layout.reply_limit)?
+    }
+    session_command(mut live, op, values.get(0))?
+}
+
+priv fn session_command(mut live: LiveSession, op: str, arg: std.json.Value) -> str fails { SessionIssue } {
+    if op == "graph" { return graph_request(mut live, arg)? }
+    if op == "pattern" { return pattern_request(live, arg)? }
+    if op == "parse" { return parse_request(live, arg)? }
+    if op == "evaluate" { return evaluate_request_json(live, arg)? }
+    if op == "validatorName" { return validator_name(live, arg)? }
+    if op == "checkFunction" { return check_function(live, arg)? }
+    if op == "preflight" || op == "discover" {
+        let host = live.engine.host.clone()
+        host.inspecting = true
+        host.discover = op == "discover"
+        let prepared = compile_host_request(arg, host)?
+        let names = prepared.host.functions.items_view().to_vec()
+        return check_reply(prepared.layout.reply_limit, "{\"ok\":true,\"functionNames\":${std.json.encode(names)}${live_status(live)}}")?
+    }
+    if op == "lint" { return lint_schema(arg, live_status(live))? }
+    if op == "migrate" { return migrate_request(arg, live_status(live))? }
+    if op == "asyncValidation" { return async_command(mut live, arg)? }
+    if live.revision == 0 { fail SessionIssue { code: "WT_ENGINE_NOT_COMPILED", path: "" } }
+    match op {
+        "structuredImport" => {
+            let plan = plan_structured_import(mut live.engine, arg)?
+            if record_edits(live.engine, plan)? is .Some(edits) {
+                return edit_session(mut live, edits, EditMode.Commit)?
+            }
+            let candidate = apply_record_plan(live.engine, plan, false)?
+            publish_candidate(mut live, move candidate, false)?
+        },
+        "structuredExport" => structured_export(mut live, arg)?,
+        "stage" => stage_command(mut live, arg)?,
+        "import" | "restore" => import_state(mut live, arg, op == "restore")?,
+        "validate" => validate_request(live, arg)?,
+        "validationFunctions" => validation_functions(live, arg)?,
+        "validationInputs" => validation_inputs(live, arg)?,
+        "validationPaths" => validation_paths(live, arg)?,
+        "validationStatus" => validation_status(live, arg, ValidationContext {})?,
+        "validationView" => {
+            let .Some(query) = arg.get_view("query") else { fail bad_request("query") }
+            validation_status(live, query, validation_context(arg)?)?
+        },
+        "visibility" => render_visibility(live, arg)?,
+        "dependencies" => render_dependencies(live, arg)?,
+        "precision" => render_precision(live, arg)?,
+        "patternStats" => pattern_stats(live, arg)?,
+        "fieldExpression" => evaluate_field_request(live, arg)?,
+        "schema" => render_schema(live, arg)?,
+        "cell" => render_cell(live, arg)?,
+        "lookup" => render_lookup(live, arg)?,
+        "explain" => render_explanation(live, arg)?,
+        "read" => select_fields(live, arg)?,
+        "row" => render_row(live, arg)?,
+        "rows" => render_rows(live, arg)?,
+        "preview" | "batch" => apply_commands(mut live, arg, if op == "preview" { EditMode.Preview } else { EditMode.Commit })?,
+        "undo" | "redo" => {
+            if !(arg is std.json.Value.Null) { fail bad_request(op) }
+            traverse_history(mut live, op == "redo")?
+        },
+        _ => fail bad_request(op),
+    }
+}
+
+priv fn commit_current(mut live: LiveSession, staged: bool) -> str fails { SessionIssue } {
+    let paths = Vec.new<str>()
+    let delta = collect_delta(mut live.engine, false, mut paths)?
+    if staged {
+        paths = ordered_paths(live.engine.layout, paths)
+    }
+    let reply = current_reply(live, paths, delta, false)?
+    finish_current(mut live, paths, delta, false)?
+    reply
+}
+
+priv fn current_reply(live: LiveSession, paths: [str], delta: Delta, preview: bool) -> str fails { SessionIssue } {
+    let publish = !preview && (!paths.is_empty() || !delta.visibility_after.is_empty())
+    let status = if publish { committed_status(live) } else { live_status(live) }
+    let changes = StructuralChanges { presence: delta.added_containers.clone() }
+    visibility_changes(live.engine, delta.visibility_before, delta.visibility_after, mut changes)
+    render_updates(live.engine, live.engine.cells, paths, changes, move status)?
+}
+
+priv fn finish_current(mut live: LiveSession, paths: [str], delta: Delta, preview: bool) fails { SessionIssue } {
+    if !preview && (!paths.is_empty() || !delta.visibility_after.is_empty()) {
+        finish_paths(mut live.engine, delta, paths)
+        live.revision += 1
+    } else { live.engine.rollback()? }
+}

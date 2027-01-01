@@ -1,0 +1,156 @@
+namespace welltaut
+
+priv fn migration_error(path: str) -> SessionIssue {
+    SessionIssue { code: "WT_MIGRATION_ERROR", path: path.clone() }
+}
+
+priv fn legacy_keys(state: Snapshot) -> LegacyPaths {
+    LegacyPaths { values: state.values.keys(), errors: state.errors.keys(), collections: state.row_keys.keys() }
+}
+
+priv fn renamed(path: str, source: str, destination: str) -> str {
+    if !under_root(path, source) { return path.clone() }
+    "${destination}${path[source.len()..]}"
+}
+
+priv fn ordered_destinations(state: Snapshot, source: str, destination: str) -> Map<str, str> fails { SessionIssue } {
+    let paths = Set.new<str>()
+    for name in state.values.keys_view() { let _ = paths.insert(name.clone()) }
+    for name in state.errors.keys_view() { let _ = paths.insert(name.clone()) }
+    for name in state.row_keys.keys_view() { let _ = paths.insert(name.clone()) }
+    for name in state.order.keys_view() { let _ = paths.insert(name.clone()) }
+    for name in state.containers { let _ = paths.insert(name.clone()) }
+    let moves = Map.new<str, str>()
+    for path in paths.items_view() {
+        if !under_root(path, source) { continue }
+        let target = renamed(path, source, destination)
+        if paths.contains(target) { fail migration_error(target) }
+        moves.insert(path.clone(), move target)
+    }
+    moves
+}
+
+priv fn move_record<T: std.Storable>(mut record: Map<str, T>, destinations: Map<str, str>) {
+    let original = std.mem.replace(mut record, Map.new())
+    let moved = Map.new<str, T>()
+    for pair in move original.into_entries() {
+        let (key, value) = move pair
+        if destinations.lookup(key) is .Some(target) { moved.insert(move target, move value) }
+        else { record.insert(move key, move value) }
+    }
+    for pair in move moved.into_entries() {
+        let (key, value) = move pair
+        record.insert(move key, move value)
+    }
+}
+
+priv fn rename_diagnostic(v: std.json.Value, source: str, destination: str) -> std.json.Value fails { SessionIssue } {
+    let .Object { keys, values } = v else { fail migration_error(source) }
+    let error = std.json.object()
+    for i in 0..keys.len() {
+        let name = keys.get(i).clone()
+        if name == "path" || name == "dependencyPath" {
+            let .Some(path) = values.get(i).as_str() else { fail migration_error(name) }
+            error.push(name, std.json.Value.Str { value: renamed(path, source, destination) })
+        } else if name == "dependencyChain" {
+            let chain = json_strings(values.get(i), name)?
+            let items = std.buf.new<std.json.Value>()
+            for path in chain {
+                items.push(std.json.Value.Str { value: renamed(path, source, destination) })
+            }
+            error.push(name, std.json.Value.List { items: move items })
+        } else {
+            error.push(name, values.get(i).clone())
+        }
+    }
+    error.finish()
+}
+
+priv fn occupied(state: Snapshot, path: str) -> bool {
+    state.values.contains(path) || state.errors.contains(path) || state.row_keys.contains(path) || state.order.contains(path)
+}
+
+priv fn add_parents(state: Snapshot, mut present: Set<str>, path: str) fails { SessionIssue } {
+    for i in 1..path.len() {
+        if path.byte(i) != '.' || path.byte(i - 1) == ']' { continue }
+        let parent = path[..i].clone()
+        if occupied(state, parent) { fail migration_error(parent) }
+        let _ = present.insert(move parent)
+    }
+}
+
+priv fn rename_state(mut state: Snapshot, source: str, destination: str) fails { SessionIssue } {
+    if !valid_declaration(destination, false) { fail migration_error(destination) }
+    if source == destination { return }
+    let moves = if state.version == 1 {
+        try { legacy_keys(state).rename_plan(source, destination)? } catch {
+            MigrationConflict { path } => fail migration_error(path),
+        }
+    } else {
+        ordered_destinations(state, source, destination)?
+    }
+    move_record(mut state.values, moves)
+    move_record(mut state.errors, moves)
+    move_record(mut state.row_keys, moves)
+    if state.version == 2 {
+        move_record(mut state.order, moves)
+        let present = Set.new<str>()
+        for path in state.containers {
+            let target = renamed(path, source, destination)
+            if !present.insert(move target) { fail migration_error(destination) }
+        }
+        for path in state.containers { include_parents(mut present, renamed(path, source, destination)) }
+        for path in moves.values_view() { add_parents(state, mut present, path)? }
+        state.containers = present.items_view().to_vec()
+        state.containers.sort()
+    }
+    for name in state.errors.keys() {
+        let .Some(error) = state.errors.get_view(name) else { continue }
+        let updated = rename_diagnostic(error, source, destination)?
+        state.errors.insert(name.clone(), move updated)
+    }
+}
+
+priv fn default_state(mut state: Snapshot, path: str, value: std.json.Value) fails { SessionIssue } {
+    if state.values.contains(path) { return }
+    if !valid_declaration(path, false) || occupied(state, path) { fail migration_error(path) }
+    let _ = decode_input(value, path)?
+    if state.version == 1 {
+        try { let _ = legacy_keys(state).needs_default(path)? } catch {
+            MigrationConflict { path: conflict } => fail migration_error(conflict),
+        }
+    } else {
+        let present = Set.new<str>()
+        for item in state.containers { let _ = present.insert(item.clone()) }
+        if present.contains(path) { fail migration_error(path) }
+        add_parents(state, mut present, path)?
+        state.containers = present.items_view().to_vec()
+        state.containers.sort()
+    }
+    state.values.insert(path.clone(), value.clone())
+}
+
+priv fn snapshot_reply(state: Snapshot, status: str, limit: u64) -> str fails { SessionIssue } {
+    check_reply(limit, "{\"ok\":true,\"state\":${encode_snapshot(state)}${status}}")?
+}
+
+priv fn migrate_request(request: std.json.Value, status: str) -> str fails { SessionIssue } {
+    let .Some(source) = request.get_view("state") else { fail bad_request("state") }
+    let .Some(steps) = request.get_view("steps") else { fail bad_request("steps") }
+    let .List { items } = steps else { fail bad_request("steps") }
+    let state = decode_snapshot(source)?
+    for i in 0..items.len() {
+        let action = items.get(i)
+        let kind = checked_property(action, "type", "steps")?
+        if kind == "rename" {
+            let from = checked_property(action, "from", "from")?
+            let to = checked_property(action, "to", "to")?
+            rename_state(mut state, from, to)?
+        } else if kind == "default" {
+            let path = checked_property(action, "path", "path")?
+            let .Some(value) = action.get_view("value") else { fail bad_request(path) }
+            default_state(mut state, path, value)?
+        } else { fail bad_request(kind) }
+    }
+    snapshot_reply(state, status, MAX_SESSION_BYTES)?
+}

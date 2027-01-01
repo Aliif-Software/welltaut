@@ -1,0 +1,76 @@
+namespace welltaut
+
+priv fn sample_session() -> Session fails { SessionIssue } {
+    let inputs = Map.new<str, Value>()
+    inputs.insert("x", Value.Number { value: 1.0 })
+    let rules = Map.new<str, str>()
+    rules.insert("base", "x * 2")
+    rules.insert("left", "base + 1")
+    rules.insert("right", "base + 2")
+    compile_session(inputs, rules)?
+}
+
+test "read barriers evaluate only dirty ancestors and restore nested savepoints" {
+    let s = sample_session()?
+    s.begin()
+    s.stage("x", Value.Number { value: 2.0 })?
+    assert s.dirty.len() == 3
+    assert as_number(s.read_staged("left")?)? == 5.0
+    assert s.dirty.len() == 1
+    assert s.dirty.contains("right")
+    assert as_number(s.read("left")?)? == 3.0
+    s.begin()
+    s.stage("x", Value.Number { value: 10.0 })?
+    assert as_number(s.read_staged("right")?)? == 22.0
+    s.rollback()?
+    assert as_number(s.read_staged("left")?)? == 5.0
+    assert as_number(s.read_staged("right")?)? == 6.0
+    let result = s.commit()?
+    assert result.after.len() == 4
+    assert as_number(s.read("right")?)? == 6.0
+}
+
+test "nested commits cannot escape an outer rollback" {
+    let s = sample_session()?
+    s.begin()
+    s.begin()
+    s.stage("x", Value.Number { value: 8.0 })?
+    assert as_number(s.read_staged("base")?)? == 16.0
+    let nested = s.commit()?
+    assert nested.after.is_empty()
+    assert as_number(s.read("x")?)? == 1.0
+    s.rollback()?
+    assert as_number(s.read("base")?)? == 2.0
+    assert s.dirty.is_empty()
+}
+
+test "preview and no-op commits preserve pending validations" {
+    let s = sample_session()?
+    let _ = s.begin_validation("x", Value.Null)
+    let change = Edit { path: "x", value: Value.Number { value: 2.0 } }
+    let revert = Edit { path: "x", value: Value.Number { value: 1.0 } }
+    let projected = s.batch([change.clone()], true)?
+    assert projected.after.len() == 4
+    assert as_number(s.read("x")?)? == 1.0
+    assert s.pending("x")
+    let noop = s.batch([change.clone(), move revert], false)?
+    assert noop.after.is_empty()
+    assert s.pending("x")
+    let actual = s.batch([move change], false)?
+    assert actual.after.len() == 4
+    assert !s.pending("x")
+}
+
+test "a rejected edit restores earlier writes in the same batch" {
+    let s = sample_session()?
+    let rejected = try {
+        let _ = s.batch([
+            Edit { path: "x", value: Value.Number { value: 3.0 } },
+            Edit { path: "left", value: Value.Null },
+        ], false)?
+        false
+    } catch { SessionIssue { code, .. } => code == "WT_READONLY_COMPUTED_FIELD" }
+    assert rejected
+    assert s.frames.is_empty()
+    assert as_number(s.read("x")?)? == 1.0
+}

@@ -1,0 +1,48 @@
+namespace welltaut
+
+pub struct Precision {
+    decimal: Set<str>
+    standard: Set<str>
+}
+
+pub fn Precision.new() -> Precision {
+    Precision { decimal: Set.new(), standard: Set.new() }
+}
+
+priv fn uses_decimal(paths: [str], exact: Set<str>) -> bool {
+    for path in paths {
+        if exact.contains(path) { return true }
+        if path.contains("[") && exact.contains(wildcard_column(path)) { return true }
+    }
+    false
+}
+
+priv fn normalize_input(path: str, move value: Value, decimal: bool, policy: DecimalPolicy, code: str) -> Value fails { SessionIssue } {
+    if !decimal || value is Value.Null { return value }
+    let Value.Text { value: text } = value else { fail SessionIssue { code: code.clone(), path: path.clone(), message: "Decimal inputs require a decimal string or null" } }
+    let x = try { parse_input_decimal(text, policy)? } catch {
+        EvalIssue { .. } => fail SessionIssue { code: code.clone(), path: path.clone(), message: "Invalid decimal input at $path" },
+    }
+    Value.Exact { value: move x }
+}
+
+// A rational may survive inside one expression. At a field boundary the next
+// rule observes precisely the decimal string visible in that field's snapshot.
+priv fn materialize(move value: Value, policy: DecimalPolicy) -> Value fails { EvalIssue } {
+    if value is Value.Exact { value: x } {
+        return Value.Exact { value: output_decimal(x, policy)? }
+    }
+    value
+}
+
+priv fn read_operand(cells: Map<str, Cell>, omitted: Set<str>, path: str, runtime: Runtime) -> Value fails { EvalIssue } {
+    if runtime.candidate_path == path {
+        if runtime.candidate is .Some(value) { return value.clone() }
+    }
+    if omitted.contains(path) && !absent(cells, path) { return Value.Null }
+    let value = read_cell(cells, path)?
+    if !runtime.decimal {
+        if value is Value.Exact { value: x } { return Value.Text { value: x.canonical()? } }
+    }
+    value
+}

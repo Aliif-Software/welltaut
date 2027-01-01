@@ -1,0 +1,71 @@
+namespace welltaut
+
+// Per-read host values. A caller can validate against a fresh day or custom
+// predicate outcomes without writing any of them to history or snapshots.
+priv struct ValidationContext {
+    today: Option<str> = .None
+    validators: Map<str, std.json.Value> = Map.new()
+    supplemental: Map<str, ValidationResult> = Map.new()
+    pending: Set<str> = Set.new()
+    opaque: bool = false
+    preview: bool = false
+}
+
+priv fn validation_context(request: std.json.Value) -> ValidationContext fails { SessionIssue } {
+    let context = ValidationContext {}
+    let .Some(data) = request.get_view("context") else { return context }
+    let .Object { keys, values } = data else { fail bad_request("context") }
+    for i in 0..keys.len() {
+        let name = keys.get(i).clone()
+        let value = values.get(i)
+        if name == "today" {
+            context.today = .Some(calendar_day(value)?)
+        } else if name == "supplemental" {
+            let .List { items } = value else { fail bad_request(name) }
+            for j in 0..items.len() {
+                let item = items.get(j)
+                let path = scope_text(item, "path")?
+                let result = context.supplemental.lookup(path) ?? ValidationResult { path: path.clone() }
+                append_messages(mut result.errors, item, "errors")?
+                append_messages(mut result.warnings, item, "warnings")?
+                context.supplemental.insert(move path, move result)
+            }
+        } else if name == "pending" {
+            for path in json_strings(value, name)? { let _ = context.pending.insert(path.clone()) }
+        } else if name == "preview" {
+            let .Some(preview) = value.as_bool() else { fail bad_request(name) }
+            context.preview = preview
+        } else if name == "opaque" {
+            let .Some(opaque) = value.as_bool() else { fail bad_request(name) }
+            context.opaque = opaque
+        } else if name == "validators" {
+            context.validators = object_fields(value)?
+            for results in context.validators.values_view() {
+                let .Object { values: outcomes, .. } = results else { fail bad_request(name) }
+                for j in 0..outcomes.len() {
+                    let outcome = outcomes.get(j)
+                    if !(outcome is std.json.Value.Null) && outcome.as_bool().is_none() { fail bad_request(name) }
+                }
+            }
+        } else { fail bad_request(name) }
+    }
+    context
+}
+
+priv fn supplied_check(context: ValidationContext, path: str, source: str) -> Option<std.json.Value> {
+    let .Some(results) = context.validators.get_view(path) else { return .None }
+    let .Some(reply) = results.get_view(trim_space(source)) else { return .None }
+    .Some(reply.to_owned())
+}
+
+priv fn append_messages(mut result: Vec<ValidationMessage>, record: std.json.Value, name: str) fails { SessionIssue } {
+    let .Some(raw) = record.get_view(name) else { return }
+    let .List { items } = raw else { fail bad_request(name) }
+    for i in 0..items.len() {
+        let item = items.get(i)
+        let rule = scope_text(item, "rule")?
+        let message = scope_text(item, "message")?
+        let code = if item.get_view("code").is_some() { scope_text(item, "code")? } else { "" }
+        result.push(ValidationMessage { rule: move rule, message: move message, code: move code })
+    }
+}

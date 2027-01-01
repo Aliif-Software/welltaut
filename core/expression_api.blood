@@ -1,0 +1,242 @@
+namespace welltaut
+
+// Use a flat arena on the wire. Child IDs always refer to earlier entries,
+// so a host can restore the syntax tree without recursive JSON traversal.
+priv fn string_value(text: str) -> std.json.Value {
+    std.json.Value.Str { value: text.clone() }
+}
+
+priv fn integer_value(index: u64) -> std.json.Value {
+    std.json.Value.from_f64(index.to_f64())
+}
+
+priv fn syntax_node(node: Node) -> std.json.Value {
+    let record = std.json.object()
+    let kind = match node {
+        Node.Number { raw } => {
+            record.push("raw", string_value(raw))
+            "Number"
+        },
+        Node.Text { value } => {
+            record.push("value", string_value(value))
+            "Literal"
+        },
+        Node.Boolean { value } => {
+            record.push("value", std.json.Value.Bool { value })
+            "Literal"
+        },
+        Node.Null => {
+            record.push("value", std.json.Value.Null)
+            "Literal"
+        },
+        Node.Identifier { name } | Node.Bound { path: name, .. } | Node.MissingPosition { alias: name } => {
+            record.push("name", string_value(name))
+            "Identifier"
+        },
+        Node.RowIndex { value, .. } | Node.Position { value, .. } => {
+            record.push("raw", string_value("$value"))
+            "Number"
+        },
+        Node.Unary { op, argument } => {
+            record.push("operator", string_value(op))
+            record.push("argument", integer_value(argument))
+            "UnaryExpression"
+        },
+        Node.Binary { op, left, right } => {
+            record.push("operator", string_value(op))
+            record.push("left", integer_value(left))
+            record.push("right", integer_value(right))
+            "BinaryExpression"
+        },
+        Node.Conditional { test_id, yes, no } => {
+            record.push("test", integer_value(test_id))
+            record.push("consequent", integer_value(yes))
+            record.push("alternate", integer_value(no))
+            "ConditionalExpression"
+        },
+        Node.Call { name, args } => {
+            record.push("callee", string_value(name))
+            let ids = std.buf.new<std.json.Value>()
+            for id in args { ids.push(integer_value(id)) }
+            record.push("args", std.json.Value.List { items: move ids })
+            "CallExpression"
+        },
+        Node.Member { base, name } => {
+            record.push("object", integer_value(base))
+            record.push("property", string_value(name))
+            "MemberExpression"
+        },
+        Node.Index { base, index } => {
+            record.push("object", integer_value(base))
+            record.push("index", integer_value(index))
+            "IndexExpression"
+        },
+        Node.Wildcard { base } => {
+            record.push("object", integer_value(base))
+            "WildcardExpression"
+        },
+    }
+    record.push("type", string_value(kind))
+    record.finish()
+}
+
+priv fn syntax_nodes(expr: Expression) -> std.json.Value {
+    let nodes = std.buf.new<std.json.Value>()
+    for node in expr.nodes { nodes.push(syntax_node(node)) }
+    std.json.Value.List { items: move nodes }
+}
+
+priv fn syntax_options(request: std.json.Value) -> ParserOptions fails { SessionIssue } {
+    let options = ParserOptions.new()
+    let .Some(v) = request.get_view("syntax") else { return options }
+    if v.get_view("maxDepth") is .Some(raw) {
+        let .Some(depth) = raw.as_u64() else { fail bad_request("maxDepth") }
+        if depth == 0 || depth > 512 { fail bad_request("maxDepth") }
+        options.max_depth = depth
+    }
+    if v.get_view("keywordLiterals") is .Some(raw) {
+        let .Object { keys, values } = raw else { fail bad_request("keywordLiterals") }
+        for i in 0..keys.len() {
+            let value = decode_input(values.get(i), keys.get(i))?
+            if is_array(value) { fail bad_request(keys.get(i)) }
+            options.keywords.insert(keys.get(i).clone(), move value)
+        }
+    }
+    if v.get_view("stringEscapes") is .Some(raw) {
+        let .Object { keys, values } = raw else { fail bad_request("stringEscapes") }
+        for i in 0..keys.len() {
+            let .Some(item) = values.get(i).as_str() else { fail bad_request(keys.get(i)) }
+            options.escapes.insert(keys.get(i).clone(), move item)
+        }
+    }
+    if v.get_view("operators") is .Some(raw) {
+        let .Object { keys, values } = raw else { fail bad_request("operators") }
+        for i in 0..keys.len() {
+            let name = keys.get(i).clone()
+            let spec = values.get(i)
+            if spec is std.json.Value.Null {
+                options.operators.insert(name.clone(), Operator { precedence: 0, associativity: "disabled" })
+                continue
+            }
+            let .Some(number) = spec.get_view("precedence") else { fail bad_request(name) }
+            let .Some(rank) = number.as_u64() else { fail bad_request(name) }
+            if rank > 9007199254740991 { fail bad_request(name) }
+            let assoc = scope_text(spec, "associativity")?
+            if assoc != "none" && assoc != "left" && assoc != "right" { fail bad_request(name) }
+            options.operators.insert(name.clone(), Operator { precedence: rank, associativity: move assoc })
+        }
+    }
+    options
+}
+
+priv fn parse_request(live: LiveSession, request: std.json.Value) -> str fails { SessionIssue } {
+    let source = scope_text(request, "source")?
+    let options = syntax_options(request)?
+    let expr = try { parse_with_options(source, move options)? } catch {
+        ParseIssue { offset, code, message } => {
+            let problem = std.json.object()
+            problem.push("position", integer_value(offset))
+            problem.push("message", string_value(message))
+            if !code.is_empty() { problem.push("code", string_value(code)) }
+            return check_reply(live.engine.layout.reply_limit, "{\"ok\":true,\"error\":${problem.finish().encode()}${live_status(live)}}")?
+        },
+    }
+    let nodes = syntax_nodes(expr)
+    let paths = expr.dependencies()
+    check_reply(live.engine.layout.reply_limit, "{\"ok\":true,\"nodes\":${nodes.encode()},\"root\":${expr.root},\"dependencies\":${std.json.encode(paths)},\"functions\":${std.json.encode(expr.called_functions())}${live_status(live)}}")?
+}
+
+priv fn context_cells(request: std.json.Value, runtime: Runtime) -> Map<str, Cell> fails { SessionIssue } {
+    let cells = Map.new<str, Cell>()
+    if request.get_view("values") is .Some(data) {
+        let .Object { keys, values } = data else { fail bad_request("values") }
+        for i in 0..keys.len() {
+            let path = keys.get(i).clone()
+            let value = decode_input(values.get(i), path)?
+            if runtime.decimal {
+                if request.get_view("decimals") is .Some(masks) {
+                    if masks.get_view(path) is .Some(mask) {
+                        value = try { typed_input(value, mask, runtime.policy)? } catch {
+                            issue => {
+                                cells.insert(path.clone(), Cell.Failed { issue: move issue })
+                                continue
+                            },
+                        }
+                    }
+                }
+            }
+            cells.insert(path.clone(), Cell.Ready { value: move value })
+        }
+    }
+    if request.get_view("errors") is .Some(data) {
+        let .Object { keys, values } = data else { fail bad_request("errors") }
+        for i in 0..keys.len() {
+            let path = keys.get(i).clone()
+            let raw = values.get(i)
+            if cells.contains(path) { fail bad_request(path) }
+            let issue = EvalIssue { code: scope_text(raw, "code")?, message: scope_text(raw, "message")? }
+            cells.insert(path.clone(), Cell.Failed { issue: move issue })
+        }
+    }
+    cells
+}
+
+priv fn evaluate_request_json(live: LiveSession, request: std.json.Value) -> str fails { SessionIssue } {
+    let source = scope_text(request, "source")?
+    let options = syntax_options(request)?
+    let expr = try { parse_with_options(source, move options)? } catch {
+        ParseIssue { message, .. } => fail SessionIssue { code: "COMPILE_INVALID_SYNTAX", path: "", message: message.clone() },
+    }
+    let runtime = Runtime { decimal: request.get_view("decimal").is_some(), today: evaluation_day(live.engine) }
+    if request.get_view("decimal") is .Some(options) { runtime.policy = decimal_options(options)? }
+    if request.get_view("today") is .Some(day) { runtime.today = .Some(calendar_day(day)?) }
+    let cells = context_cells(request, runtime)?
+    if request.get_view("precision") is .Some(input) {
+        let promotion = promotion_table(input)?
+        let _ = infer_mode(expr, expr.root, promotion, live.engine.host, .Neutral, mut runtime.conflicts)
+    }
+    expression_result(live, "", expr, cells, Set.new(), runtime)?
+}
+
+priv fn evaluate_field_request(live: LiveSession, request: std.json.Value) -> str fails { SessionIssue } {
+    let path = scope_text(request, "path")?
+    let source = scope_text(request, "source")?
+    let s = live.engine
+    let .Some(field) = s.layout.fields.get_view(path) else { fail bad_request(path) }
+    let expr = declared_rule(path, source)?
+    check_patterns(expr, path, s.host.definitions)?
+    let names = collect_symbols(s.layout)?
+    let inputs = bind_expression(path, mut expr, names.names, s.layout, true)?
+    let exact = !(field.precision is NumericMode.Standard) &&
+        (s.exact.contains(path) || calls_decimal(expr) || !precision_paths(s, inputs).is_empty())
+    let runtime = Runtime { decimal: exact, today: evaluation_day(s), policy: s.layout.decimal }
+    if request.get_view("value") is .Some(raw) {
+        let value = decode_input(raw, path)?
+        runtime.candidate_path = path.clone()
+        runtime.candidate = .Some(if exact { computed_candidate(value, runtime.policy) } else { move value })
+    }
+    expression_result(live, path, expr, s.cells, s.visibility.omitted, runtime)?
+}
+
+priv fn expression_result(live: LiveSession, path: str, expr: Expression, cells: Map<str, Cell>, omitted: Set<str>, runtime: Runtime) -> str fails { SessionIssue } {
+    let frame = function_frame(live.engine.host, path, "evaluate")
+    let result = std.json.object()
+    try {
+        let value = materialize(evaluate_node(expr, cells, omitted, runtime, mut frame, [], expr.root)?, runtime.policy)?
+        result.push("value", encode_result(value)?)
+        if value is Value.Exact { .. } { result.push("decimal", std.json.Value.Bool { value: true }) }
+        result.push("ok", std.json.Value.Bool { value: true })
+    } catch {
+        issue => {
+            if issue.invocation is .Some(call) { require_answers([call.clone()])? }
+            let error = std.json.object()
+            error.push("code", string_value(issue.code))
+            error.push("message", string_value(issue.message))
+            if !issue.dependency.is_empty() { error.push("dependencyPath", string_value(issue.dependency)) }
+            if !issue.pattern.is_empty() { error.push("patternProblem", string_value(issue.pattern)) }
+            result.push("error", error.finish())
+            result.push("ok", std.json.Value.Bool { value: false })
+        },
+    }
+    check_reply(live.engine.layout.reply_limit, "{\"ok\":true,\"result\":${result.finish().encode()}${live_status(live)}}")?
+}

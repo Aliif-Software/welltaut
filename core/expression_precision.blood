@@ -1,0 +1,123 @@
+namespace welltaut
+
+// A standalone evaluator may receive per-field precision from its owner.
+// Literals have no declared precision. Conflicts are attached to nodes, so
+// an unreachable branch cannot raise an error merely by being inspected.
+@derive(Copy, std.Eq)
+priv enum OperandMode { Neutral, Standard, Decimal, Conflict }
+
+priv struct Promotion {
+    paths: Map<str, OperandMode> = Map.new()
+    from_standard: OperandMode = .Conflict
+    from_decimal: OperandMode = .Conflict
+}
+
+priv fn operand_mode(input: std.json.Value) -> OperandMode fails { SessionIssue } {
+    if input is .Null { return .Conflict }
+    if input.as_str() is .Some(text) {
+        if text == "DECIMAL" { return .Decimal }
+        if text == "STANDARD" { return .Standard }
+    }
+    fail bad_request("precision")
+}
+
+priv fn promotion_table(input: std.json.Value) -> Promotion fails { SessionIssue } {
+    let promotion = Promotion {}
+    let .Some(paths) = input.get_view("paths") else { fail bad_request("precision") }
+    let .Object { keys, values } = paths else { fail bad_request("precision") }
+    for i in 0..keys.len() {
+        let mode = operand_mode(values.get(i))?
+        if mode is .Conflict { fail bad_request("precision") }
+        promotion.paths.insert(keys.get(i).clone(), mode)
+    }
+    if input.get_view("fromStandard") is .Some(value) { promotion.from_standard = operand_mode(value)? }
+    if input.get_view("fromDecimal") is .Some(value) { promotion.from_decimal = operand_mode(value)? }
+    promotion
+}
+
+priv fn combine_modes(p: Promotion, a: OperandMode, b: OperandMode) -> OperandMode {
+    if a is .Conflict || b is .Conflict { return .Conflict }
+    if a is .Neutral { return b }
+    if b is .Neutral || a == b { return a }
+    if a is .Standard { p.from_standard } else { p.from_decimal }
+}
+
+priv fn call_mode(p: Promotion, name: str, modes: [OperandMode]) -> OperandMode {
+    if name == "DECIMAL" { return .Decimal }
+    if name == "TO_NUMBER" { return .Standard }
+    if modes.is_empty() { return .Neutral }
+    if name == "ABS" || name == "ROUND" || name == "FLOOR" || name == "CEIL" || name == "SQRT" { return modes[0] }
+    if name == "SUM_IF" {
+        if modes[0] is .Conflict || modes.len() < 3 { return modes[0] }
+        return modes[2]
+    }
+    if name == "IF" || name == "COALESCE" || name == "MIN" || name == "MAX" ||
+        name == "SUM" || name == "AVG" || name == "MOD" || name == "POWER" {
+        let first: u64 = if name == "IF" { 1 } else { 0 }
+        let result = OperandMode.Neutral
+        for i in first..modes.len() { result = combine_modes(p, result, modes[i]) }
+        return result
+    }
+    .Neutral
+}
+
+priv fn infer_mode(expr: Expression, id: u64, p: Promotion, host: HostFunctions, item: OperandMode, mut conflicts: Set<u64>) -> OperandMode {
+    if reference_path(expr, id) is .Some(path) {
+        if path == "$$item" { return item }
+        return p.paths.lookup(path) ?? OperandMode.Neutral
+    }
+    let mode = match expr.nodes[id] {
+        Node.Unary { op, argument } => {
+            let inner = infer_mode(expr, argument, p, host, item, mut conflicts)
+            if op == "-" { inner } else { OperandMode.Neutral }
+        },
+        Node.Binary { op, left, right } => {
+            let a = infer_mode(expr, left, p, host, item, mut conflicts)
+            let b = infer_mode(expr, right, p, host, item, mut conflicts)
+            if op == "&&" || op == "||" { return .Neutral }
+            let result = combine_modes(p, a, b)
+            if op == "+" || op == "-" || op == "*" || op == "/" { result }
+            else {
+                if result is .Conflict { let _ = conflicts.insert(id) }
+                OperandMode.Neutral
+            }
+        },
+        Node.Conditional { test_id, yes, no } => {
+            let _ = infer_mode(expr, test_id, p, host, item, mut conflicts)
+            let a = infer_mode(expr, yes, p, host, item, mut conflicts)
+            let b = infer_mode(expr, no, p, host, item, mut conflicts)
+            combine_modes(p, a, b)
+        },
+        Node.Call { name, args } => {
+            let modes = Vec.new<OperandMode>()
+            let builtin = !host.definitions.contains(name)
+            for i in 0..args.len() {
+                let bound = if builtin && i > 0 && is_iterator(name) { modes[0] } else { item }
+                modes.push(infer_mode(expr, args[i], p, host, bound, mut conflicts))
+            }
+            if builtin { call_mode(p, name, modes) } else { OperandMode.Neutral }
+        },
+        _ => OperandMode.Neutral,
+    }
+    if mode is .Conflict { let _ = conflicts.insert(id) }
+    mode
+}
+
+// The decimal mask is independent of precision inference. Numeric strings
+// retain their exact type even when embedded in a heterogeneous array.
+priv fn typed_input(value: Value, mask: std.json.Value, policy: DecimalPolicy) -> Value fails { EvalIssue } {
+    if mask is .Null { return value.clone() }
+    if mask is .Bool { value: exact } {
+        if exact {
+            let Value.Text { value: text } = value else { fail mismatch() }
+            return Value.Exact { value: decimal_result(text, policy)? }
+        }
+        return value.clone()
+    }
+    let .List { items: masks } = mask else { fail mismatch() }
+    let Value.Array { items } = value else { fail mismatch() }
+    if items.len() != masks.len() { fail mismatch() }
+    let typed = Vec.new<Value>()
+    for i in 0..items.len() { typed.push(typed_input(items[i], masks.get(i), policy)?) }
+    Value.Array { items: move typed }
+}

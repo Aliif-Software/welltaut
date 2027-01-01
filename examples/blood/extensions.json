@@ -1,0 +1,10 @@
+{
+  "qty": { "value": 2, "validations": [{ "rule": "underLimit", "message": "At most three" }] },
+  "line": { "rule": "TWICE(qty)" },
+  "fee": { "value": 0 },
+  "tax": { "value": 0 },
+  "discount": { "value": 0 },
+  "total": { "rule": "line + fee + tax - discount" },
+  "show": { "value": false },
+  "code": { "value": "taken", "visibility": { "rule": "show == true", "onHide": "preserve" } }
+}

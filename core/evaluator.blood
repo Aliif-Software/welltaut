@@ -1,0 +1,292 @@
+namespace welltaut
+
+pub fn Expression.evaluate(expr: Expression, cells: Map<str, Cell>) -> Value fails { EvalIssue } {
+    expr.evaluate_with(cells, Runtime { decimal: false, today: .None })?
+}
+
+pub struct Runtime {
+    decimal: bool
+    priv policy: DecimalPolicy = DecimalPolicy {}
+    priv conflicts: Set<u64> = Set.new()
+    today: Option<str>
+    candidate_path: str = ""
+    candidate: Option<Value> = .None
+}
+
+pub fn Expression.evaluate_with(expr: Expression, cells: Map<str, Cell>, runtime: Runtime) -> Value fails { EvalIssue } {
+    let frame = CallFrame {}
+    evaluate_node(expr, cells, Set.new(), runtime, mut frame, [], expr.root)?
+}
+
+priv fn read_cell(cells: Map<str, Cell>, path: str) -> Value fails { EvalIssue } {
+    let .Some(cell) = cells.get_view(path) else {
+        fail EvalIssue { code: "EVAL_UNDEFINED_RUNTIME_VALUE", dependency: path.clone(), message: "Identifier \"$path\" is not defined" }
+    }
+    match cell {
+        Cell.Missing | Cell.Column { .. } => fail EvalIssue {
+            code: "EVAL_UNDEFINED_RUNTIME_VALUE", dependency: path.clone(), message: "Identifier \"$path\" is not defined"
+        },
+        Cell.Ready { value } => value.clone(),
+        Cell.Failed { issue } => {
+            let upstream = issue.clone()
+            upstream.dependency = path.clone()
+            fail upstream
+        },
+    }
+}
+
+priv fn absent(cells: Map<str, Cell>, path: str) -> bool {
+    let .Some(cell) = cells.get_view(path) else { return true }
+    cell is Cell.Missing
+}
+
+priv fn parse_numeric(raw: str) -> Value fails { EvalIssue } {
+    // Up to fifteen decimal digits fit exactly in the binary64 mantissa.
+    if !raw.is_empty() && raw.len() <= 15 {
+        let n = 0u64
+        for i in 0..raw.len() {
+            let byte = raw.byte(i)
+            if !digit(byte) { break }
+            n = 10 * n + (byte - '0').to_u64()
+        } else { return Value.Number { value: n.to_f64() } }
+    }
+    let x = try { std.num.parse_f64(raw)? } catch {
+        std.Malformed { .. } => fail EvalIssue { code: "EVAL_NUMERIC_OVERFLOW" },
+    }
+    numeric(x)?
+}
+
+priv fn evaluate_node(expr: Expression, cells: Map<str, Cell>, omitted: Set<str>, runtime: Runtime, mut frame: CallFrame, binding: [Value], id: u64) -> Value fails { EvalIssue } {
+    if runtime.conflicts.contains(id) {
+        fail EvalIssue { code: "EVAL_TYPE_MISMATCH", message: "Cannot mix precision modes in this expression" }
+    }
+    match expr.nodes[id] {
+        Node.Number { raw } => {
+            if runtime.decimal { return Value.Exact { value: parse_input_decimal(raw, runtime.policy)? } }
+            parse_numeric(raw)?
+        },
+        Node.Boolean { value } => Value.Boolean { value },
+        Node.Text { value } => Value.Text { value: value.clone() },
+        Node.Null => Value.Null,
+        Node.Bound { path, name } => {
+            if path.contains("[*]") { return read_column(cells, omitted, path, runtime)? }
+            if absent(cells, path) && path != runtime.candidate_path {
+                let end: u64 = 0
+                while end < name.len() && name.byte(end) != '.' && name.byte(end) != '[' { end += 1 }
+                let root = name[..end].clone()
+                fail EvalIssue { code: "EVAL_UNDEFINED_RUNTIME_VALUE", message: "Identifier \"$root\" is not defined", dependency: move root }
+            }
+            read_operand(cells, omitted, path, runtime)?
+        },
+        Node.MissingPosition { alias } => fail EvalIssue {
+            code: "EVAL_UNDEFINED_RUNTIME_VALUE", message: "Identifier \"${alias}\" is not defined", dependency: alias.clone()
+        },
+        Node.Position { value, .. } => numeric(value.to_f64())?,
+        Node.RowIndex { value, item_alias } => {
+            if item_alias && !binding.is_empty() { fail null_access("index", binding[0]) }
+            numeric(value.to_f64())?
+        },
+        Node.Identifier { name } => {
+            if name == "$$item" && !binding.is_empty() { return binding[0].clone() }
+            if name.contains("[*]") { return read_column(cells, omitted, name, runtime)? }
+            read_operand(cells, omitted, name, runtime)?
+        },
+        Node.Unary { op, argument } => {
+            let v = evaluate_node(expr, cells, omitted, runtime, mut frame, binding, argument)?
+            if op == "!" {
+                let Value.Boolean { value } = v else {
+                    fail EvalIssue { code: "EVAL_TYPE_MISMATCH", message: "Logical NOT requires boolean, got ${value_type(v)}" }
+                }
+                return Value.Boolean { value: !value }
+            }
+            if v is Value.Null {
+                let issue = EvalIssue { code: "EVAL_NULL_OPERAND", message: "Unary minus cannot be applied to null" }
+                mark_operand(mut issue, expr.nodes[argument])
+                fail issue
+            }
+            if runtime.decimal {
+                let value = exact_number(v, runtime.policy)?
+                return Value.Exact { value: Decimal { numerator: value.numerator.neg(), denominator: value.denominator.clone(), scale: value.scale } }
+            }
+            numeric(-as_number(v)?)?
+        },
+        Node.Binary { op, left, right } => {
+            let a = evaluate_node(expr, cells, omitted, runtime, mut frame, binding, left)?
+            if op == "&&" || op == "||" {
+                if as_boolean(a)? == (op == "||") { return a }
+                let b = evaluate_node(expr, cells, omitted, runtime, mut frame, binding, right)?
+                return Value.Boolean { value: as_boolean(b)? }
+            }
+            let b = evaluate_node(expr, cells, omitted, runtime, mut frame, binding, right)?
+            try { apply_binary(op, a, b, runtime)? } catch {
+                problem => fail binary_failure(problem, expr, op, left, right, a, b),
+            }
+        },
+        Node.Conditional { test_id, yes, no } => {
+            let condition = evaluate_node(expr, cells, omitted, runtime, mut frame, binding, test_id)?
+            let Value.Boolean { value } = condition else {
+                fail EvalIssue { code: "EVAL_TYPE_MISMATCH", message: "Ternary condition must evaluate to a boolean" }
+            }
+            evaluate_node(expr, cells, omitted, runtime, mut frame, binding, if value { yes } else { no })?
+        },
+        Node.Call { name, args } => evaluate_call(expr, cells, omitted, runtime, mut frame, binding, name, args)?,
+        Node.Index { base, index } => {
+            if reference_path(expr, id) is .Some(path) {
+                if cells.contains(path) { return read_operand(cells, omitted, path, runtime)? }
+            }
+            let parent = evaluate_node(expr, cells, omitted, runtime, mut frame, binding, base)?
+            if !is_array(parent) {
+                fail EvalIssue { code: "EVAL_TYPE_MISMATCH", message: "Cannot index ${value_type(parent)} with [$index]" }
+            }
+            array_item(parent, index)?
+        },
+        Node.Wildcard { base } => {
+            if reference_path(expr, id) is .Some(path) { return read_column(cells, omitted, path, runtime)? }
+            let _ = evaluate_node(expr, cells, omitted, runtime, mut frame, binding, base)?
+            fail EvalIssue { code: "EVAL_TYPE_MISMATCH", message: "Wildcard [*] requires a collection path" }
+        },
+        Node.Member { base, name } => {
+            if reference_path(expr, id) is .Some(path) {
+                if path.contains("[*]") { return read_column(cells, omitted, path, runtime)? }
+                if (binding.is_empty() || !path.starts_with("$$item.")) && cells.contains(path) {
+                    return read_operand(cells, omitted, path, runtime)?
+                }
+            }
+            let parent = evaluate_node(expr, cells, omitted, runtime, mut frame, binding, base)?
+            fail null_access(name, parent)
+        },
+    }
+}
+
+priv fn evaluate_call(expr: Expression, cells: Map<str, Cell>, omitted: Set<str>, runtime: Runtime, mut frame: CallFrame, binding: [Value], name: str, args: [u64]) -> Value fails { EvalIssue } {
+    if frame.definitions.lookup(name) is .Some(arity) {
+        if args.len() < arity.minimum || args.len() > arity.maximum {
+            fail EvalIssue {
+                code: "EVAL_INVALID_ARGUMENTS"
+                message: "Function $name received ${args.len()} arguments, which does not match its arity"
+                dependency: name.clone()
+            }
+        }
+        if arity.lazy {
+            return lazy_call(mut frame, expr, cells, omitted, runtime, binding, name, args)?
+        }
+        let arguments = Vec.new<Value>()
+        for id in args { arguments.push(evaluate_node(expr, cells, omitted, runtime, mut frame, binding, id)?) }
+        if arity.matcher { return match_result(mut frame.patterns, arguments)? }
+        return host_call(mut frame, name, arguments)?
+    }
+    check_arity(name, args.len())?
+    if name == "SUM" && args.len() == 1 && !runtime.conflicts.contains(args[0]) {
+        if expr.nodes[args[0]] is Node.Bound { path, .. } {
+            if path.contains("[*]") && runtime.candidate_path.is_empty() {
+                if cells.get_view(path) is .Some(Cell.Column { paths }) {
+                    if sum_column(cells, omitted, paths, runtime) is .Some(total) { return total }
+                }
+            }
+        }
+    }
+    if name == "TODAY" {
+        if !args.is_empty() { fail EvalIssue { code: "EVAL_INVALID_ARGUMENTS" } }
+        let .Some(date) = runtime.today else { fail invalid_argument() }
+        let _ = day_number(date)?
+        return Value.Text { value: date.clone() }
+    }
+    if is_iterator(name) {
+        if args.len() != 2 && !(name == "SUM_IF" && args.len() == 3) {
+            fail EvalIssue { code: "EVAL_INVALID_ARGUMENTS" }
+        }
+        let source = evaluate_node(expr, cells, omitted, runtime, mut frame, binding, args[0])?
+        if !is_array(source) {
+            fail EvalIssue { code: "EVAL_TYPE_MISMATCH", message: "$name expected array" }
+        }
+        return filtered(expr, cells, omitted, runtime, mut frame, name, args, source)?
+    }
+    if name == "IF" {
+        if args.len() != 3 { fail EvalIssue { code: "EVAL_INVALID_ARGUMENTS" } }
+        let condition = evaluate_node(expr, cells, omitted, runtime, mut frame, binding, args[0])?
+        return evaluate_node(expr, cells, omitted, runtime, mut frame, binding, if as_boolean(condition)? { args[1] } else { args[2] })?
+    }
+    if name == "COALESCE" {
+        if args.is_empty() { fail EvalIssue { code: "EVAL_INVALID_ARGUMENTS" } }
+        for id in args {
+            let v = evaluate_node(expr, cells, omitted, runtime, mut frame, binding, id)?
+            if v is Value.Null { continue }
+            return v
+        }
+        return Value.Null
+    }
+    // ROUND(SQRT(x), n) rounds the exact root once, including negative n.
+    // A host override of either function must still see its ordinary inputs.
+    if runtime.decimal && name == "ROUND" && !frame.definitions.contains("SQRT") {
+        if expr.nodes[args[0]] is Node.Call { name: inner, args: source } {
+            if inner == "SQRT" && source.len() == 1 {
+                let x = evaluate_node(expr, cells, omitted, runtime, mut frame, binding, source[0])?
+                let radicand = exact_number(x, runtime.policy)?
+                if radicand.numerator.is_neg() { fail invalid_argument() }
+                let n = evaluate_node(expr, cells, omitted, runtime, mut frame, binding, args[1])?
+                let places = as_integer(exact_number(n, runtime.policy)?)?
+                let mode = if args.len() == 3 {
+                    rounding_mode(evaluate_node(expr, cells, omitted, runtime, mut frame, binding, args[2])?)?
+                } else { runtime.policy.rounding }
+                return Value.Exact { value: exact_sqrt(radicand, places, mode, runtime.policy)? }
+            }
+        }
+    }
+    let values = Vec.new<Value>()
+    for id in args { values.push(evaluate_node(expr, cells, omitted, runtime, mut frame, binding, id)?) }
+    if name == "MATCH" { return match_result(mut frame.patterns, values)? }
+    try {
+        if runtime.decimal { precise_builtin(name, values, runtime.policy)? }
+        else { eager_builtin(name, values)? }
+    } catch { problem => fail call_failure(problem, expr, name, args) }
+}
+
+priv fn is_iterator(name: str) -> bool {
+    name == "SUM_IF" || name == "COUNT_IF" || name == "ANY" || name == "ALL"
+}
+
+// Bind only the current item. Short-circuiting skips all later subarrays.
+priv fn filtered(expr: Expression, cells: Map<str, Cell>, omitted: Set<str>, runtime: Runtime, mut frame: CallFrame, name: str, args: [u64], source: Value) -> Value fails { EvalIssue } {
+    let total: f64 = 0.0
+    let exact = from_count(0)
+    let size = array_length(source)?
+    let wide = aggregate_policy(runtime.policy, size)
+    for i in 0..size {
+        let item = [array_item(source, i)?]
+        let predicate = evaluate_node(expr, cells, omitted, runtime, mut frame, item, args[1])?
+        let Value.Boolean { value: selected } = predicate else {
+            fail EvalIssue { code: "EVAL_TYPE_MISMATCH", message: "$name expected boolean predicate" }
+        }
+        if name == "ALL" && !selected { return Value.Boolean { value: false } }
+        if !selected { continue }
+        if name == "ANY" { return Value.Boolean { value: true } }
+        if name == "COUNT_IF" { total += 1.0 }
+        if name == "SUM_IF" {
+            let term = if args.len() == 3 { evaluate_node(expr, cells, omitted, runtime, mut frame, item, args[2])? } else { item[0].clone() }
+            if runtime.decimal {
+                exact = arithmetic(exact, "+", exact_number(term, runtime.policy)?, wide)?
+                continue
+            }
+            let Value.Number { value } = term else { fail mismatch() }
+            total += value
+        }
+    }
+    if name == "ALL" || name == "ANY" { return Value.Boolean { value: name == "ALL" } }
+    if runtime.decimal {
+        if name == "COUNT_IF" { return Value.Exact { value: decimal_result("${total.to_u64()}", runtime.policy)? } }
+        return Value.Exact { value: narrow_sum(exact, runtime.policy)? }
+    }
+    numeric(total)?
+}
+
+test "filtered aggregates bind each item and skip unused branches" {
+    let cells = Map.new<str, Cell>()
+    let items: Vec<Value> = [Value.Number { value: 2.0 }, Value.Number { value: 0.0 }]
+    cells.insert("items", Cell.Ready { value: Value.Array { items: move items } })
+    let sum = parse_expression("SUM_IF(items, $$item != 0, 10 / $$item)")?
+    assert as_number(sum.evaluate(cells)?)? == 5.0
+    let any = parse_expression("ANY(items, 1 / $$item > 0)")?
+    assert as_boolean(any.evaluate(cells)?)?
+    let all = parse_expression("ALL(items, 1 / $$item < 0)")?
+    assert !as_boolean(all.evaluate(cells)?)?
+}

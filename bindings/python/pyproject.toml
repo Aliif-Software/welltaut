@@ -1,0 +1,23 @@
+[build-system]
+requires = ["uv_build>=0.13.6,<0.14"]
+build-backend = "uv_build"
+
+[project]
+name = "welltaut"
+version = "0.0.1"
+description = "WellTaut rules, validation and plugins on WebAssembly"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["wasmtime>=49,<52"]
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Aliif Software (Waanfeetan LLC)" }]
+keywords = ["rules-engine", "calculation", "validation", "webassembly"]
+
+[project.urls]
+Documentation = "https://github.com/Aliif-Software/welltaut/blob/blood/bindings/python/README.md"
+Repository = "https://github.com/Aliif-Software/welltaut"
+Issues = "https://github.com/Aliif-Software/welltaut/issues"
+
+[tool.ruff]
+line-length = 110

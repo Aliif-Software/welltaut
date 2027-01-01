@@ -1,0 +1,16 @@
+{
+  "compile": {
+    "schema": {
+      "items": {
+        "collection": {
+          "itemSchema": {
+            "quantity": { "value": 1 },
+            "price": { "precision": "DECIMAL", "value": "0" },
+            "lineTotal": { "rule": "quantity * price" }
+          }
+        }
+      },
+      "total": { "rule": "SUM(items[*].lineTotal)" }
+    }
+  }
+}

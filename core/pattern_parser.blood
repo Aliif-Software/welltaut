@@ -1,0 +1,163 @@
+namespace welltaut
+
+@derive(Copy)
+priv enum Action {
+    Accept
+    Jump
+    Split { alternative: u64 }
+    Start
+    End
+    Dot
+    Literal { code: u32 }
+    Class { index: u64 }
+}
+
+@derive(Copy)
+priv enum Form {
+    Atom { action: Action }
+    Join { left: u64, right: u64, choice: bool }
+    Repeat { child: u64, lower: u64, upper: u64 }
+}
+
+@derive(Copy)
+priv struct Term {
+    id: u64
+    states: u64
+    nodes: u64
+}
+
+priv fn bounded(term: Term, pos: u64) fails { PatternIssue } {
+    if term.nodes > 1024 { fail pattern_error("expansion", pos) }
+    if term.states >= 512 { fail pattern_error("states", pos) }
+}
+
+priv fn atom(mut forms: Vec<Form>, action: Action) -> Term {
+    forms.push(Form.Atom { action })
+    Term { id: forms.len() - 1, states: 1, nodes: 1 }
+}
+
+priv fn joined(mut forms: Vec<Form>, a: Term, b: Term, choice: bool) -> Term {
+    if a.nodes == 0 { return b }
+    if b.nodes == 0 { return a }
+    forms.push(Form.Join { left: a.id, right: b.id, choice })
+    Term {
+        id: forms.len() - 1
+        nodes: a.nodes + b.nodes + 1
+        states: a.states + b.states + if choice { 1 } else { 0 }
+    }
+}
+
+priv fn quantifier(c: u32) -> bool {
+    c == '?' || c == '*' || c == '+' || c == '{'
+}
+
+priv fn repeat_bound(mut r: PatternReader, marker: u64) -> u64 fails { PatternIssue } {
+    let first = r.pos
+    let n: u64 = 0
+    while look(r, 0) >= '0' && look(r, 0) <= '9' {
+        if first < r.pos && n == 0 { fail pattern_error("syntax", r.pos) }
+        n = n * 10 + (look(r, 0) - 48).to_u64()
+        if n > 100 { fail pattern_error("repeat", marker) }
+        r.pos += 1
+    }
+    if r.pos == first { fail pattern_error("syntax", first) }
+    n
+}
+
+// 101 is outside the permitted bound range and encodes an unbounded tail.
+priv fn repeated(mut r: PatternReader, mut forms: Vec<Form>, child: Term, class_start: u64) -> Term fails { PatternIssue } {
+    let marker = r.pos
+    let token = look(r, 0)
+    r.pos += 1
+    let lower: u64 = if token == '+' { 1 } else { 0 }
+    let upper: u64 = if token == '?' { 1 } else { 101 }
+    if token == '{' {
+        lower = repeat_bound(mut r, marker)?
+        upper = lower
+        if consume(mut r, ',') {
+            upper = if look(r, 0) == '}' { 101 } else { repeat_bound(mut r, marker)? }
+        }
+        if !consume(mut r, '}') { fail pattern_error("syntax", r.pos) }
+        if lower > upper { fail pattern_error("syntax", marker) }
+    }
+    let modifier = look(r, 0)
+    if quantifier(modifier) {
+        let reason = if modifier == '?' || modifier == '+' { "unsupported" } else { "syntax" }
+        fail pattern_error(reason, r.pos)
+    }
+    if upper == 0 {
+        r.classes.truncate(class_start)
+        return atom(mut forms, Action.Jump)
+    }
+    let copies = if upper == 101 { if lower == 0 { 1 } else { lower } } else { upper }
+    let splits = if upper == 101 { 1 } else { upper - lower }
+    forms.push(Form.Repeat { child: child.id, lower, upper })
+    Term {
+        id: forms.len() - 1
+        states: child.states * copies + splits
+        nodes: child.nodes * copies + copies - 1 + splits
+    }
+}
+
+priv fn pattern_group(mut r: PatternReader, mut forms: Vec<Form>, depth: u64) -> Term fails { PatternIssue } {
+    let empty = Term { id: 0, states: 0, nodes: 0 }
+    let alternatives = empty
+    let sequence = empty
+    loop {
+        let start = r.pos
+        let c = look(r, 0)
+        if c == '|' || c == ')' || c == 65536 {
+            if sequence.nodes == 0 { sequence = atom(mut forms, Action.Jump) }
+            alternatives = joined(mut forms, alternatives, sequence, true)
+            bounded(alternatives, start)?
+            if c == '|' {
+                let missing = atom(mut forms, Action.Jump)
+                bounded(joined(mut forms, alternatives, missing, true), start)?
+                sequence = empty
+                r.pos += 1
+                continue
+            }
+            if (depth == 0) != (c == 65536) { fail pattern_error("syntax", start) }
+            if depth > 0 { r.pos += 1 }
+            return alternatives
+        }
+        if quantifier(c) || c == ']' || c == '}' { fail pattern_error("syntax", start) }
+        let class_start = r.classes.len()
+        let child = if consume(mut r, '(') {
+            if depth >= 16 { fail pattern_error("depth", start) }
+            if consume(mut r, '?') && !consume(mut r, ':') {
+                if look(r, 0) == 65536 { fail pattern_error("syntax", r.pos) }
+                fail pattern_error("unsupported", start)
+            }
+            let group = pattern_group(mut r, mut forms, depth + 1)?
+            group.nodes += 1
+            group
+        } else if consume(mut r, '^') { atom(mut forms, Action.Start) }
+        else if consume(mut r, '$') { atom(mut forms, Action.End) }
+        else if consume(mut r, '.') { atom(mut forms, Action.Dot) }
+        else {
+            let part = if consume(mut r, '[') { character_class(mut r)? } else { unit(mut r, false)? }
+            match part {
+                Unit.Literal { code } => atom(mut forms, Action.Literal { code }),
+                Unit.Class { ranges } => {
+                    r.classes.push(ranges.clone())
+                    atom(mut forms, Action.Class { index: r.classes.len() - 1 })
+                },
+            }
+        }
+        bounded(child, start)?
+        let offset = start
+        if quantifier(look(r, 0)) {
+            if c == '^' || c == '$' { fail pattern_error("syntax", r.pos) }
+            offset = r.pos
+            let next = repeated(mut r, mut forms, child, class_start)?
+            if forms[next.id] is Form.Repeat { .. } {
+                let base = joined(mut forms, sequence, child, false)
+                bounded(joined(mut forms, alternatives, base, true), start)?
+            }
+            child = next
+        }
+        sequence = joined(mut forms, sequence, child, false)
+        bounded(joined(mut forms, alternatives, sequence, true), offset)?
+    }
+}

@@ -1,0 +1,6 @@
+Package {
+    name: "welltaut"
+    version: "0.0.1"
+    ffi: Ffi { symbols: ["wt_browser_pattern_v1"] }
+    toolchain: "0.0.25"
+}

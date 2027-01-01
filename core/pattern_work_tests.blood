@@ -1,0 +1,86 @@
+namespace welltaut
+
+priv fn repeat_text(text: str, n: u64) -> str {
+    let value = ""
+    for _i in 0..n { value.push(text) }
+    value
+}
+
+priv fn literal_chain(n: u64) -> str {
+    let source = repeat_text("a{100}", n / 100)
+    if n % 100 != 0 { source.push("a{${n % 100}}") }
+    source
+}
+
+test "pattern analysis bounds code, expansion, nesting and duplicate classes" {
+    let lengths: Vec<u64> = [50, 100, 200]
+    for n in lengths { assert compile_pattern(repeat_text("a", n))?.code.len() == n + 1 }
+    let depths: Vec<u64> = [4, 8, 16]
+    for n in depths {
+        let source = "${repeat_text("(", n)}a${repeat_text(")", n)}"
+        assert compile_pattern(source)?.code.len() == 2
+    }
+    let sizes: Vec<u64> = [128, 256, 512]
+    for n in sizes {
+        let source = "(((${literal_chain(n-1)})))"
+        let reader = PatternReader { units: utf16_units(source, 200, "length")?, pos: 0, classes: [] }
+        let forms = Vec.new<Form>()
+        let term = pattern_group(mut reader, mut forms, 0)?
+        assert term.nodes == 2 * n && term.states == n - 1
+        assert compile_pattern(source)?.code.len() == n
+    }
+    let repeated = compile_pattern("[${repeat_text("\\s", 96)}]{100}")?
+    assert repeated.code.len() == 101 && repeated.classes.len() == 1 && repeated.classes[0].len() == 10
+    let spans = Vec.new<Interval>()
+    for i in 0..256 { spans.push(Interval { lo: i.to_u32() * 2, hi: i.to_u32() * 2 }) }
+    let wide = merge_intervals(spans.clone(), false, 7)?
+    assert wide.len() == 256
+    repeated.classes[0] = move wide
+    let budget: u64 = 10
+    assert accepts(repeated, Action.Class { index: 0 }, 0, mut budget)? && budget == 0
+    spans.push(Interval { lo: 512, hi: 512 })
+    let rejected = try { let _ = merge_intervals(move spans, false, 7)?; false } catch {
+        PatternIssue { reason, offset } => reason == "storage" && offset == 7,
+    }
+    assert rejected
+}
+
+test "search meters reachable frontiers and refuses exactly the first over-budget unit" {
+    let sizes: Vec<u64> = [256, 1024, 4096, 16384]
+    for source in ["a*b", "a{30}b", "a{0,100}a{0,100}a{0,55}b", "((a?)*)*b", "(a|aa)+b", "(a+)+$$", "(^a|a)*b$$", "[ac-eg-ik-z0-9A-Z_]*!", "a*!"] {
+        let pattern = compile_pattern(source)?
+        let previous: u64 = 0
+        for n in sizes {
+            let units = Vec.filled<u32>(n, 'a')
+            units[n-1] = '!'
+            let steps: u64 = 1048576
+            try {
+                let found = search_budget(pattern, units, mut steps)?
+                assert found == source.ends_with("!")
+            } catch {
+                PatternIssue { reason, .. } => { assert reason == "steps" && steps == 0 },
+            }
+            let used = 1048576 - steps
+            if previous > 0 { assert used <= previous * 5 }
+            previous = used
+        }
+    }
+    let long = compile_pattern("${literal_chain(510)}b")?
+    assert long.code.len() == 512
+    for n in sizes {
+        let units = Vec.filled<u32>(n, 'a')
+        let exhausted = try { assert !long.search_units(units)?; false } catch {
+            PatternIssue { reason, .. } => reason == "steps",
+        }
+        assert exhausted == (n > 256)
+    }
+    for excess in [false, true] {
+        let source = if excess { "a{44}b|c|c|c|c" } else { "${literal_chain(241)}b" }
+        let units = Vec.filled<u32>(if excess { 6740 } else { 1562 }, 'a')
+        let steps: u64 = 1048576
+        let exhausted = try { assert !search_budget(compile_pattern(source)?, units, mut steps)?; false } catch {
+            PatternIssue { reason, .. } => reason == "steps",
+        }
+        assert steps == 0 && exhausted == excess
+    }
+}

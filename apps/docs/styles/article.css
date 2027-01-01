@@ -1,0 +1,332 @@
+article {
+  overflow-wrap: anywhere;
+}
+article :is(h1, h2, h3, h4) {
+  margin: 0;
+  line-height: 1.2;
+  color: var(--ink);
+  font-weight: 665;
+  text-wrap: balance;
+}
+article h1 {
+  font-size: clamp(2.3rem, 3.35vw, 3.1rem);
+  letter-spacing: -0.042em;
+}
+article h2 {
+  font-size: 1.75rem;
+  margin-top: 38px;
+  letter-spacing: -0.027em;
+}
+article h3 {
+  font-size: 1.36rem;
+  margin-top: 30px;
+  letter-spacing: -0.014em;
+}
+article h4 {
+  font-size: 1.18rem;
+  margin-top: 26px;
+}
+article :is(h2, h3, h4) .anchor {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 26px;
+  vertical-align: middle;
+  opacity: 0;
+  margin-left: 3px;
+}
+article :is(h2, h3, h4):hover .anchor,
+article .anchor:focus-visible {
+  opacity: 1;
+}
+article :target {
+  color: var(--brand);
+}
+article p {
+  max-width: 74ch;
+  margin: 13px 0;
+}
+article > p.lead {
+  color: var(--dim);
+  font-size: 1.18rem;
+  line-height: 1.55;
+  margin: 13px 0 23px;
+  max-width: 68ch;
+}
+article > p + p {
+  margin-top: 16px;
+}
+article :is(ul, ol) {
+  margin: 15px 0;
+  padding-left: 1.35em;
+}
+article li + li {
+  margin-top: 7px;
+}
+article li::marker {
+  color: var(--brand);
+}
+article blockquote,
+.archive {
+  border-left: 3px solid var(--wire);
+  margin: 24px 0;
+  padding: 3px 18px;
+  background: var(--paper);
+}
+.archive {
+  padding-block: 9px;
+  font-size: 0.97rem;
+  margin-top: 0;
+}
+article code {
+  font: 470 0.86em/1.55 var(--mono);
+}
+article :not(pre) > code {
+  background: var(--well);
+  border-radius: 4px;
+  padding: 0.08em 0.27em;
+  color: var(--ink);
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+article :is(h1, h2, h3, h4) code {
+  background: none;
+  padding: 0;
+  font-weight: 590;
+  letter-spacing: -0.036em;
+}
+article a code {
+  color: inherit;
+}
+article hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin-block: 32px;
+}
+.code {
+  margin: 19px 0;
+  border: 1px solid var(--line);
+  background: var(--well);
+  border-radius: 10px;
+  overflow: clip;
+  font-size: 0.92rem;
+}
+@media screen and (min-height: 480px) {
+  .code-tools {
+    position: sticky;
+    top: var(--head);
+    z-index: 1;
+    background: var(--well);
+  }
+  article .signature {
+    scroll-margin-top: 44px;
+  }
+}
+.code-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px 5px 18px;
+  min-height: 42px;
+  border-bottom: 1px solid var(--line);
+  color: var(--dim);
+  font-size: 0.88rem;
+}
+.code-tools > span:first-child {
+  margin-right: auto;
+  font-weight: 525;
+}
+.code-tools a,
+.code-tools button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--dim);
+  padding: 5px 7px;
+  height: 31px;
+  min-width: 32px;
+  font-weight: 540;
+  border-radius: 5px;
+}
+.code-tools .play-schema {
+  gap: 5px;
+  color: var(--brand);
+  text-decoration: none;
+}
+.code-tools a:hover,
+.code-tools button:hover {
+  background: var(--bg);
+  color: var(--brand);
+}
+pre {
+  margin: 0;
+  overflow: auto;
+  max-width: 100%;
+  tab-size: 2;
+  white-space: pre;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+  padding: 17px 20px 20px;
+  color: var(--ink);
+  font: inherit;
+}
+article pre code {
+  font-size: 0.9rem;
+  font-weight: 450;
+  line-height: 1.64;
+}
+pre.wrapped {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.code-tools button[aria-pressed='true'] {
+  color: var(--brand);
+  background: var(--mint);
+}
+@media (max-width: 480px) {
+  .code-tools {
+    gap: 2px;
+  }
+  .code-tools [data-copy] span {
+    display: none;
+  }
+}
+article pre:focus-visible {
+  outline-offset: -3px;
+}
+article .signature:target {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--mint);
+}
+article tr[id]:target {
+  background: var(--mint);
+}
+.table-scroll {
+  margin: 21px 0;
+  max-width: 100%;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+article table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 1rem;
+  line-height: 1.5;
+}
+article th,
+article td {
+  padding: 11px 12px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+  min-width: 112px;
+  overflow-wrap: normal;
+}
+article th {
+  background: var(--well);
+  font-weight: 630;
+  color: var(--ink);
+}
+article td code {
+  font-size: 0.875rem;
+  overflow-wrap: break-word;
+}
+article table code {
+  overflow-wrap: normal;
+}
+.methods table {
+  table-layout: fixed;
+}
+.methods table code {
+  overflow-wrap: anywhere;
+}
+.methods td:first-child code {
+  color: var(--brand);
+  background: none;
+  padding: 0;
+}
+.methods th:first-child {
+  width: 43%;
+}
+@media screen and (max-width: 600px) {
+  .methods :is(table, thead, tbody, tr, td) {
+    display: block;
+  }
+  .methods thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .methods td:first-child {
+    border: 0;
+    padding-bottom: 0;
+  }
+}
+.hljs-keyword,
+.hljs-literal,
+.hljs-meta,
+.hljs-selector-tag {
+  color: var(--syntax-key);
+}
+.hljs-comment,
+.hljs-quote {
+  color: var(--dim);
+}
+.hljs-string,
+.hljs-regexp,
+.hljs-template-variable,
+.hljs-addition {
+  color: var(--syntax-string);
+}
+.hljs-number,
+.hljs-attribute,
+.hljs-attr,
+.hljs-deletion {
+  color: var(--syntax-number);
+}
+.hljs-built_in,
+.hljs-name,
+.hljs-type,
+.hljs-title,
+.hljs-variable.language_ {
+  color: var(--syntax-name);
+}
+.hljs-emphasis {
+  font-style: italic;
+}
+.hljs-strong {
+  font-weight: 700;
+}
+@media (max-width: 660px) {
+  article h1 {
+    font-size: 2.18rem;
+  }
+  article h2 {
+    font-size: 1.58rem;
+    margin-top: 32px;
+  }
+  article > p.lead {
+    font-size: 1.09rem;
+    margin: 11px 0 19px;
+  }
+  article pre code {
+    font-size: 0.83rem;
+  }
+  pre {
+    padding: 14px;
+  }
+  .code-tools {
+    padding-inline: 13px 7px;
+  }
+  article table {
+    font-size: 0.94rem;
+  }
+  article td,
+  article th {
+    padding: 9px;
+  }
+}

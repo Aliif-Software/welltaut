@@ -25,7 +25,8 @@ pnpm run check
 - `packages/angular` and `packages/react`: thin framework adapters.
 - `internal/focus` contains the private focus session bundled into both adapters.
 - `apps/`: Angular and React invoice demos plus the Cloudflare Workers rules API.
-- `apps/shared`: shared invoice schema, validation helpers, and documentation content.
+- `apps/shared` holds the invoice schema, playground and validation helpers used by both demos.
+- [`apps/docs`](./apps/docs/README.md) builds the static site from guides, the API reference and package READMEs.
 - Core owns the rules and adapters read Core state. Do not reimplement visibility, validation, or coercion in adapter code.
 
 ## Writing style

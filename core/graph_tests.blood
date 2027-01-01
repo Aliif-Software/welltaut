@@ -1,0 +1,97 @@
+namespace welltaut
+
+test "a concrete clear preserves adjacent rows and collection names" {
+    let g = Graph.new()
+    g.register("total", ["items[*].price"])
+    g.register("extra", ["itemsExtra[*].price"])
+    g.replace_column("items[*].price", ["items[0].price", "items[1].price"])
+    g.replace_column("itemsExtra[*].price", ["itemsExtra[0].price"])
+    g.clear_prefix("items[0]")
+    assert g.consumers("items[0].price").is_empty()
+    assert g.consumers("items[1].price").contains("total")
+    g.clear_prefix("items")
+    assert g.consumers("items[1].price").is_empty()
+    assert g.consumers("itemsExtra[0].price").contains("extra")
+}
+
+test "one owner can release an edge without invalidating its other owner" {
+    let g = Graph.new()
+    let column = "groups[*].items[*].price"
+    let partial = "groups[0].items[*].price"
+    let row = "groups[0].items[1].price"
+    g.register("total", [column.clone(), partial.clone()])
+    g.update_row(column, row, true)
+    g.update_row(column, row, true)
+    g.replace_column(partial, [])
+    assert g.consumers(row).len() == 1
+    let copy = g.clone()
+    g.update_row(column, row, false)
+    assert g.consumers(row).is_empty()
+    assert copy.consumers(row).len() == 1
+    copy.unregister("total")
+    assert copy.dependents(row).is_empty()
+}
+
+test "plans visit the affected branch in registration order and reject cycles" {
+    let g = Graph.new()
+    g.register("x", ["a", "b"])
+    g.register("y", ["a"])
+    g.register("z", ["x", "y"])
+    let plan = g.plan(["a", "a", "b"]) ?? []
+    assert std.text.join(plan, ",") == "a,b,y,x,z"
+    g.register("a", ["z"])
+    assert g.plan(["a"]).is_none()
+    assert g.plan(["unrelated"]).is_some()
+}
+
+test "branch planning is independent of unrelated registrations" {
+    let g = Graph.new()
+    for i in 0..5000 { g.register("out$i", ["in$i"]) }
+    let plan = g.plan(["in3000"]) ?? []
+    assert std.text.join(plan, ",") == "in3000,out3000"
+}
+
+test "cycle components preserve traversal order including singleton loops" {
+    let g = Graph.new()
+    g.register("first", ["second"])
+    g.register("second", ["third"])
+    g.register("third", ["first"])
+    g.register("self", ["self"])
+    let components = g.cycles()
+    assert components.len() == 2
+    assert std.text.join(components[0], ",") == "third,second,first"
+    assert std.text.join(components[1], ",") == "self"
+}
+
+test "a deep dependency chain never needs recursive discovery" {
+    let g = Graph.new()
+    for i in 0..5000 { g.register("x$i", ["x${i + 1}"]) }
+    assert g.cycles().is_empty()
+    g.register("x5000", ["x0"])
+    let cycles = g.cycles()
+    assert cycles.len() == 1
+    assert cycles[0].len() == 5001
+}
+
+test "compilation plan matches discovery order with overlapping static and wildcard edges" {
+    let g = Graph.new()
+    g.register("total", ["items[*].p", "items[0].p"])
+    g.register("items[0].p", [])
+    g.register("separate", [])
+    g.register("items[1].p", [])
+    g.register("tax", ["total"])
+    g.register("copy", ["items[1].p"])
+    g.replace_column("items[*].p", ["items[0].p", "items[1].p"])
+    let .Some(expected) = g.plan(g.declarations.keys_view()) else { assert false; return }
+    let .Some(actual) = full_plan(g) else { assert false; return }
+    assert actual == expected
+    g.register("items[0].p", ["tax"])
+    assert full_plan(g).is_none()
+}
+
+test "compiled wildcard dependency order follows column declaration order" {
+    let live = new_live_session()
+    let _ = execute_command(mut live, "{\"compile\":{\"schema\":{\"items\":{\"collection\":{\"itemSchema\":{\"a\":{\"value\":1},\"b\":{\"value\":2}}}},\"items[0].a\":{\"value\":1},\"items[0].b\":{\"value\":2},\"items[1].a\":{\"value\":3},\"items[1].b\":{\"value\":4},\"total\":{\"rule\":\"SUM(items[*].b) + SUM(items[*].a)\"}}}}")?
+    let deps = live.engine.graph.dependencies("total")
+    assert std.text.join(deps, ",") == "items[*].b,items[*].a,items[0].a,items[1].a,items[0].b,items[1].b"
+}

@@ -1,0 +1,70 @@
+namespace welltaut
+
+// A postfix record includes arity for every variable-length operation.
+priv fn record(node: Node) -> str {
+    match node {
+        Node.Number { raw } => "number:$raw",
+        Node.Text { value } => "text:$value",
+        Node.Boolean { value } => "bool:$value",
+        Node.Null => "null",
+        Node.Bound { path, .. } => "bound:$path",
+        Node.MissingPosition { alias } => "unresolved:${alias}",
+        Node.RowIndex { value, .. } => "row:$value",
+        Node.Position { row, value } => "position:$row:$value",
+        Node.Identifier { name } => "id:$name",
+        Node.Unary { op, .. } => "unary:$op",
+        Node.Binary { op, .. } => "binary:$op",
+        Node.Conditional { .. } => "conditional",
+        Node.Call { name, args } => "call:${name}:${args.len()}",
+        Node.Member { name, .. } => "member:$name",
+        Node.Index { index, .. } => "index:$index",
+        Node.Wildcard { .. } => "wildcard",
+    }
+}
+
+@derive(std.Json)
+priv struct ParserBatch {
+    sources: Vec<str>
+    keywords: Vec<Vec<str>>
+    escapes: Vec<Vec<str>>
+    operators: Vec<Vec<str>>
+    depth: u64
+}
+
+priv fn parse_record(source: str, options: ParserOptions) -> Vec<str> {
+    let expr = try { parse_with_options(source, options.clone())? } catch {
+        ParseIssue { offset, message, code } => return ["error:$offset", message.clone(), code.clone()],
+    }
+    let result = Vec.new<str>()
+    for node in expr.nodes { result.push(record(node)) }
+    result.push("dependencies")
+    for dep in expr.dependencies() { result.push(dep.clone()) }
+    result
+}
+
+@export("wt_probe_parser")
+pub fn probe_parser(input: [u8], mut output: [u8]) -> i32 {
+    let data = try { std.text.from_utf8_slice(input)? } catch { std.Malformed { .. } => return -1 }
+    let cases = try { std.json.decode<ParserBatch>(data)? } catch { std.json.Bad { .. } => return -1 }
+    let results = Vec.new<Vec<str>>()
+    let options = ParserOptions.new()
+    options.max_depth = cases.depth
+    for row in cases.keywords {
+        let v = try { decode_scalar(row)? } catch { SessionIssue { .. } => return -1 }
+        options.keywords.insert(row[0].clone(), move v)
+    }
+    for row in cases.escapes {
+        if row.len() != 2 { return -1 }
+        options.escapes.insert(row[0].clone(), row[1].clone())
+    }
+    for row in cases.operators {
+        if row.len() != 3 { return -1 }
+        let .Some(rank) = parse_row_index(row[1]) else { return -1 }
+        options.operators.insert(row[0].clone(), Operator { precedence: rank, associativity: row[2].clone() })
+    }
+    for source in cases.sources { results.push(parse_record(source, options)) }
+    let reply = std.json.encode(results)
+    if reply.len() > output.len() { return -2 }
+    for i in 0..reply.len() { output[i] = reply.byte(i) }
+    reply.len().to_i32()
+}

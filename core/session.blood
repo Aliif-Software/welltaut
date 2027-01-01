@@ -1,0 +1,209 @@
+namespace welltaut
+
+pub struct Session {
+    priv layout: Layout
+    priv shape: Shape
+    priv record_shapes: Option<Vec<Shape>> = .None
+    priv today: Option<str>
+    priv host: HostFunctions = HostFunctions {}
+    priv exact: Set<str>
+    priv patterns: PatternCache = PatternCache {}
+    priv deletions: Set<str> = Set.new()
+    priv retired_fields: Set<str> = Set.new()
+    priv scalar_slots: Map<str, ScalarSlots> = Map.new()
+    priv independent_tables: Map<str, bool> = Map.new()
+    priv template_inputs: Map<str, Vec<str>> = Map.new()
+    priv template_decimal: Set<str> = Set.new()
+    priv trace: EvaluationTrace = EvaluationTrace {}
+    priv frames: Vec<Savepoint>
+    priv dirty: Set<str>
+    // Scheduled descendants of rank expressions run only if a direct
+    // dependency actually changes its effective value.
+    priv conditional: Set<str> = Set.new()
+    priv graph: Graph
+    priv visibility: VisibilityState
+    priv validation: ValidationState
+    priv rank_readers: Map<str, RankReaders> = Map.new()
+    priv rules: Map<str, Expression>
+    priv cells: Map<str, Cell>
+}
+
+pub struct SessionIssue {
+    code: str
+    path: str
+    calls: Vec<std.json.Value> = []
+    cycle: Vec<str> = []
+    details: std.json.Value = std.json.Value.Null
+    reason: str = ""
+    message: str = ""
+}
+
+pub fn compile_session(inputs: Map<str, Value>, rules: Map<str, str>) -> Session fails { SessionIssue } {
+    compile_with_precision(inputs, rules, Precision.new())?
+}
+
+pub fn compile_with_precision(inputs: Map<str, Value>, rules: Map<str, str>, precision: Precision) -> Session fails { SessionIssue } {
+    compile_for_date(inputs, rules, precision, .None)?
+}
+
+priv fn empty_session(move exact: Set<str>, move today: Option<str>) -> Session {
+    Session {
+        layout: empty_layout()
+        shape: Shape {}
+        today: move today
+        frames: []
+        dirty: Set.new()
+        graph: Graph.new()
+        visibility: new_visibility()
+        validation: ValidationState {}
+        rules: Map.new()
+        cells: Map.new()
+        exact: move exact
+    }
+}
+
+priv fn compile_for_date(inputs: Map<str, Value>, rules: Map<str, str>, precision: Precision, move today: Option<str>) -> Session fails { SessionIssue } {
+    let layout = scalar_layout(inputs, rules, precision)?
+    initialize_rows(mut layout)?
+    compile_layout(move layout, move today)?
+}
+
+priv fn calculate(path: str, expr: Expression, s: Session, decimal: bool, omitted: Set<str>, phase: str, mut cache: PatternCache) -> Cell {
+    // Scalar arithmetic needs neither a callback frame nor a pattern cache.
+    // Retry through the evaluator for all diagnostics and nonnumeric operands.
+    if !decimal {
+        if scalar_expression(expr, s.cells, omitted, "", Value.Null) is .Some(value) {
+            return Cell.Ready { value: move value }
+        }
+    }
+    evaluate_cell(path, expr, s, decimal, omitted, phase, mut cache)
+}
+
+priv fn evaluate_cell(path: str, expr: Expression, s: Session, decimal: bool, omitted: Set<str>, phase: str, mut cache: PatternCache) -> Cell {
+    let runtime = Runtime { decimal, policy: s.layout.decimal, today: evaluation_day(s) }
+    let frame = function_frame(s.host, path, phase)
+    std.mem.swap(mut frame.patterns, mut cache)
+    defer std.mem.swap(mut frame.patterns, mut cache)
+    let value = try { materialize(evaluate_node(expr, s.cells, omitted, runtime, mut frame, [], expr.root)?, runtime.policy)? } catch {
+        EvalIssue { code, message, chain, dependency, pattern, invocation, operands } => {
+            let cause = chain.clone()
+            if cause.is_empty() && !dependency.is_empty() && dependency != path { cause.push(dependency.clone()) }
+            if cause.is_empty() || cause[cause.len() - 1] != path { cause.push(path.clone()) }
+            return Cell.Failed { issue: EvalIssue {
+                code: code.clone(), message: message.clone(), pattern: pattern.clone()
+                dependency: dependency.clone(), chain: move cause, operands: operands.clone(), invocation: invocation.clone()
+            } }
+        },
+    }
+    Cell.Ready { value: move value }
+}
+
+priv fn recompute(mut session: Session, plan: [str], dirty_only: bool) fails { SessionIssue } {
+    let calls = Vec.new<std.json.Value>()
+    let blocked = Set.new<str>()
+    for path in plan {
+        if dirty_only && !session.dirty.remove(path) { continue }
+        if dirty_only && session.conditional.remove(path) { continue }
+        if blocked.contains(path) {
+            for child in session.graph.consumers(path) { let _ = blocked.insert(child.clone()) }
+            continue
+        }
+        let count = calls.len()
+        if session.conditional.is_empty() {
+            refresh_node(mut session, path, mut calls)
+        } else {
+            let prior = session.cells.lookup(path) ?? Cell.Missing
+            let omitted = session.visibility.omitted.contains(path)
+            refresh_node(mut session, path, mut calls)
+            let changed = omitted != session.visibility.omitted.contains(path)
+            if !omitted {
+                if session.cells.get_view(path) is .Some(current) { changed = changed || !same_cell(prior, current) }
+            }
+            if changed {
+                for child in session.graph.consumers(path) { let _ = session.conditional.remove(child) }
+            }
+        }
+        if count != calls.len() {
+            for child in session.graph.consumers(path) { let _ = blocked.insert(child.clone()) }
+        }
+    }
+    require_answers(calls)?
+    if !session.host.definitions.is_empty() { session.host.round += 1 }
+}
+
+pub fn Session.edit(mut session: Session, path: str, move value: Value) fails { SessionIssue } {
+    let _ = session.batch([Edit { path: path.clone(), value: move value }], false)?
+}
+
+// Reads without a dispatcher observe the last committed snapshot.
+pub fn Session.read(session: Session, path: str) -> Value fails { EvalIssue } {
+    for frame in session.frames {
+        if frame.before.contains(path) { return observed_value(session, frame.before, path)? }
+    }
+    observed_value(session, session.cells, path)?
+}
+
+priv fn observed_value(s: Session, cells: Map<str, Cell>, path: str) -> Value fails { EvalIssue } {
+    let value = read_cell(cells, path)?
+    if !s.rules.contains(path) {
+        if value is Value.Exact { value: x } { return Value.Text { value: x.canonical()? } }
+    }
+    value
+}
+
+test "an edit recovers a failed calculation and all downstream rules" {
+    let inputs = Map.new<str, Value>()
+    inputs.insert("qty", Value.Number { value: 0.0 })
+    let rules = Map.new<str, str>()
+    rules.insert("total", "unit * 2")
+    rules.insert("unit", "10 / qty")
+    let session = compile_session(inputs, rules)?
+    let failed = try { let _ = session.read("total")?; false } catch {
+        EvalIssue { code } => code == "EVAL_DIVISION_BY_ZERO",
+    }
+    assert failed
+    session.edit("qty", Value.Number { value: 4.0 })?
+    assert as_number(session.read("total")?)? == 5.0
+}
+
+// A prospective input lets an isolated calculation run before any writes.
+// Empty paths cannot be declared, so "" selects the committed cells.
+priv fn scalar_expression(expr: Expression, cells: Map<str, Cell>, omitted: Set<str>, input: str, proposed: Value) -> Option<Value> {
+    if !(expr.nodes[expr.root] is Node.Binary) { return .None }
+    scalar_node(expr, expr.root, cells, omitted, input, proposed, 0)
+}
+
+// Small arithmetic trees can evaluate directly in operand order. Bound
+// recursion and return to the evaluator for other nodes or any diagnostic.
+priv fn scalar_node(expr: Expression, id: u64, cells: Map<str, Cell>, omitted: Set<str>, input: str, proposed: Value, depth: u64) -> Option<Value> {
+    let Node.Binary { op, left, right } = expr.nodes[id] else {
+        return scalar_operand(expr.nodes[id], cells, omitted, input, proposed)
+    }
+    if depth >= 4 || op == "&&" || op == "||" { return .None }
+    let .Some(a) = scalar_node(expr, left, cells, omitted, input, proposed, depth + 1) else { return .None }
+    let .Some(b) = scalar_node(expr, right, cells, omitted, input, proposed, depth + 1) else { return .None }
+    if op != "==" && op != "!=" {
+        let Value.Number { value: x } = a else { return .None }
+        let Value.Number { value: y } = b else { return .None }
+        return try { .Some(numeric_binary(op, x, y)?) } catch { EvalIssue { .. } => .None }
+    }
+    try { .Some(standard_binary(op, a, b)?) } catch {
+        EvalIssue { .. } => .None,
+    }
+}
+
+priv fn scalar_operand(node: Node, cells: Map<str, Cell>, omitted: Set<str>, input: str, proposed: Value) -> Option<Value> {
+    if node is Node.Boolean { value } { return .Some(Value.Boolean { value }) }
+    if node is Node.Number { raw } {
+        return try { .Some(parse_numeric(raw)?) } catch { EvalIssue { .. } => .None }
+    }
+    if node is Node.Bound { path, .. } {
+        if !omitted.contains(path) && !path.contains("[*]") {
+            if path == input && !input.is_empty() { return .Some(proposed.clone()) }
+            if cells.get_view(path) is .Some(Cell.Ready { value }) {
+                if value is Value.Number { .. } || value is Value.Boolean { .. } { return .Some(value.clone()) }
+            }
+        }
+    }
+    .None
+}

@@ -1,0 +1,96 @@
+namespace welltaut
+
+// Children precede their parents. Node IDs are local to one expression.
+pub enum Node {
+    Number { raw: str }
+    Text { value: str }
+    Boolean { value: bool }
+    Null
+    Identifier { name: str }
+    Bound { path: str, name: str }
+    RowIndex { value: u64, item_alias: bool }
+    Position { row: str, value: u64 }
+    MissingPosition { alias: str }
+    Unary { op: str, argument: u64 }
+    Binary { op: str, left: u64, right: u64 }
+    Conditional { test_id: u64, yes: u64, no: u64 }
+    Call { name: str, args: Vec<u64> }
+    Member { base: u64, name: str }
+    Index { base: u64, index: u64 }
+    Wildcard { base: u64 }
+}
+
+pub struct Expression {
+    nodes: Vec<Node>
+    root: u64
+}
+
+pub struct ParseIssue {
+    offset: u64
+    message: str
+    code: str
+}
+
+priv struct Parser {
+    options: ParserOptions
+    source: str
+    pos: u64
+    nodes: Vec<Node>
+}
+
+pub fn parse_expression(source: str) -> Expression fails { ParseIssue } {
+    parse_with_options(source, ParserOptions.new())?
+}
+
+pub struct ParserOptions {
+    keywords: Map<str, Value>
+    escapes: Map<str, str>
+    operators: Map<str, Operator>
+    max_depth: u64
+}
+
+pub struct Operator {
+    precedence: u64
+    associativity: str
+}
+
+pub fn ParserOptions.new() -> ParserOptions {
+    ParserOptions { keywords: Map.new(), escapes: Map.new(), operators: Map.new(), max_depth: 100 }
+}
+
+pub fn parse_with_options(source: str, move options: ParserOptions) -> Expression fails { ParseIssue } {
+    let p = Parser { source: trim_space(source), pos: 0, nodes: [], options: move options }
+    if p.options.max_depth == 0 {
+        fail ParseIssue { offset: 0, code: "COMPILE_INVALID_METADATA", message: "Invalid parser maxDepth" }
+    }
+    if p.source.is_empty() { fail issue(p, "Empty expression") }
+    let root = conditional(mut p, 2)?
+    skip_space(mut p)
+    if p.pos < p.source.len() { fail issue(p, "Unexpected token at position ${position(p)}") }
+    Expression { nodes: move p.nodes, root }
+}
+
+// The TypeScript API reports UTF-16 offsets, while the lexer advances in bytes.
+priv fn position(p: Parser) -> u64 {
+    utf16_length(p.source[..p.pos])
+}
+
+priv fn issue(p: Parser, message: str) -> ParseIssue {
+    ParseIssue { offset: position(p), message: message.clone(), code: "" }
+}
+
+priv fn push_node(mut p: Parser, move node: Node) -> u64 {
+    let id = p.nodes.len()
+    p.nodes.push(move node)
+    id
+}
+
+priv fn guard_depth(p: Parser, depth: u64) fails { ParseIssue } {
+    if depth > p.options.max_depth {
+        fail ParseIssue {
+            offset: position(p)
+            message: "Expression nesting exceeds maximum depth"
+            code: "PARSE_MAX_DEPTH_EXCEEDED"
+        }
+    }
+}

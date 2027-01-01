@@ -1,0 +1,386 @@
+namespace welltaut
+
+// Optional transport for one captured edit. The same journal,
+// evaluator, validation and publication rules serve both wire formats.
+// Zero declines before mutation. A JSON reply remains in the usual mailbox
+// when a diagnostic, precision tag, or other field needs its full encoding.
+@export("wt_session_edit_v1")
+pub fn session_edit_v1(handle: u64, input: [u8], number: f64, mode: i32, mut output: [u8]) -> i32 {
+    session_edit_impl(handle, input, number, mode, false, mut output)
+}
+
+@export("wt_session_edit_v2")
+pub fn session_edit_v2(handle: u64, input: [u8], number: f64, mode: i32, mut output: [u8]) -> i32 {
+    session_edit_impl(handle, input, number, mode, true, mut output)
+}
+
+priv fn session_edit_impl(handle: u64, input: [u8], number: f64, mode: i32, allow_exact: bool, mut output: [u8]) -> i32 {
+    if input.is_empty() || input.len() > 255 || output.len() < 8 || !number.is_finite() { return 0 }
+    if mode < 0 || mode > 8 || (mode >= 3 && mode <= 5 && number != 0.0 && number != 1.0) { return 0 }
+    if mode == 7 && (number < 0.0 || number > 9007199254740991.0 || number.to_u64().to_f64() != number) { return 0 }
+    let start = if mode == 8 { 1u64 } else { 0u64 }
+    let end = if mode == 8 { start + input[0].to_u64() } else { input.len() }
+    if end > input.len() { return 0 }
+    for byte in input[start..] { if byte >= 128 { return 0 } }
+    let path = try { std.text.from_utf8_slice(input[start..end])? } catch { std.Malformed { .. } => return 0 }
+    if !valid_declaration(path, false) { return 0 }
+    let key = ""
+    if mode == 8 {
+        key = try { std.text.from_utf8_slice(input[end..])? } catch { std.Malformed { .. } => return 0 }
+        if !valid_declaration(key, false) { return 0 }
+    }
+    let result = std.hot.try_with_box_mut<Mailbox, i32>(handle) { mut box =>
+        if !box.pending.is_empty() { return -3 }
+        let live = box.live.view_of_mut()
+        if mode >= 6 {
+            if live[0].revision == 0 || live[0].projection.is_some() || live[0].engine.layout.retain_history || live[0].stages.len() != 1 { return 0 }
+            if live[0].stages[0].sealed || live[0].stages[0].binding_failure.is_some() || live[0].stages[0].derived.depth > 0 { return 0 }
+            let op = if mode == 7 { Mutation.Remove { path: path.clone(), index: number.to_u64() } }
+                     else {
+                         let overrides = Map.new<str, Value>()
+                         if mode == 8 { overrides.insert(key.clone(), Value.Number { value: if number == 0.0 { 0.0 } else { number } }) }
+                         Mutation.Append { path: path.clone(), overrides: move overrides }
+                     }
+            try { apply_stage_operation(mut live[0], 0, op)? } catch {
+                error => {
+                    box.pending = render_failure(error)
+                    return -box.pending.len().to_i32()
+                },
+            }
+            for i in 0..8 { output[i] = ((live[0].revision >> (8 * i)) & 255).to_u8() }
+            return 8
+        }
+        let value = if mode >= 3 { Value.Boolean { value: number == 1.0 } }
+                    else { Value.Number { value: if number == 0.0 { 0.0 } else { number } } }
+        let capacity = if output.len() > 65536 { 65536 } else { output.len() }
+        if box.scratch.len() < capacity { box.scratch = Vec.filled<u8>(capacity, 0) }
+        let buffer = std.mem.replace(mut box.scratch, [])
+        defer std.mem.swap(mut box.scratch, mut buffer)
+        let n = try { submit_scalar(mut live[0], mut box.pending, path, move value, mode % 3, allow_exact, mut buffer[0..capacity])? } catch {
+            error => {
+                box.pending = render_failure(error)
+                return -box.pending.len().to_i32()
+            },
+        }
+        if n > 0 { for i in 0..n.to_u64() { output[i] = buffer[i] } }
+        n
+    }
+    result ?? -2
+}
+
+priv fn submit_scalar(mut live: LiveSession, mut pending: str, path: str, move value: Value, op: i32, allow_exact: bool, mut output: [u8]) -> i32 fails { SessionIssue } {
+    if live.revision == 0 || live.projection.is_some() { return 0 }
+    if live.engine.layout.retain_history && (!allow_exact || op == 2 || !live.stages.is_empty()) { return 0 }
+    if op == 2 {
+        if live.stages.len() != 1 { return 0 }
+        let stage = live.stages[0]
+        if !stage.buffering || stage.sealed || stage.binding_failure.is_some() || stage.plan.is_some() || stage.derived.depth > 0 { return 0 }
+        let input = prepare_write(live.engine, path, move value)?
+        live.stages[0].writes.push(Edit { path: path.clone(), value: move input })
+        put_word(mut output, 0, live.revision)
+        return 8
+    }
+    if !live.stages.is_empty() { return 0 }
+    let preview = op == 1
+    if live.engine.layout.retain_history {
+        let input = prepare_write(live.engine, path, move value)?
+        live.engine.begin()
+        try {
+            stage_input(mut live.engine, path, move input)
+            let changes = delta(mut live.engine)?
+            let publish = !preview && changed_values(changes)
+            let n = scalar_reply(live.engine, path, changes.after.keys_view(), changes, true, mut output)
+            let undo = if publish { true } else { !live.past.is_empty() }
+            let redo = if publish { false } else { !live.future.is_empty() }
+            let extra = (if undo { 1u64 } else { 0u64 }) + (if redo { 1u64 } else { 0u64 })
+            if n > 0 && n + extra <= output.len() {
+                if undo {
+                    output[n] = 6
+                    n += 1
+                }
+                if redo {
+                    output[n] = 7
+                    n += 1
+                }
+            } else {
+                n = 0
+            }
+            if n == 0 {
+                let status = if publish { committed_status(live) } else { live_status(live) }
+                pending = render_delta(live.engine, changes, true, move status)?
+            }
+            if publish {
+                publish_values(mut live, move changes)
+            } else {
+                live.engine.rollback()?
+            }
+            if n == 0 { return -pending.len().to_i32() }
+            put_word(mut output, 0, live.revision)
+            return n.to_i32()
+        } catch {
+            error => {
+                live.engine.rollback()?
+                fail error
+            },
+        }
+    }
+    let size = 0u64
+    if live.engine.scalar_slots.lookup(path) is .Some(slots) {
+        size = edit_slots(mut live.engine, path, slots, value, preview, mut output)
+    }
+    let input = if size == 0 {
+        let checked = prepare_write(live.engine, path, move value)?
+        size = isolated_scalar(mut live.engine, path, checked, preview, mut output)
+        checked
+    } else { value }
+    if size != 0 {
+        if size > 8 && !preview { live.revision += 1 }
+        put_word(mut output, 0, live.revision)
+        return size.to_i32()
+    }
+    live.engine.begin()
+    try {
+        stage_input(mut live.engine, path, move input)
+        let paths = Vec.new<str>()
+        let changes = collect_delta(mut live.engine, false, mut paths)?
+        let n = scalar_reply(live.engine, path, paths, changes, allow_exact, mut output)
+        if n == 0 { pending = current_reply(live, paths, changes, preview)? }
+        finish_current(mut live, paths, changes, preview)?
+        if n == 0 { return -pending.len().to_i32() }
+        put_word(mut output, 0, live.revision)
+        n.to_i32()
+    } catch {
+        error => {
+            live.engine.rollback()?
+            fail error
+        },
+    }
+}
+
+priv fn put_word(mut output: [u8], at: u64, word: u64) {
+    for i in 0..8 { output[at + i] = ((word >> (8 * i)) & 255).to_u8() }
+}
+
+priv fn put_name(mut output: [u8], at: u64, name: str, input: str, tag: u8) -> u64 {
+    let n = if name == input { 0 } else { name.len() }
+    if n > 255 || at + 2 + n > output.len() { return 0 }
+    output[at] = tag
+    output[at + 1] = n.to_u8()
+    for i in 0..n {
+        let byte = name.byte(i)
+        if byte >= 128 { return 0 }
+        output[at + 2 + i] = byte
+    }
+    at + 2 + n
+}
+
+priv fn scalar_reply(s: Session, input: str, paths: [str], changes: Delta, allow_exact: bool, mut output: [u8]) -> u64 {
+    if !s.validation.checks.is_empty() || !changes.added_containers.is_empty() { return 0 }
+    // Bound the *JSON* size too, including six-byte escapes, even when the
+    // caller supplied a small reply limit or the name is elided on the wire.
+    let bound = 256u64
+    let at = 8u64
+    for path in paths {
+        bound += 48 + 6 * path.len()
+        let .Some(cell) = s.cells.get_view(path) else { return 0 }
+        let Cell.Ready { value } = cell else { return 0 }
+        if allow_exact && value is Value.Exact { value: exact } {
+            let text = try { exact.canonical()? } catch { EvalIssue { .. } => return 0 }
+            if text.len() > 65535 { return 0 }
+            bound += 6 * text.len()
+            let start = put_name(mut output, at, path, input, 5)
+            if start == 0 || start + 2 + text.len() > output.len() { return 0 }
+            output[start] = (text.len() & 255).to_u8()
+            output[start + 1] = ((text.len() >> 8) & 255).to_u8()
+            for i in 0..text.len() {
+                let byte = text.byte(i)
+                if byte >= 128 { return 0 }
+                output[start + 2 + i] = byte
+            }
+            at = start + 2 + text.len()
+            continue
+        }
+        at = put_value(mut output, at, path, input, value)
+        if at == 0 { return 0 }
+    }
+    for i in 0..changes.visibility_after.len() {
+        let path = changes.visibility_after.keys_view()[i]
+        let next = changes.visibility_after.values_view()[i]
+        let .Some(prior) = changes.visibility_before.get_view(path) else { return 0 }
+        if prior.issue.is_some() || next.issue.is_some() { return 0 }
+        bound += 48 + 6 * path.len()
+        at = put_name(mut output, at, path, input, if next.visible { 4 } else { 3 })
+        if at == 0 { return 0 }
+    }
+    if bound > s.layout.reply_limit { return 0 }
+    at
+}
+
+priv fn put_value(mut output: [u8], at: u64, path: str, input: str, value: Value) -> u64 {
+    if value is Value.Number { value: n } {
+        let start = put_name(mut output, at, path, input, 0)
+        if start == 0 || start + 8 > output.len() { return 0 }
+        put_word(mut output, start, n.to_bits())
+        return start + 8
+    }
+    if value is Value.Boolean { value: flag } {
+        return put_name(mut output, at, path, input, if flag { 2 } else { 1 })
+    }
+    0
+}
+
+// With no dependent or just one terminal expression we can calculate and
+// size the whole reply before publishing either cell. No provisional state
+// means no rollback journal. All other graphs use the transaction planner.
+priv fn isolated_scalar(mut s: Session, path: str, input: Value, preview: bool, mut output: [u8]) -> u64 {
+    if !independent_cells(s) || s.visibility.rules.contains(path) { return 0 }
+    // Neither evaluating a scalar expression nor replacing an existing
+    // cell changes the order of the table. Keep each slot through commit.
+    let .Some(index) = s.cells.index_of_opt(path) else { return 0 }
+    let Cell.Ready { value: old } = s.cells.values_view()[index] else { return 0 }
+    if s.layout.reply_limit < 304 + 6 * path.len() { return 0 }
+    if same_value(old, input) { return 8 }
+    let at = put_value(mut output, 8, path, path, input)
+    if at == 0 { return 0 }
+    if s.graph.direct.edges.get_view(path) is .Some(edges) {
+        if edges.len() != 1 { return 0 }
+        let name = edges.keys_view()[0]
+        if s.visibility.rules.get_view(name) is .Some(rule) {
+            if s.layout.reply_limit < 352 + 6 * (path.len() + name.len()) { return 0 }
+            // Predicates read stored values. A single terminal predicate
+            // can change visibility without invalidating another field.
+            // Resets, computed targets and diagnostic changes need a journal.
+            if s.rules.contains(name) || s.graph.direct.edges.contains(name) ||
+                s.visibility.reset_on_hide.contains(name) || predicate_decimal(s, name, rule) { return 0 }
+            let .Some(prior) = s.visibility.current.get_view(name) else { return 0 }
+            if prior.issue.is_some() { return 0 }
+            let .Some(Value.Boolean { value: visible }) = scalar_expression(rule.expr, s.cells, Set.new(), path, input) else { return 0 }
+            if visible != prior.visible {
+                at = put_name(mut output, at, name, path, if visible { 4 } else { 3 })
+                if at == 0 { return 0 }
+                if !preview { install_visibility(mut s.visibility, name.clone(), Visibility { visible }) }
+            }
+        } else {
+            let .Some(slots) = terminal_slots(s, path, index, name) else { return 0 }
+            let next = update_terminal(mut s, path, slots, input, preview, mut output, at)
+            if next != 0 && !preview && input is Value.Number { .. } &&
+                s.visibility.rules.is_empty() && s.layout.rows.roots.is_empty() && s.scalar_slots.len() < 1024 {
+                s.scalar_slots.insert(path.clone(), slots)
+            }
+            return next
+        }
+    }
+    if !preview {
+        s.cells.with_value_mut(index) { mut cell => cell = Cell.Ready { value: input.clone() } }
+        reserve_pattern_slot(mut s.patterns)
+    }
+    at
+}
+
+priv fn decode_number_edits(input: [u8]) -> Option<Vec<Edit>> {
+    if input.is_empty() || input.len() > 1048576 { return .None }
+    let edits = Vec.new<Edit>()
+    let at = 0u64
+    while at < input.len() {
+        let start = at + 1
+        let end = start + input[at].to_u64()
+        if end == start || end + 8 > input.len() { return .None }
+        for i in start..end { if input[i] >= 128 { return .None } }
+        let path = try { std.text.from_utf8_slice(input[start..end])? } catch { std.Malformed { .. } => return .None }
+        if !valid_declaration(path, false) { return .None }
+        let bits = 0u64
+        for i in 0..8 { bits |= input[end + i].to_u64() << (8 * i) }
+        let n = std.f64.from_bits(bits)
+        if !n.is_finite() { return .None }
+        edits.push(Edit { path: move path, value: Value.Number { value: if n == 0.0 { 0.0 } else { n } } })
+        at = end + 8
+    }
+    .Some(move edits)
+}
+
+// A list uses the normal submit/take protocol. Decode the entire list
+// before opening the transaction, just as apply_commands does for JSON.
+@export("wt_session_numbers_v1")
+pub fn session_numbers_v1(handle: u64, input: [u8]) -> i32 {
+    if input.is_empty() || input.len() > 1048576 { return 0 }
+    let result = std.hot.try_with_box_mut<Mailbox, i32>(handle) { mut box =>
+        if !box.pending.is_empty() { return -3 }
+        let live = box.live.view_of_mut()
+        if live[0].revision == 0 || !live[0].stages.is_empty() || live[0].projection.is_some() { return 0 }
+        let .Some(edits) = decode_number_edits(input) else { return 0 }
+        box.pending = try { edit_session(mut live[0], edits, EditMode.Commit)? } catch {
+            error => render_failure(error),
+        }
+        box.pending.len().to_i32()
+    }
+    result ?? -2
+}
+
+// Same input wire format as wt_session_numbers_v1, returning a compact
+// binary reply when eligible and fitting inside output (up to 128 KiB).
+// Negative values (< -3) signal a JSON reply waiting in the mailbox.
+@export("wt_session_numbers_v2")
+pub fn session_numbers_v2(handle: u64, input: [u8], mut output: [u8]) -> i32 {
+    if input.is_empty() || input.len() > 1048576 || output.len() < 8 { return 0 }
+    let result = std.hot.try_with_box_mut<Mailbox, i32>(handle) { mut box =>
+        if !box.pending.is_empty() { return -3 }
+        let live = box.live.view_of_mut()
+        if live[0].revision == 0 || !live[0].stages.is_empty() || live[0].projection.is_some() { return 0 }
+        let .Some(edits) = decode_number_edits(input) else { return 0 }
+        let capacity = if output.len() > 131072 { 131072 } else { output.len() }
+        if !live[0].engine.layout.retain_history && edits.len() > 1 {
+            if number_plan(live[0].engine, edits, false) is .Some(plan) {
+                if box.scratch.len() < capacity { box.scratch = Vec.filled<u8>(capacity, 0) }
+                let buffer = std.mem.replace(mut box.scratch, [])
+                defer std.mem.swap(mut box.scratch, mut buffer)
+                let at = stage_numbers(live[0].engine, plan, mut buffer[0..capacity])
+                if at > 0 {
+                    publish_numbers(mut live[0], plan)
+                    put_word(mut buffer, 0, live[0].revision)
+                    for i in 0..at { output[i] = buffer[i] }
+                    return at.to_i32()
+                }
+                box.pending = try { commit_numbers(mut live[0], plan)? } catch {
+                    error => render_failure(error),
+                }
+                return -box.pending.len().to_i32()
+            }
+            live[0].engine.begin()
+            let done = try {
+                for edit in edits { live[0].engine.stage(edit.path, edit.value.clone())? }
+                let paths = Vec.new<str>()
+                let changes = collect_delta(mut live[0].engine, false, mut paths)?
+                if box.scratch.len() < capacity { box.scratch = Vec.filled<u8>(capacity, 0) }
+                let buffer = std.mem.replace(mut box.scratch, [])
+                defer std.mem.swap(mut box.scratch, mut buffer)
+                let n = if changes.visibility_after.is_empty() {
+                    scalar_reply(live[0].engine, "", paths, changes, false, mut buffer[0..capacity])
+                } else { 0 }
+                if n == 0 { box.pending = current_reply(live[0], paths, changes, false)? }
+                finish_current(mut live[0], paths, changes, false)?
+                if n > 0 {
+                    put_word(mut buffer, 0, live[0].revision)
+                    for i in 0..n { output[i] = buffer[i] }
+                    n.to_i32()
+                } else { -box.pending.len().to_i32() }
+            } catch {
+                error => {
+                    let reported = try {
+                        live[0].engine.rollback()?
+                        error
+                    } catch {
+                        rollback_error => rollback_error,
+                    }
+                    box.pending = render_failure(reported)
+                    -box.pending.len().to_i32()
+                },
+            }
+            return done
+        }
+        box.pending = try { edit_session(mut live[0], edits, EditMode.Commit)? } catch {
+            error => render_failure(error),
+        }
+        -box.pending.len().to_i32()
+    }
+    result ?? -2
+}
