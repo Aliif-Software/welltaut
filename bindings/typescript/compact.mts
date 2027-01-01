@@ -28,14 +28,16 @@ export interface CompactOps {
   exportState(): OrderedSnapshot | undefined;
 }
 
-const registry = new WeakMap<Session, CompactOps>();
+// Promotion creates a full session inside the first batch. Keep its
+// transport on the session itself, outside the enumerable protocol shape.
+const compactOps = Symbol('compactOps');
 
 export function registerCompact(session: Session, ops: CompactOps) {
-  registry.set(session, ops);
+  Object.defineProperty(session, compactOps, { value: ops });
 }
 
 export function getCompact(session: Session): CompactOps | undefined {
-  return registry.get(session);
+  return (session as Session & { [compactOps]?: CompactOps })[compactOps];
 }
 
 function isFlatAsciiName(name: string): boolean {

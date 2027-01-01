@@ -60,23 +60,29 @@ export function createScalarRuntime(
   let bytes: Uint8Array;
   let view: DataView;
 
+  function refreshViews() {
+    bytes = new Uint8Array(wasm.memory.buffer, scratchPtr, scratchCap);
+    view = new DataView(bytes.buffer, scratchPtr, scratchCap);
+  }
+
+  function reserveScratch(size: number): number {
+    if (size > scratchCap) {
+      if (scratchPtr) wasm.blood_free(scratchPtr, scratchCap);
+      scratchCap = Math.max(SCRATCH_INITIAL, size);
+      scratchPtr = wasm.blood_alloc(scratchCap, 16) >>> 0;
+      if (!scratchPtr) {
+        scratchCap = 0;
+        return 0;
+      }
+      refreshViews();
+    } else if (!bytes.byteLength) refreshViews();
+    return scratchPtr;
+  }
+
   function ensure(size: number): { ptr: number; owned: boolean } | undefined {
     if (size <= SCRATCH_MAX) {
-      if (size > scratchCap) {
-        if (scratchPtr) wasm.blood_free(scratchPtr, scratchCap);
-        scratchCap = Math.min(SCRATCH_MAX, Math.max(SCRATCH_INITIAL, size));
-        scratchPtr = wasm.blood_alloc(scratchCap, 16) >>> 0;
-        if (!scratchPtr) {
-          scratchCap = 0;
-          return undefined;
-        }
-        bytes = new Uint8Array(wasm.memory.buffer, scratchPtr, scratchCap);
-        view = new DataView(bytes.buffer, scratchPtr, scratchCap);
-      } else if (!bytes.byteLength) {
-        bytes = new Uint8Array(wasm.memory.buffer, scratchPtr, scratchCap);
-        view = new DataView(bytes.buffer, scratchPtr, scratchCap);
-      }
-      return { ptr: scratchPtr, owned: false };
+      const ptr = reserveScratch(size);
+      return ptr ? { ptr, owned: false } : undefined;
     }
     const ptr = wasm.blood_alloc(size, 16) >>> 0;
     return ptr ? { ptr, owned: true } : undefined;
@@ -162,67 +168,59 @@ export function createScalarRuntime(
         if (disposed || !path.length || path.length >= PATH_PREFIX || !Number.isFinite(Number(value))) return undefined;
         const wantOut = fieldCount <= 200 ? SCRATCH_INITIAL : fieldCount <= 3000 ? SCRATCH_MAX : BATCH_OUT_MAX;
         const need = PATH_PREFIX + wantOut;
-        const buf = ensure(need);
-        if (!buf) return undefined;
-        try {
-          const out = buf.owned ? decodeBytes(buf.ptr, need) : bytes;
-          for (let i = 0; i < path.length; i++) {
-            const byte = path.charCodeAt(i);
-            if (byte >= 128) return undefined;
-            out[i] = byte;
-          }
-          const isBool = typeof value === 'boolean';
-          const num = isBool ? Number(value) : value === 0 ? 0 : value;
-          const mode = (preview ? 1 : 0) + (isBool ? 3 : 0);
-          const length = wasm.wt_scalar_edit_v1(
-            handle,
-            buf.ptr,
-            path.length,
-            num,
-            mode,
-            buf.ptr + PATH_PREFIX,
-            wantOut,
-          );
-          if (length < 8 || length > wantOut) return undefined;
-          const rBytes = decodeBytes(buf.ptr + PATH_PREFIX, length);
-          const rView = new DataView(rBytes.buffer, rBytes.byteOffset, length);
-          const nextRev = rView.getUint32(0, true) + rView.getUint32(4, true) * 4294967296;
-          const values: Updates['values'] = {};
-          const decimals: string[] = [];
-          for (let i = 8; i < length;) {
-            const tag = rView.getUint8(i++);
-            const size = rView.getUint8(i++);
-            let name = size ? '' : path;
-            for (let j = 0; j < size; j++) name += String.fromCharCode(rBytes[i++]!);
-            if (tag === 0) {
-              values[name] = rView.getFloat64(i, true);
-              i += 8;
-            } else if (tag <= 2) values[name] = tag === 2;
-            else if (tag === 5) {
-              const len = rView.getUint16(i, true);
-              i += 2;
-              let text = '';
-              for (let j = 0; j < len; j++) text += String.fromCharCode(rBytes[i++]!);
-              values[name] = text;
-              decimals.push(name);
-            } else return undefined;
-          }
-          if (!preview && length > 8) dirtyValues.set(path, isBool ? value : num);
-          return {
-            result: {
-              ok: true as const,
-              values,
-              errors: emptyRecord,
-              decimals,
-              revision: nextRev,
-              canUndo: false,
-              canRedo: false,
-            },
-            effective: length > 8,
-          };
-        } finally {
-          if (buf.owned) wasm.blood_free(buf.ptr, need);
+        // Keep one edit buffer per instance, including the path prefix.
+        // Large compile and export buffers still use temporary allocations.
+        const ptr = reserveScratch(need);
+        if (!ptr) return undefined;
+        const out = bytes;
+        for (let i = 0; i < path.length; i++) {
+          const byte = path.charCodeAt(i);
+          if (byte >= 128) return undefined;
+          out[i] = byte;
         }
+        const isBool = typeof value === 'boolean';
+        const num = isBool ? Number(value) : value === 0 ? 0 : value;
+        const mode = (preview ? 1 : 0) + (isBool ? 3 : 0);
+        const length = wasm.wt_scalar_edit_v1(handle, ptr, path.length, num, mode, ptr + PATH_PREFIX, wantOut);
+        if (length < 8 || length > wantOut) return undefined;
+        // A cascade can grow memory and detach the views used for the path.
+        if (!bytes.byteLength) refreshViews();
+        const rBytes = bytes;
+        const rView = view;
+        const nextRev = rView.getUint32(PATH_PREFIX, true) + rView.getUint32(PATH_PREFIX + 4, true) * 4294967296;
+        const values: Updates['values'] = {};
+        const decimals: string[] = [];
+        for (let i = PATH_PREFIX + 8; i < PATH_PREFIX + length;) {
+          const tag = rView.getUint8(i++);
+          const size = rView.getUint8(i++);
+          let name = size ? '' : path;
+          for (let j = 0; j < size; j++) name += String.fromCharCode(rBytes[i++]!);
+          if (tag === 0) {
+            values[name] = rView.getFloat64(i, true);
+            i += 8;
+          } else if (tag <= 2) values[name] = tag === 2;
+          else if (tag === 5) {
+            const len = rView.getUint16(i, true);
+            i += 2;
+            let text = '';
+            for (let j = 0; j < len; j++) text += String.fromCharCode(rBytes[i++]!);
+            values[name] = text;
+            decimals.push(name);
+          } else return undefined;
+        }
+        if (!preview && length > 8) dirtyValues.set(path, isBool ? value : num);
+        return {
+          result: {
+            ok: true as const,
+            values,
+            errors: emptyRecord,
+            decimals,
+            revision: nextRev,
+            canUndo: false,
+            canRedo: false,
+          },
+          effective: length > 8,
+        };
       },
 
       exportState() {

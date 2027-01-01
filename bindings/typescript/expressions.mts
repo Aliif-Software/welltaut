@@ -239,6 +239,8 @@ export function createExpressionTools(runtime: Host) {
       return evaluate(runtime, this.#registry, node, scope, this.#clock, this.#decimal, this.#precision);
     }
   }
+  // Only the frozen builtins are shared. Each registry owns its mutable map.
+  let defaults: Map<string, Definition> | undefined;
   class FunctionRegistry {
     #entries = new Map<string, Definition>();
     #frozen = false;
@@ -273,6 +275,10 @@ export function createExpressionTools(runtime: Host) {
     }
     static createWithBuiltins() {
       const registry = new FunctionRegistry();
+      if (defaults) {
+        registry.#entries = new Map(defaults);
+        return registry;
+      }
       for (const definition of builtinDefinitions().values()) {
         const { name } = definition;
         if (definition.mode === 'lazy') {
@@ -328,6 +334,7 @@ export function createExpressionTools(runtime: Host) {
           registry.register({ ...definition, evaluate: fn });
         }
       }
+      defaults = new Map(registry.#entries);
       return registry;
     }
   }

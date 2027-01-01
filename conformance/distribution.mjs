@@ -114,6 +114,13 @@ async function checkEntry(entry, file = entry) {
       assert.deepEqual(Object.keys(api).sort(), keys.sort(), file + ' runtime exports');
       for (const name of Object.keys(reference)) assert.equal(typeof api[name], typeof reference[name], name);
       if (entry !== 'index') continue;
+      const registry = api.FunctionRegistry.createWithBuiltins();
+      registry.registerFunction('LOCAL', { kind: 'exact', count: 0 }, () => 1);
+      registry.freeze();
+      const other = api.FunctionRegistry.createWithBuiltins();
+      assert.equal(other.get('LOCAL'), undefined);
+      assert.equal(other.isFrozen(), false);
+      assert.ok(Object.isFrozen(other.get('ABS').arity));
       // The Node bundle escapes these literals. Check their public behavior
       // in both module formats and in the embedded browser build.
       const unique = api.createUniqueValidator(new Set(['Straße', 'ος']));

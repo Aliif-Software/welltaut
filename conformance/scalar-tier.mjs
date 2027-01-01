@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
+import { createScalarRuntime } from '../bindings/typescript/scalar-tier.mts';
 import { EngineHistory, WtEngine, WtProtocolError, WtValidation } from '../build/blood/core/dist/index.mjs';
 
 const scalarModulePath = new URL('../build/blood/welltaut-scalar.wasm', import.meta.url);
@@ -507,6 +508,56 @@ function checkDecimalPromotion() {
   }
 }
 
+// Force detachment after the first edit at each buffer size. Subsequent
+// edits and previews must reuse the allocation and read the refreshed view.
+function checkEditScratch() {
+  const Instance = WebAssembly.Instance;
+  const module = new WebAssembly.Module(readFileSync(scalarModulePath));
+  let allocations = 0;
+  let grow = false;
+  let runtime;
+  try {
+    WebAssembly.Instance = class extends Instance {
+      get exports() {
+        const wasm = super.exports;
+        return {
+          ...wasm,
+          blood_alloc(...args) {
+            allocations++;
+            return wasm.blood_alloc(...args);
+          },
+          wt_scalar_edit_v1(...args) {
+            const n = wasm.wt_scalar_edit_v1(...args);
+            if (grow) wasm.memory.grow(1);
+            return n;
+          },
+        };
+      }
+    };
+    runtime = createScalarRuntime(module);
+  } finally {
+    WebAssembly.Instance = Instance;
+  }
+  for (const size of [100, 1000, 10000]) {
+    const session = runtime.createSession();
+    try {
+      const schema = { x: { value: 1 }, y: { rule: 'x * 2' } };
+      for (let i = 2; i < size; i++) schema['input_' + i] = { value: i };
+      assert.ok(session.compile(schema, defaultOptions));
+      grow = true;
+      assert.equal(session.edit('x', 2, false).result.values.y, 4);
+      grow = false;
+      const before = allocations;
+      assert.equal(session.edit('x', 3, true).result.values.y, 6);
+      assert.equal(session.edit('x', 4, false).result.values.y, 8);
+      assert.equal(allocations, before);
+    } finally {
+      session.dispose();
+    }
+  }
+}
+
+checkEditScratch();
 checkDecimalPromotion();
 checkScalarAbi();
 checkEnginePromotion();
