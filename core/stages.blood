@@ -35,6 +35,7 @@ priv struct Stage {
     cursor: u64 = 0
     derived: Derivations = Derivations {}
     sealed: bool = false
+    effective: bool = false
     imported: bool = false
 }
 
@@ -255,9 +256,14 @@ priv fn read_or_write_stage(mut live: LiveSession, index: u64, kind: str, query:
     }
     if kind == "import" {
         let draft = prepare_import(live.engine.layout, query, false)?
-        let next = compile_candidate(move draft.layout, live.engine.today.clone(), .Some(move draft.inputs), live.engine.host, true)?
+        // Keep unchanged computed cells just as an unstaged import does.
+        // Pending writes can make the previous computed cells stale.
+        let next = if live.engine.dirty.is_empty() {
+            compile_replacement(move draft, live.engine, true)?
+        } else {
+            compile_candidate(move draft.layout, live.engine.today.clone(), .Some(move draft.inputs), live.engine.host, true)?
+        }
         next.trace = std.mem.replace(mut live.engine.trace, EvaluationTrace {})
-        std.mem.swap(mut next.patterns, mut live.engine.patterns)
         live.engine = move next
         live.stages[index].imported = true
         return staged_ok(live)
@@ -272,20 +278,25 @@ priv fn prepare_outer_stage(mut live: LiveSession, index: u64) fails { SessionIs
     prepare_stage(mut live.stages[index].state, "seal", std.json.Value.Null)?
 }
 
+priv fn install_stage(mut live: LiveSession, effective: bool) fails { SessionIssue } {
+    let .Some(child) = live.stages.try_pop() else { fail no_transaction() }
+    if effective {
+        child.state.trace = EvaluationTrace {}
+        child.state.frames.clear()
+        clear_evidence(mut child.state)
+        install_candidate(mut live, move child.state)
+    }
+    if child.imported { clear_evidence(mut live.engine) }
+}
+
 priv fn stage_reply(mut live: LiveSession, index: u64, finish: bool) -> str fails { SessionIssue } {
     let reply = candidate_reply(live, live.stages[index].state, !finish)?
     if finish {
-        let .Some(child) = live.stages.try_pop() else { fail no_transaction() }
-        if reply.publish {
-            child.state.trace = EvaluationTrace {}
-            child.state.frames.clear()
-            clear_evidence(mut child.state)
-            install_candidate(mut live, move child.state)
-        }
-        if child.imported { clear_evidence(mut live.engine) }
+        install_stage(mut live, reply.publish)?
     } else {
         clear_evidence(mut live.stages[index].state)
         if !live.stages[index].imported { transfer_validation(live.engine, mut live.stages[index].state, false) }
+        live.stages[index].effective = reply.effective
         live.stages[index].sealed = true
     }
     move reply.body
@@ -306,9 +317,19 @@ priv fn commit_stage(mut live: LiveSession, index: u64) -> str fails { SessionIs
         return staged_ok(live)
     }
     if !live.stages[index].sealed { fail bad_request("commit") }
-    if live.stages[index].prepared.is_some() { return commit_values(mut live, index)? }
+    if live.stages[index].prepared.is_some() { return commit_values(mut live, index, true)? }
     live.stages[index].state.trace = EvaluationTrace {}
     stage_reply(mut live, index, true)?
+}
+
+// The caller already consumed the seal delta. Publish that exact candidate
+// without a second structural comparison or a second copy of the changes.
+priv fn publish_sealed(mut live: LiveSession, index: u64) -> str fails { SessionIssue } {
+    if index != 0 || !live.stages[index].sealed { fail bad_request("publish") }
+    if live.stages[index].prepared.is_some() { return commit_values(mut live, index, false)? }
+    let effective = live.stages[index].effective
+    install_stage(mut live, effective)?
+    staged_ok(live)
 }
 
 priv fn stage_command(mut live: LiveSession, request: std.json.Value) -> str fails { SessionIssue } {
@@ -354,6 +375,7 @@ priv fn stage_command(mut live: LiveSession, request: std.json.Value) -> str fai
         "seal" => seal_stage(mut live, index, false)?,
         "finish" => seal_stage(mut live, index, true)?,
         "commit" => commit_stage(mut live, index)?,
+        "publish" => publish_sealed(mut live, index)?,
         "discard" => {
             let _ = live.stages.try_pop()
             staged_ok(live)

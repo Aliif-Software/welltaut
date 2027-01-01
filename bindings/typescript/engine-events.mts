@@ -302,7 +302,15 @@ export class EngineEvents {
 
   #emitTrace(change: ChangeSet, result: Updates, frame: Frame) {
     const evaluatedPaths = result.evaluatedPaths ?? [];
-    const triggeredPaths = [...new Set(frame.commands.map((command) => command.path))];
+    const triggered = new Set(frame.commands.map((command) => command.path));
+    const evaluated = new Set(evaluatedPaths);
+    const appended = frame.commands
+      .filter((command) => command.type === 'APPEND_ITEM')
+      .map((command) => command.path + '[');
+    for (const path of Object.keys(result.values)) {
+      if (!evaluated.has(path) && appended.some((prefix) => path.startsWith(prefix))) triggered.add(path);
+    }
+    const triggeredPaths = [...triggered];
     const visibilityErrors =
       result.traceVisibilityErrors ??
       Object.values(result.visibilityErrorChanges ?? {}).filter((e): e is Diagnostic => !!e);

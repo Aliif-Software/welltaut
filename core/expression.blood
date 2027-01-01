@@ -9,8 +9,8 @@ pub enum Node {
     Null
     Identifier { name: str }
     Bound { path: str, name: str }
-    RowIndex { value: u64, item_alias: bool }
-    Position { row: str, value: u64 }
+    RowIndex { value: u64, item_alias: bool, alias: str }
+    Position { row: str, value: u64, alias: str }
     MissingPosition { alias: str }
     Unary { op: str, argument: u64 }
     Binary { op: str, left: u64, right: u64 }

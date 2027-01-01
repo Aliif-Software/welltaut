@@ -5,6 +5,10 @@ config="$PWD/conformance/consumer.config.mjs"
 node conformance/distribution.mjs
 node conformance/sdk-parity-audit.mjs --check --quiet
 node conformance/sdk-parity-audit.mjs --browser --check --quiet
+node conformance/sdk-parity-audit-2.mjs --check --quiet
+node conformance/sdk-parity-audit-2.mjs --browser --check --quiet
+node conformance/sdk-correctness.mjs
+node conformance/sdk-correctness.mjs --browser
 node conformance/scalar-tier.mjs
 node conformance/promotion.mjs
 node --expose-gc conformance/lifecycle.mjs

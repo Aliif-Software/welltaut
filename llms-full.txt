@@ -2796,7 +2796,7 @@ The high-level SDKs handle the exchanges below. A direct host keeps callback ide
 
 ### Staged derivation
 
-A callback batch uses `stage` with `begin`, repeated `apply` or `read` operations, `seal` and `commit`. If the host has no need to inspect the prepared result, it can send `{"stage":{"finish":null}}` on the outer stage in place of `seal` followed by `commit`. The engine validates the complete reply before publishing. On a callback error, discard the active stage. Nested stages are savepoints. Commit a nested stage into its parent before sealing the outer stage. For a read-only value projection, send `stage.project` with the writes, use `stage.read`, then `stage.discard`.
+A callback batch uses `stage` with `begin`, repeated `apply` or `read` operations, `seal` and `commit`. After accepting the delta from `seal`, a host can use `{"stage":{"publish":null}}` in place of `commit` to receive only the session status. This requires a sealed outer stage. If the host has no need to inspect the prepared result, it can send `{"stage":{"finish":null}}` on the outer stage in place of `seal` followed by `commit`. The engine validates the complete reply before publishing. On a callback error, discard the active stage. Nested stages are savepoints. Commit a nested stage into its parent before sealing the outer stage. For a read-only value projection, send `stage.project` with the writes, use `stage.read`, then `stage.discard`.
 
 For each original command, send `stage.apply`, then ask the installed plugins for derived commands in registration order. Use `stage.read` inside a hook to inspect the current tentative state. Submit the ordered array with `stage.derive`, including an empty array when there are no children. The reply's `action` is the next command, already applied. Derive its children in turn. An `action` of null ends the traversal for this root. Do not reapply the returned action.
 
@@ -8789,6 +8789,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Core and JSON Schema with the TypeScript reference.
 
 ### Fixed
+
+- Blood SDK callbacks preserve row bindings, wildcard values and decimal
+  precision. Only evaluated `TODAY()` calls request a date.
+- Command transactions roll back when an injected blackboard rejects a write.
+  Tracing a snapshot import preserves computed values and callback counts.
+- Validation reuses pure results and runs impure rules once per field in
+  `validateAll()`. The schema linter reports multiple missing dependencies
+  and independent cycles in one pass.
 
 - Blood keeps host function reads consistent with staged edits and resolves
   functions introduced by metadata patches. Async validation now cancels

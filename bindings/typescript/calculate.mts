@@ -21,11 +21,7 @@ function encode(request: Calculation | Command | FunctionCommand, limit = maxReq
   return input;
 }
 
-export function createRuntime(
-  module: WebAssembly.Module,
-  release?: (bytes: number) => void,
-  retire?: () => void,
-): Runtime & { reserveSchema(fields: number, rules: number): void } {
+function openModule(module: WebAssembly.Module, retire?: () => void) {
   const { wasm, retired } = instantiate<EngineExports>(module, retire);
   for (const name of [
     'blood_alloc',
@@ -55,7 +51,13 @@ export function createRuntime(
     return new Uint8Array(wasm.memory.buffer, ptr, size);
   }
 
-  function calculate(request: Calculation): Result {
+  return { wasm, retired, scratch, bytes };
+}
+
+type ModuleState = ReturnType<typeof openModule>;
+
+function calculator({ wasm, scratch, bytes }: ModuleState) {
+  return function calculate(request: Calculation): Result {
     const input = encode(request);
     let capacity = Math.max(4096, input.length);
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -71,8 +73,10 @@ export function createRuntime(
       capacity = result;
     }
     throw new Error('Response size changed during retry');
-  }
+  };
+}
 
+function sessions({ wasm, retired, scratch, bytes }: ModuleState, release?: (bytes: number) => void) {
   // Abandoned sessions should not pin their arena in a long-lived module.
   // Hold only the numeric token. An explicit dispose always releases it now.
   const cleanup =
@@ -144,11 +148,30 @@ export function createRuntime(
     }
   }
 
-  return { calculate, createSession, reserveSchema };
+  return { createSession, reserveSchema };
+}
+
+// The SDK uses persistent sessions. Keep the one-shot calculation ABI out
+// of that entry while sharing one instance when both APIs are requested.
+export function createSessionRuntime(
+  module: WebAssembly.Module,
+  release?: (bytes: number) => void,
+  retire?: () => void,
+) {
+  return sessions(openModule(module, retire), release);
+}
+
+export function createRuntime(
+  module: WebAssembly.Module,
+  release?: (bytes: number) => void,
+  retire?: () => void,
+): Runtime & { reserveSchema(fields: number, rules: number): void } {
+  const state = openModule(module, retire);
+  return { calculate: calculator(state), ...sessions(state, release) };
 }
 
 export function createCalculator(module: WebAssembly.Module): Runtime['calculate'] {
-  return createRuntime(module).calculate;
+  return calculator(openModule(module));
 }
 
 /** Adapt a synchronous UTF-8 command transport. An exchange owns its response until it returns. */

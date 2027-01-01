@@ -144,9 +144,9 @@ priv fn compile_field_with(mut s: Session, path: str, field: Declaration, names:
     if field.rule is .Some(source) {
         let expr = cached_rule(path, source, mut parsed)?
         inspect_calls(mut s.host, expr, path)?
-        if field.precision is NumericMode.Infer && calls_decimal(expr) { decimal = true }
+        if field.precision is NumericMode.Infer && (!s.host.definitions.contains("DECIMAL") && calls_decimal(expr)) { decimal = true }
         dependencies = if has_names {
-            bind_rule(path, mut expr, names, s.layout)?
+            bind_references(path, mut expr, names, s.layout, false, declared)?
         } else {
             bind_rule_declared(path, mut expr, declared, s.layout)?
         }
@@ -158,13 +158,13 @@ priv fn compile_field_with(mut s: Session, path: str, field: Declaration, names:
         let expr = cached_rule(path, visibility.source, mut parsed)?
         inspect_calls(mut s.host, expr, path)?
         let inputs = if has_names {
-            bind_rule(path, mut expr, names, s.layout)?
+            bind_references(path, mut expr, names, s.layout, false, declared)?
         } else {
             bind_rule_declared(path, mut expr, declared, s.layout)?
         }
         for name in inputs { dependencies.push(name.clone()) }
         if !symbolic {
-            let explicit_decimal = field.precision is NumericMode.Infer && calls_decimal(expr)
+            let explicit_decimal = field.precision is NumericMode.Infer && (!s.host.definitions.contains("DECIMAL") && calls_decimal(expr))
             let rule = Predicate { expr: move expr, dependencies: move inputs, explicit_decimal }
             s.visibility.rules.insert(path.clone(), move rule)
             if visibility.on_hide == "omit" { let _ = s.visibility.omit_on_hide.insert(path.clone()) }

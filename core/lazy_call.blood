@@ -1,5 +1,22 @@
 namespace welltaut
 
+// A projection may contain both exact decimal strings and ordinary strings.
+// Only mark the exact leaves when the callback evaluates the syntax again.
+priv fn lazy_decimal_shape(value: Value) -> std.json.Value {
+    if value is Value.Exact { .. } { return std.json.Value.Bool { value: true } }
+    if value is Value.Array { items } {
+        let masks = std.buf.new<std.json.Value>()
+        let exact = false
+        for item in items {
+            let mask = lazy_decimal_shape(item)
+            if !(mask is std.json.Value.Null) { exact = true }
+            masks.push(move mask)
+        }
+        if exact { return std.json.Value.List { items: move masks } }
+    }
+    std.json.Value.Null
+}
+
 // Lazy callbacks receive syntax and a snapshot of the visible scope. Nothing
 // in a skipped argument, including a custom function, is evaluated eagerly.
 priv fn lazy_call(
@@ -10,39 +27,55 @@ priv fn lazy_call(
     let scope = std.json.object()
     let errors = std.json.object()
     let decimals = std.json.object()
-    let dependencies = Set.new<str>()
-    if !frame.owner.is_empty() {
-        for node in expr.nodes {
-            if node is Node.Bound { path, .. } { let _ = dependencies.insert(path.clone()) }
-        }
-    }
+    let names = Map.new<str, str>()
     let aliases = row_scope(frame.owner)
-    for i in 0..cells.len() {
-        let path = cells.keys_view()[i]
-        if !frame.owner.is_empty() && !dependencies.contains(path) { continue }
-        if path.contains("[*]") || path == "$$index" && !aliases.indices.is_empty() { continue }
-        let cell = cells.values_view()[i]
-        if cell is Cell.Missing || cell is Cell.Column { .. } { continue }
-        let value = try { read_operand(cells, omitted, path, runtime)? } catch {
-            issue => {
-                let error = std.json.object()
-                error.push("code", string_value(issue.code))
-                error.push("message", string_value(issue.message))
-                errors.push(path, error.finish())
-                continue
-            },
+    if frame.owner.is_empty() {
+        for path in cells.keys_view() { names.insert(path.clone(), path.clone()) }
+    } else {
+        for node in expr.nodes {
+            if node is Node.Bound { path, name: local } { names.insert(local.clone(), path.clone()) }
         }
-        if value is Value.Exact { .. } { decimals.push(path, std.json.Value.Bool { value: true }) }
-        scope.push(path, encode_result(value)?)
     }
     if !aliases.indices.is_empty() {
         let slot = aliases.indices[aliases.indices.len() - 1]
         scope.push("$$index", integer_value(slot))
+        scope.push("$$item.index", integer_value(slot))
+        let seen = Set.new<str>()
+        for node in expr.nodes {
+            if node is Node.Position { value, alias, .. } | Node.RowIndex { value, alias, .. } {
+                if alias != "$$index" && alias != "$$item.index" && seen.insert(alias.clone()) {
+                    scope.push(alias, integer_value(value))
+                }
+            }
+        }
+    }
+    for i in 0..names.len() {
+        let path = names.values_view()[i]
+        let local = names.keys_view()[i]
+        if !path.contains("[*]") && absent(cells, path) { continue }
+        let value = try {
+            if path.contains("[*]") { read_column(cells, omitted, path, runtime)? }
+            else { read_operand(cells, omitted, path, runtime)? }
+        } catch {
+            issue => {
+                let error = std.json.object()
+                error.push("code", string_value(issue.code))
+                error.push("message", string_value(issue.message))
+                errors.push(local, error.finish())
+                continue
+            },
+        }
+        if runtime.decimal {
+            let mask = lazy_decimal_shape(value)
+            if !(mask is std.json.Value.Null) { decimals.push(local, mask) }
+        }
+        scope.push(local, encode_result(value)?)
     }
     if !binding.is_empty() { scope.push("$$item", encode_result(binding[0])?) }
     let ids = std.buf.new<std.json.Value>()
     for id in args { ids.push(integer_value(id)) }
     let lazy = std.json.object()
+    lazy.push("decimal", std.json.Value.Bool { value: runtime.decimal })
     lazy.push("nodes", syntax_nodes(expr))
     lazy.push("roots", std.json.Value.List { items: move ids })
     lazy.push("decimals", decimals.finish())

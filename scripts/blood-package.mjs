@@ -193,7 +193,7 @@ async function emit(name, format) {
       define: {
         ...(name === 'browser' && payload.define),
         ...((name === 'browser' || external) && {
-          WELLTAUT_SCALAR_BASE64: JSON.stringify(scalarBytes.toString('base64')),
+          WELLTAUT_SCALAR_HEX: JSON.stringify(scalarBytes.toString('hex')),
           WELLTAUT_PATTERN_BASE64: JSON.stringify(patternBytes.toString('base64')),
         }),
       },

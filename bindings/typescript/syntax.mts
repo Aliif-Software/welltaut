@@ -54,6 +54,7 @@ export type ParseReply =
   | { ok: true; nodes: SyntaxNode[]; root: number; dependencies: string[]; functions: string[] };
 export type ParseResult = { ok: false; error: ParseError } | { ok: true; node: ASTNode };
 export interface LazyArguments {
+  decimal?: boolean;
   nodes: SyntaxNode[];
   roots: number[];
   decimals?: Record<string, DecimalShape>;

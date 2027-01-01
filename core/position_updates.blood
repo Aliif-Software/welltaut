@@ -8,9 +8,9 @@ priv struct PositionEffects {
 priv fn update_rank(mut expr: Expression, row: str, rank: u64) -> bool {
     let changed = false
     for i in 0..expr.nodes.len() {
-        let Node.Position { row: name, value } = expr.nodes[i] else { continue }
+        let Node.Position { row: name, value, alias } = expr.nodes[i] else { continue }
         if name == row && value != rank {
-            expr.nodes[i] = Node.Position { row: row.clone(), value: rank }
+            expr.nodes[i] = Node.Position { row: row.clone(), value: rank, alias: alias.clone() }
             changed = true
         }
     }

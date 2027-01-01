@@ -48,7 +48,7 @@ export class WtValidation extends LiveValidation {
         const paths = Array.isArray(query)
           ? request(session, { validationPaths: query }).paths
           : [...(selectedFields(session, query) ?? [])];
-        const context: ValidationContext = { today: this.engine.today(), preview: true, opaque: this.opaqueSource };
+        const context: ValidationContext = { preview: true, opaque: this.opaqueSource };
         const outcomes: Record<string, Outcomes> = Object.create(null);
         const extra: ValidationResult[] = [];
         const { schema } = request(session, { schema: paths });

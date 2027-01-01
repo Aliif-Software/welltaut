@@ -63,6 +63,13 @@ priv fn eager_builtin(name: str, args: [Value]) -> Value fails { EvalIssue } {
                 let magnitude = if value < 0.0 { -value } else { value }
                 if text.contains("e") && magnitude >= 0.000001 && magnitude < 1.0e21 {
                     text = parse_decimal(text)?.canonical()?
+                } else if magnitude >= 1.0e21 && !text.contains("e+") {
+                    for i in 0..text.len() {
+                        if text.byte(i) == 'e' {
+                            text = "${text[..i]}e+${text[i + 1..]}"
+                            break
+                        }
+                    }
                 }
                 if text.ends_with(".0") { text[..text.len() - 2].clone() } else { text }
             },

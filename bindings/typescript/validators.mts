@@ -135,7 +135,7 @@ export class Validators {
   }
 
   context(path?: string, candidate?: Input, selection?: ReadonlySet<string>): ValidationContext {
-    const context: ValidationContext = { today: this.#engine.today() };
+    const context: ValidationContext = {};
     if (!this.#names.size) return context;
     if (path !== undefined) {
       if (this.#names.has(path)) {

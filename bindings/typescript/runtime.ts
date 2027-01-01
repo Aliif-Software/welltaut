@@ -1,4 +1,5 @@
 import { FunctionName } from '../../packages/core/src/core/model/function';
+import { createSessionRuntime } from './calculate.mts';
 import {
   createEngineClass,
   createExpressionTools,
@@ -6,7 +7,6 @@ import {
   createLinter,
   createMigrations,
   createPatternTools,
-  createRuntime,
 } from './client';
 import type { Session } from './protocol.mts';
 import { createScalarRuntime, type ScalarSession } from './scalar-tier.mts';
@@ -59,7 +59,7 @@ function sessionPool<T>(
 let openFull: (() => Session) | undefined;
 const runtime = {
   createSession() {
-    openFull ??= sessionPool(loadModule(), createRuntime);
+    openFull ??= sessionPool(loadModule(), createSessionRuntime);
     return openFull();
   },
 };
@@ -90,8 +90,12 @@ export const testPattern = /* @__PURE__ */ (() => patterns.testPattern)();
 const migrations = /* @__PURE__ */ createMigrations(runtime);
 export const renamePath = /* @__PURE__ */ (() => migrations.renamePath)();
 export const ensureDefault = /* @__PURE__ */ (() => migrations.ensureDefault)();
-export const { Parser, Evaluator, FunctionRegistry, extractDependencies, extractCalledFunctions } =
-  /* @__PURE__ */ createExpressionTools(runtime);
+const expressions = /* @__PURE__ */ createExpressionTools(runtime);
+export const Parser = /* @__PURE__ */ (() => expressions.Parser)();
+export const Evaluator = /* @__PURE__ */ (() => expressions.Evaluator)();
+export const FunctionRegistry = /* @__PURE__ */ (() => expressions.FunctionRegistry)();
+export const extractDependencies = /* @__PURE__ */ (() => expressions.extractDependencies)();
+export const extractCalledFunctions = /* @__PURE__ */ (() => expressions.extractCalledFunctions)();
 export const allBuiltins = /* @__PURE__ */ (() => {
   const registry = FunctionRegistry.createWithBuiltins();
   return Object.freeze(Object.values(FunctionName).map((name) => registry.get(name)!));

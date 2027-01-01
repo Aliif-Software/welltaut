@@ -1,7 +1,7 @@
 import type { BlackboardSink, ValueNode } from './engine-options.mjs';
 import type { Engine } from './engine.mjs';
 import { WtProtocolError } from './errors.mts';
-import { immutable } from './immutable.mts';
+import { cloneData, immutable, sameData } from './immutable.mts';
 import type { PreviewView } from './plugins.mjs';
 import type { Fields, Session } from './protocol.mjs';
 import { request } from './request.mts';
@@ -21,11 +21,14 @@ export const readScalarBoard = Symbol.for('welltaut.blood.readScalar.v1');
 
 export class Board {
   readonly #engine: Engine;
-  constructor(engine: Engine) {
+  readonly #sink?: BlackboardSink;
+  constructor(engine: Engine, sink?: BlackboardSink) {
+    this.#sink = sink;
     this.#engine = engine;
   }
   get(path: string): ValueNode | undefined {
     if (!this.#engine.isCompiled()) return undefined;
+    if (this.#sink?.get) return immutable(cloneData(this.#sink.get(path)));
     const scalar = this.#engine[readScalarBoard](path);
     if (scalar !== undefined) return scalar === null ? undefined : immutable(scalar);
     const response = this.#engine.session.execute({ read: [path] });
@@ -37,6 +40,7 @@ export class Board {
   }
   snapshot(): Record<string, ValueNode> {
     if (!this.#engine.isCompiled()) return Object.freeze({});
+    if (this.#sink) return immutable(cloneData(this.#sink.snapshot()));
     const fields = request(this.#engine.session, { read: null });
     return immutable(
       Object.fromEntries(
@@ -56,6 +60,46 @@ export function syncBlackboard(sink: BlackboardSink, fields: Fields & { deletedP
     const value = fieldNode(fields, path);
     if (value) sink.set(path, immutable(value));
   }
+}
+
+// The native stage remains discardable until the external board accepts the delta.
+export function stageBlackboard(sink: BlackboardSink, fields: Fields & { deletedPaths?: string[] }) {
+  // Journal only the changed paths. A write-only sink needs a snapshot
+  // fallback because it cannot read individual entries.
+  const paths = new Set([...(fields.deletedPaths ?? []), ...Object.keys(fields.values), ...Object.keys(fields.errors)]);
+  const reader = () => {
+    if (sink.get) return sink.get.bind(sink);
+    const snapshot = sink.snapshot();
+    return (path: string) => (Object.hasOwn(snapshot, path) ? snapshot[path] : undefined);
+  };
+  const read = reader();
+  const before = new Map<string, ValueNode | undefined>();
+  for (const path of paths) before.set(path, read(path));
+  const rollback = () => {
+    const after = reader();
+    const failures: unknown[] = [];
+    for (const [path, original] of before) {
+      try {
+        if (sameData(original, after(path))) continue;
+        if (original === undefined) sink.delete(path);
+        else sink.set(path, original);
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    if (failures.length) throw new AggregateError(failures, 'Blackboard rollback failed');
+  };
+  try {
+    syncBlackboard(sink, fields, false);
+  } catch (error) {
+    try {
+      rollback();
+    } catch (failure) {
+      throw new AggregateError([error, failure], 'Blackboard update and rollback failed');
+    }
+    throw error;
+  }
+  return rollback;
 }
 
 export function previewView(engine: Engine, check: () => void, staged?: Session): PreviewView {

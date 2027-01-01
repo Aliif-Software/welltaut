@@ -17,9 +17,9 @@ import {
   type Observer,
   type TransactionIdentity,
 } from './engine-options.mts';
-import { Board, readScalarBoard, syncBlackboard } from './engine-view.mts';
+import { Board, readScalarBoard, stageBlackboard, syncBlackboard } from './engine-view.mts';
 import { WtProtocolError } from './errors.mts';
-import { createExpressionTools, invokeLazy, utcDay } from './expressions.mts';
+import { createRegistryClass, invokeLazy, utcDay } from './expressions.mts';
 import {
   FunctionHost,
   type Definition,
@@ -73,7 +73,7 @@ const defaultRegistries = new WeakMap<Pick<Runtime, 'createSession'>, Registry>(
 function builtinRegistry(runtime: Pick<Runtime, 'createSession'>) {
   let registry = defaultRegistries.get(runtime);
   if (!registry) {
-    registry = createExpressionTools(runtime).FunctionRegistry.createWithBuiltins();
+    registry = createRegistryClass(runtime).createWithBuiltins();
     registry.freeze();
     defaultRegistries.set(runtime, registry);
   }
@@ -104,7 +104,7 @@ export class Engine {
   readonly #formatDate: (epoch: number) => string;
   readonly #rows = new RowListings();
   readonly #rowIndex = new RowIndex(() => this.session);
-  readonly #board = new Board(this);
+  readonly #board: Board;
   #revision = 0;
   #schemaRevision = 0;
   #recordRevision = 0;
@@ -128,6 +128,7 @@ export class Engine {
     this.#limits = readLimits(options);
     this.#registry = options.registry;
     this.#sink = options.blackboard;
+    this.#board = new Board(this, this.#sink);
     this.#decimal = options.decimal && { ...options.decimal };
     this.#defaultPrecision = options.defaultPrecision;
     this.#events = new EngineEvents(this, options, this.#limits.maxReentrantQueueDepth, makePublisher);
@@ -188,6 +189,8 @@ export class Engine {
     }
     this.#scalar = undefined;
     this.#compact = compact;
+    // The registry outlives the native session, including its registration lock.
+    if (this.#revision > 0 && !functions.view.isFrozen()) functions.freeze();
     this.#functions = functions;
     this.#transactions = new Transactions(this, {
       events: this.#events,
@@ -206,6 +209,7 @@ export class Engine {
           if (result.ok && 'functions' in result) functions.resolve(result.functions);
         }
       },
+      stageBoard: this.#sink ? (fields) => stageBlackboard(this.#sink!, fields) : undefined,
       watchCalendar: () => {
         functions.dateForEvaluation = () => this.today();
       },
@@ -349,10 +353,17 @@ export class Engine {
         ...this.getCollectionLimits(),
         maxHiddenResetPasses: this.#limits.maxHiddenResetPasses,
       },
-      ...(calendar && { today: this.today() }),
     };
     const publish = () => {
-      const result = request(fnHost, { compile });
+      const previous = fnHost.dateForEvaluation;
+      if (calendar) fnHost.dateForEvaluation = () => this.today();
+      const result = (() => {
+        try {
+          return request(fnHost, { compile });
+        } finally {
+          fnHost.dateForEvaluation = previous;
+        }
+      })();
       fnHost.freeze();
       this.#syncBlackboard(result, true);
     };
@@ -442,11 +453,15 @@ export class Engine {
   explain(path: string) {
     this.assertCompiled();
     const command = { explain: path };
-    return (
+    const explanation = (
       typeof path === 'string'
         ? withTrustedJson(command, () => request(this.readSession, command))
         : request(this.readSession, command)
     ).explanation;
+    if (!this.#sink?.get || this.isInTransaction()) return explanation;
+    const node = this.#board.get(path);
+    const { value: _value, error: _error, ...metadata } = explanation;
+    return { ...metadata, ...(node?.kind === 'value' ? { value: node.value } : node ? { error: node.error } : {}) };
   }
   isComputedField(path: string) {
     if (!this.isCompiled()) return false;
@@ -559,7 +574,7 @@ export class Engine {
     // Staged operations, plugins and tracing need the public, indexed command.
     const tx = this.#ensureTransactions();
     const frame = tx.frame;
-    if (frame || this.#events.plugins.derives || this.#events.trace) {
+    if (frame || this.#sink || this.#events.plugins.derives || this.#events.trace) {
       const index = (frame?.rowIndex ?? this.#rowIndex).getIndex(path, rowKey);
       return index === undefined ? emptyChange(this.#events.start()) : this.removeItem(path, index);
     }
@@ -605,7 +620,7 @@ export class Engine {
     const change = this.#events.change(identity, result);
     this.#rows.publish(result);
     if (result.membershipChangedPaths?.length || result.removedFields?.length || imported) this.#rowIndex.clear();
-    this.#syncBlackboard(result, false);
+    if (!frame) this.#syncBlackboard(result, false);
     const schemaChanged = !!(
       result.metadataChangedPaths?.length ||
       result.removedFields?.length ||
@@ -627,6 +642,15 @@ export class Engine {
       actions.every((action) => action.type !== 'APPEND_ITEM' && action.type !== 'PATCH_METADATA')
     )
       edits = 0;
+    if (result.membershipChangedPaths && actions.some((a) => a.type === 'PATCH_METADATA')) {
+      for (const path of result.membershipChangedPaths) {
+        if (
+          actions.some((a) => a.type === 'PATCH_METADATA' && a.path.startsWith(path + '[')) &&
+          !actions.some((a) => a.path === path && (a.type === 'APPEND_ITEM' || a.type === 'REMOVE_ITEM'))
+        )
+          edits++;
+      }
+    }
     this.#schemaRevision += edits || (schemaChanged ? 1 : 0);
     // A checked document creates only rows from existing item templates.
     // Keep the descriptor-copy shape across those writes.
@@ -722,8 +746,8 @@ export class Engine {
     if (this.#disposed) return;
     this.#disposed = true;
     this.#transactions?.close();
-    this.#events.plugins.destroy();
     this.#events.lifecycle.destroy();
+    this.#events.plugins.destroy();
     this.#version = undefined;
     this.#schemaRevision++;
     this.#recordRevision++;

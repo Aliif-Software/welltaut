@@ -237,6 +237,33 @@ for (const globals of [{ Buffer }, { atob }, { fromBase64: (text) => Buffer.from
   );
 }
 
+const scalarDecoder = await build({
+  absWorkingDir: root,
+  entryPoints: ['bindings/typescript/wasm-scalar.ts'],
+  bundle: true,
+  format: 'iife',
+  globalName: 'embedded',
+  define: { WELLTAUT_SCALAR_HEX: JSON.stringify(scalarBinary.toString('hex')) },
+  write: false,
+});
+for (const fromHex of [undefined, (text) => Buffer.from(text, 'hex')]) {
+  runInNewContext(
+    'Object.defineProperty(Uint8Array, "fromHex", { value: globalThis.fromHex });\n' +
+      scalarDecoder.outputFiles[0].text +
+      '\nembedded.loadScalarModule();',
+    {
+      fromHex,
+      WebAssembly: {
+        Module: class {
+          constructor(bytes) {
+            assert.ok(scalarBinary.equals(bytes), 'Scalar decoder must preserve every module byte');
+          }
+        },
+      },
+    },
+  );
+}
+
 // Direct Node loaders reuse the packaged asset. Hosts that move a bundled
 // entry away from the package must get the self-contained browser build.
 const manifest = require(fileURLToPath(new URL('package.json', packageUrl)));

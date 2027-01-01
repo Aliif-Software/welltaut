@@ -75,8 +75,9 @@ priv fn lint_expression(mut report: LintReport, layout: Layout, symbols: Symbols
             },
         }
     }
+    let missing = Set.new<str>()
     let deps = try {
-        bind_expression(path, mut expr, symbols.names, layout, site.validation)?
+        collect_references(path, mut expr, symbols.names, layout, site.validation, layout.fields, true, mut missing)?
     } catch {
         SessionIssue { code, path: dep, message, reason, .. } => {
             if code == "COMPILE_UNDEFINED_IDENTIFIER" {
@@ -87,6 +88,9 @@ priv fn lint_expression(mut report: LintReport, layout: Layout, symbols: Symbols
             } else { lint_error(mut report, path, "INVALID_FIELD_METADATA", message) }
             return
         },
+    }
+    for dep in missing.items_view() {
+        lint_error(mut report, path, "UNDEFINED_DEPENDENCY", "${site.label} at \"$path\" references undefined field \"$dep\"")
     }
     for dep in deps {
         let _ = report.used.insert(dep.clone())
@@ -214,6 +218,9 @@ priv fn lint_declarations(mut report: LintReport, request: std.json.Value) fails
     lint_precision(mut report, layout)
     for path in layout.fields.keys_view() {
         let .Some(field) = layout.fields.get_view(path) else { continue }
+        if field.rule is .Some(source) {
+            if source.is_empty() { continue }
+        }
         if field.rule.is_none() || report.used.contains(path) || report.used.contains(wildcard_column(path)) { continue }
         report.issues.push(LintIssue {
             severity: "info", code: "UNUSED_COMPUTED", path: path.clone()
@@ -221,6 +228,21 @@ priv fn lint_declarations(mut report: LintReport, request: std.json.Value) fails
         })
     }
     if !needs_cycle_check(report, layout) { return }
+    // Inspect all valid edges even if an unrelated expression failed to parse.
+    let edges = Map.new<str, Vec<str>>()
+    for rule in report.expressions {
+        if rule.site.validation { continue }
+        let deps = edges.lookup(rule.site.path) ?? []
+        for dep in rule.dependencies { deps.push(dep.clone()) }
+        edges.insert(rule.site.path.clone(), move deps)
+    }
+    let graph = Graph.new()
+    for i in 0..edges.len() { graph.register_fresh(edges.keys_view()[i], edges.values_view()[i]) }
+    let groups = graph.cycles()
+    for group in groups {
+        lint_error(mut report, group[0], "CYCLE_DETECTED", "Cycles detected: ${std.text.join(group, " -> ")}")
+    }
+    if !groups.is_empty() { return }
     // Still look for independent feedback when a rule references a missing
     // field. A staged compile builds bindings without executing any formula.
     layout.unresolved = true

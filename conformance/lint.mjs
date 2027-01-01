@@ -67,7 +67,12 @@ export async function checkLint({ runtime, nativeFile, example, directory }) {
     assert.deepEqual(issues(0, 'warning'), ['IMPURE_FUNCTION_CALL', 'UNROUNDED_DECIMAL_DIVISION']);
     assert.deepEqual(replies[2].dependencies, ['lines[*].price', 'lines[3].price']);
     assert.deepEqual(issues(4, 'error'), ['CYCLE_DETECTED']);
-    assert.deepEqual(issues(5, 'error'), ['UNDEFINED_DEPENDENCY', 'INVALID_VISIBILITY_SYNTAX', 'EMPTY_VALIDATION']);
+    assert.deepEqual(issues(5, 'error'), [
+      'UNDEFINED_DEPENDENCY',
+      'UNDEFINED_DEPENDENCY',
+      'INVALID_VISIBILITY_SYNTAX',
+      'EMPTY_VALIDATION',
+    ]);
     assert.deepEqual(replies[3], replies[6]);
     assert.deepEqual(replies[7].functionNames, ['HOST', 'CHECK']);
     assert.deepEqual(replies[6], replies[8]);

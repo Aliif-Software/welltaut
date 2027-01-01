@@ -137,6 +137,7 @@ export type ValidationScope =
 export interface ValidationContext {
   today?: string | null;
   validators?: Record<string, Record<string, boolean | null>>;
+  cached?: readonly ValidationResult[];
   supplemental?: readonly ValidationResult[];
   pending?: readonly string[];
   opaque?: boolean;
@@ -212,7 +213,7 @@ export type FunctionArity =
 
 export type FunctionAnswer =
   | { value: Input }
-  | { error: Pick<Diagnostic, 'code' | 'message' | 'patternProblem' | 'dependencyPath'> };
+  | { error: Pick<Diagnostic, 'code' | 'message' | 'patternProblem' | 'dependencyPath' | 'path' | 'dependencyChain'> };
 export interface Invocation {
   scope: string;
   name: string;
@@ -376,6 +377,7 @@ type StageOperations = {
   seal: Method<null, Updates>;
   finish: Method<null, Updates>;
   commit: Method<null, Updates>;
+  publish: Method<null>;
   discard: Method<null>;
 };
 

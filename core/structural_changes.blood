@@ -230,6 +230,7 @@ priv fn render_rows(live: LiveSession, v: std.json.Value) -> str fails { Session
 }
 
 priv struct CandidateReply {
+    effective: bool
     body: str
     publish: bool
 }
@@ -242,7 +243,7 @@ priv fn candidate_reply(live: LiveSession, candidate: Session, preview: bool) ->
     let status = if publish { committed_status(live) } else { live_status(live) }
     if candidate.trace.enabled { status.push(trace_fields(candidate.trace)) }
     let body = render_changes(candidate, changes, move status)?
-    CandidateReply { body: move body, publish }
+    CandidateReply { body: move body, publish, effective }
 }
 
 priv fn install_candidate(mut live: LiveSession, move candidate: Session) {

@@ -103,6 +103,24 @@ export async function checkStages({ runtime, nativeFile, example, directory }) {
     assert.deepEqual(run({ export: null }).state, state);
     run({ redo: null });
     assert.equal(run({ explain: 'total' }).explanation.value, 4);
+    // An external sink can accept the seal delta and request only an acknowledgment.
+    stage({ begin: null });
+    stage({ publish: null }, 'WT_INVALID_COMMAND');
+    stage({ discard: null });
+    for (const [action, field, expected, increment] of [
+      [{ path: 'n', value: 5 }, 'amount', 10, 1],
+      [{ path: 'n', value: 5 }, 'amount', 10, 0],
+      [{ type: 'APPEND_ITEM', path: 'lines' }, 'total', 8, 1],
+    ]) {
+      const start = stage({ begin: null });
+      stage({ apply: action });
+      const prepared = stage({ seal: null });
+      if (increment) assert.equal(prepared.values[field], expected);
+      const ack = stage({ publish: null });
+      assert.equal(ack.revision, start.revision + increment);
+      assert.ok(!('values' in ack));
+      assert.equal(run({ explain: field }).explanation.value, expected);
+    }
     assert.deepEqual(await runNativeCommands(sequence, example, nativeFile, directory, 'stages'), replies);
     console.log(
       sequence.length +

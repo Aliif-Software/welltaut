@@ -4,13 +4,24 @@ namespace welltaut
 // every removed row. Preserve row-key sequence and unaffected presentation.
 priv fn retire_regions(mut draft: Draft, plan: RecordPlan) {
     if plan.retirements.is_empty() { return }
+    // Preserve the retirement order from the same plan used by plugin replay.
+    let retired = Map.new<str, Vec<str>>()
     let fields = std.mem.replace(mut draft.layout.fields, Map.new())
     for i in 0..fields.len() {
         let path = fields.keys_view()[i]
         if in_replacement(plan, path) {
             let _ = draft.inputs.remove(path)
-            let _ = draft.retired_fields.insert(path.clone())
+            let scope = row_scope(path)
+            let bucket = retired.ensure(path[..scope.ends[0]].clone(), [])
+            retired.with_value_mut(bucket) { mut paths => paths.push(path.clone()) }
         } else { draft.layout.fields.insert(path.clone(), fields.values_view()[i].clone()) }
+    }
+    for step in plan.retirements {
+        if step is RecordStep.Retire { path, index } {
+            if retired.get_view("${path}[$index]") is .Some(paths) {
+                for field in paths { let _ = draft.retired_fields.insert(field.clone()) }
+            }
+        }
     }
     for path in draft.layout.present.items_view().to_vec() {
         if in_replacement(plan, path) { let _ = draft.layout.present.remove(path) }

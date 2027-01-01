@@ -35,7 +35,7 @@ priv struct HostArity {
 
 priv enum HostAnswer {
     Value { value: Value }
-    Error { code: str, message: str, pattern: str, dependency: str }
+    Error { code: str, message: str, pattern: str, dependency: str, origin: str, chain: Vec<str> }
 }
 
 priv struct CallFrame {
@@ -60,7 +60,7 @@ priv fn next_answer(mut frame: CallFrame) -> Option<Value> fails { EvalIssue } {
     if index < frame.answers.len() {
         match frame.answers[index] {
             HostAnswer.Value { value } => return .Some(value.clone()),
-            HostAnswer.Error { code, message, pattern, dependency } => fail EvalIssue { dependency: dependency.clone(), code: code.clone(), message: message.clone(), pattern: pattern.clone() },
+            HostAnswer.Error { code, message, pattern, dependency, origin, chain } => fail EvalIssue { origin: origin.clone(), chain: chain.clone(), dependency: dependency.clone(), code: code.clone(), message: message.clone(), pattern: pattern.clone() },
         }
     }
     .None
@@ -105,7 +105,9 @@ priv fn function_answer(v: std.json.Value) -> HostAnswer fails { SessionIssue } 
     let .Some(error) = v.get_view("error") else { fail bad_request("error") }
     let pattern = if error.get_view("patternProblem").is_some() { scope_text(error, "patternProblem")? } else { "" }
     let dependency = if error.get_view("dependencyPath").is_some() { scope_text(error, "dependencyPath")? } else { "" }
-    HostAnswer.Error { dependency, code: scope_text(error, "code")?, message: scope_text(error, "message")?, pattern }
+    let origin = if error.get_view("path").is_some() { scope_text(error, "path")? } else { "" }
+    let chain = if error.get_view("dependencyChain") is .Some(paths) { json_strings(paths, "dependencyChain")? } else { [] }
+    HostAnswer.Error { origin, chain, dependency, code: scope_text(error, "code")?, message: scope_text(error, "message")?, pattern }
 }
 
 priv fn host_functions(v: std.json.Value) -> HostFunctions fails { SessionIssue } {

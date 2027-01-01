@@ -1,7 +1,7 @@
 import { captureAction, encodeAction } from './commands.mts';
 import type { ChangeSet, EngineOptions } from './engine-options.mjs';
 import type { Engine } from './engine.mjs';
-import { createExpressionTools } from './expressions.mts';
+import { parseExpression } from './expressions.mts';
 import { immutable } from './immutable.mts';
 import type { Lifecycle, LifecycleQueries } from './lifecycle.mjs';
 import type { Runtime, Updates } from './protocol.mjs';
@@ -23,7 +23,7 @@ export function createInternalHost(
   const schema = () => (engine.isCompiled() ? request(engine.session, { schema: null }).schema : {});
   return {
     adapters: lifecycle.adapters,
-    parseExpression: (source) => new (createExpressionTools(runtime).Parser)().parse(source),
+    parseExpression: (source) => parseExpression(runtime, source),
     evaluateFieldExpression: (path, node, _dependencies, value) =>
       request(engine.readSession, {
         fieldExpression: { path, source: expressionSource(node), ...(value !== undefined && { value }) },

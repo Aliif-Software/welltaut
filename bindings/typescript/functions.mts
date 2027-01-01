@@ -92,11 +92,13 @@ function normalize(output: ReturnType<FunctionCallback>): FunctionAnswer {
   let value: unknown = output;
   if (typeof output === 'object' && output !== null && !Array.isArray(output) && 'ok' in output) {
     if (output.ok === false) {
-      const { code, message, patternProblem, dependencyPath } = output.error;
+      const { code, message, patternProblem, dependencyPath, path, dependencyChain } = output.error;
       return {
         error: {
           code,
           message,
+          ...(path !== undefined && { path }),
+          ...(dependencyChain !== undefined && { dependencyChain }),
           ...(dependencyPath !== undefined && { dependencyPath }),
           ...(patternProblem !== undefined && { patternProblem }),
         },
@@ -248,7 +250,7 @@ export class FunctionHost implements Session {
             arity: { kind: 'variadic', min: 0 },
             evaluate: () => ({
               ok: false,
-              error: { code: 'EVAL_UNKNOWN_FUNCTION', message: 'Unknown function: ' + name },
+              error: { code: 'EVAL_UNKNOWN_FUNCTION', message: 'Unknown function: ' + name, dependencyPath: name },
             }),
           });
         continue;
@@ -302,16 +304,17 @@ export class FunctionHost implements Session {
     // directly to Blood. Avoid inspecting every command variant.
     if (!this.#extensions.size && !this.dateForEvaluation) return this.#base.execute(command);
     if ('withFunctions' in command || !evaluates(command)) return this.#base.execute(command);
-    const today = 'compile' in command ? undefined : this.dateForEvaluation?.();
-    if (!this.#extensions.size && today === undefined) return this.#base.execute(command);
+    // Resolve TODAY only when the evaluator actually reaches the call.
+    const calendar = this.dateForEvaluation && !this.#extensions.has('TODAY') ? this.dateForEvaluation : undefined;
     // A targeted staged read can inspect settled inputs. It must never
     // start another callback loop or replay the pending command.
     if (this.#calling && !('stage' in command && 'read' in command.stage))
       throw new WtProtocolError('WT_INVALID_COMMAND', '', 'Cannot evaluate recursively from a host function');
     const functions = Object.fromEntries([...this.#extensions].map(([name, entry]) => [name, describeFunction(entry)]));
+    if (calendar) functions.TODAY = { kind: 'exact', count: 0 };
     const answers: Record<string, FunctionAnswer[]> = Object.create(null);
     const request: FunctionCommand = {
-      withFunctions: { command, functions, answers, ...(today !== undefined && { today }) },
+      withFunctions: { command, functions, answers },
     };
     for (;;) {
       const reply = this.#base.execute(request);
@@ -323,6 +326,15 @@ export class FunctionHost implements Session {
       this.#calling = true;
       try {
         for (const { name, scope, args, lazy } of reply.calls) {
+          if (calendar && name === 'TODAY') {
+            const day = calendar();
+            (answers[scope] ??= []).push(
+              day === null
+                ? { error: { code: 'EVAL_INVALID_ARGUMENT', message: 'Invalid clock value' } }
+                : { value: day },
+            );
+            continue;
+          }
           const definition = this.#extensions.get(name);
           if (!definition?.evaluate) throw new WtProtocolError('WT_INVALID_COMMAND', name);
           const entries = (answers[scope] ??= []);

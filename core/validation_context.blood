@@ -5,6 +5,7 @@ namespace welltaut
 priv struct ValidationContext {
     today: Option<str> = .None
     validators: Map<str, std.json.Value> = Map.new()
+    cached: Map<str, ValidationResult> = Map.new()
     supplemental: Map<str, ValidationResult> = Map.new()
     pending: Set<str> = Set.new()
     opaque: bool = false
@@ -20,15 +21,16 @@ priv fn validation_context(request: std.json.Value) -> ValidationContext fails {
         let value = values.get(i)
         if name == "today" {
             context.today = .Some(calendar_day(value)?)
-        } else if name == "supplemental" {
+        } else if name == "supplemental" || name == "cached" {
             let .List { items } = value else { fail bad_request(name) }
             for j in 0..items.len() {
                 let item = items.get(j)
                 let path = scope_text(item, "path")?
-                let result = context.supplemental.lookup(path) ?? ValidationResult { path: path.clone() }
+                let result = if name == "cached" { ValidationResult { path: path.clone() } } else { context.supplemental.lookup(path) ?? ValidationResult { path: path.clone() } }
                 append_messages(mut result.errors, item, "errors")?
                 append_messages(mut result.warnings, item, "warnings")?
-                context.supplemental.insert(move path, move result)
+                if name == "cached" { context.cached.insert(move path, move result) }
+                else { context.supplemental.insert(move path, move result) }
             }
         } else if name == "pending" {
             for path in json_strings(value, name)? { let _ = context.pending.insert(path.clone()) }

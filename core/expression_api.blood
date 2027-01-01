@@ -33,13 +33,13 @@ priv fn syntax_node(node: Node) -> std.json.Value {
             record.push("value", std.json.Value.Null)
             "Literal"
         },
-        Node.Identifier { name } | Node.Bound { path: name, .. } | Node.MissingPosition { alias: name } => {
+        Node.Identifier { name } | Node.Bound { name, .. } | Node.MissingPosition { alias: name } => {
             record.push("name", string_value(name))
             "Identifier"
         },
-        Node.RowIndex { value, .. } | Node.Position { value, .. } => {
-            record.push("raw", string_value("$value"))
-            "Number"
+        Node.RowIndex { alias, .. } | Node.Position { alias, .. } => {
+            record.push("name", string_value(alias))
+            "Identifier"
         },
         Node.Unary { op, argument } => {
             record.push("operator", string_value(op))
@@ -215,7 +215,7 @@ priv fn evaluate_field_request(live: LiveSession, request: std.json.Value) -> st
     let names = collect_symbols(s.layout)?
     let inputs = bind_expression(path, mut expr, names.names, s.layout, true)?
     let exact = !(field.precision is NumericMode.Standard) &&
-        (s.exact.contains(path) || calls_decimal(expr) || !precision_paths(s, inputs).is_empty())
+        (s.exact.contains(path) || (!s.host.definitions.contains("DECIMAL") && calls_decimal(expr)) || !precision_paths(s, inputs).is_empty())
     let runtime = Runtime { decimal: exact, today: evaluation_day(s), policy: s.layout.decimal }
     if request.get_view("value") is .Some(raw) {
         let value = decode_input(raw, path)?

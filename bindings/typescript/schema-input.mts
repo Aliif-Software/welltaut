@@ -1,7 +1,7 @@
 import { plainRecord } from './delivery.mts';
 import { WtProtocolError } from './errors.mts';
 import { cloneData } from './immutable.mts';
-import type { Schema, SchemaLintIssue } from './protocol.mjs';
+import type { Schema } from './protocol.mjs';
 import { isInput } from './value-input.mts';
 
 // Only declaration properties cross the portable schema boundary. UI annotations
@@ -25,7 +25,12 @@ export function usesCalendar(schema: Schema): boolean {
   for (const field of Object.values(schema)) {
     const rule = field?.rule;
     const visibility = field?.visibility?.rule;
-    if (readsToday(rule) || readsToday(visibility)) return true;
+    if (
+      readsToday(rule) ||
+      readsToday(visibility) ||
+      (Array.isArray(field?.validations) && field.validations.some((v) => readsToday(v?.rule)))
+    )
+      return true;
     if (field?.collection?.itemSchema && usesCalendar(field.collection.itemSchema)) return true;
   }
   return false;
@@ -41,7 +46,7 @@ export interface PreparedSchema {
 export function prepareSchema(
   schema: Schema,
   reserve?: (fields: number, rules: number) => void,
-  issues?: SchemaLintIssue[],
+  lintField?: (field: Record<string, unknown>, path: string) => void,
 ): PreparedSchema {
   if (!plainRecord(schema)) throw new WtProtocolError('COMPILE_INVALID_METADATA');
   const active = new Set<Schema>();
@@ -59,28 +64,20 @@ export function prepareSchema(
     for (let i = 0; i < entries.length; i++) {
       const [name, field] = entries[i]!;
       if (!plainRecord(field)) {
-        if (issues) {
+        if (lintField) {
           fields[name] = field;
           continue;
         }
         throw new WtProtocolError('COMPILE_INVALID_METADATA', name);
       }
       const normalized = definedProperties(field);
-      if (issues && normalized.rule !== undefined && typeof normalized.rule !== 'string') normalized.rule = '';
-      if (normalized.value !== undefined && !isInput(normalized.value)) {
+      if (lintField) lintField(normalized, prefix + name);
+      else if (normalized.value !== undefined && !isInput(normalized.value)) {
         const path = prefix + name;
-        if (!issues)
-          throw new WtProtocolError('COMPILE_INVALID_METADATA', path, 'Invalid default value', {
-            path,
-            reason: 'INVALID_DEFAULT_VALUE',
-          });
-        issues.push({
-          code: 'INVALID_DEFAULT_VALUE',
-          severity: 'error',
+        throw new WtProtocolError('COMPILE_INVALID_METADATA', path, 'Invalid default value', {
           path,
-          message: 'Invalid default value at "' + path + '"',
+          reason: 'INVALID_DEFAULT_VALUE',
         });
-        delete normalized.value;
       }
       if (Array.isArray(normalized.value)) normalized.value = cloneData(normalized.value);
       const collection = normalized.collection as { itemSchema?: Schema } | undefined;
@@ -95,6 +92,8 @@ export function prepareSchema(
         if (!calendar && readsToday(normalized.rule)) calendar = true;
       }
       const visibility = normalized.visibility as { rule?: unknown } | undefined;
+      if (!calendar && Array.isArray(normalized.validations) && normalized.validations.some((v) => readsToday(v?.rule)))
+        calendar = true;
       if (!calendar && readsToday(visibility?.rule)) calendar = true;
       fields[name] = normalized;
     }

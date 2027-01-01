@@ -11,6 +11,7 @@ import type { Validators } from './validators.mts';
 export class ValidationRules<Slice> {
   readonly syncResultCache = new Map<string, ValidationResult>();
   readonly fieldSliceCache = new Map<string, Slice>();
+  #paths?: string[];
   readonly impureValidationPaths = new Set<string>();
   readonly #engine: Engine;
   readonly #validators: Validators;
@@ -25,9 +26,16 @@ export class ValidationRules<Slice> {
     const registry = this.#engine.getFunctionRegistry();
     this.impureValidationPaths.clear();
     const { functions } = request(this.#engine.readSession, { validationFunctions: null });
+    this.#paths = undefined;
     for (const [path, names] of Object.entries(functions)) {
       if (names.some((name) => registry.get(name)?.pure === false)) this.impureValidationPaths.add(path);
     }
+  }
+
+  // Only validateAll needs every predicate. Never cache staged declarations.
+  paths() {
+    const read = () => request(this.#engine.readSession, { validationPaths: null }).paths;
+    return this.#engine.isInTransaction() ? read() : (this.#paths ??= read());
   }
 
   computeSyncValidation(path: string) {
@@ -37,7 +45,7 @@ export class ValidationRules<Slice> {
   }
 
   read(path: string) {
-    if (this.#engine.isInTransaction()) return this.computeSyncValidation(path);
+    if (this.#engine.isInTransaction() || this.#engine.inPreview()) return this.computeSyncValidation(path);
     const entry = this.syncResultCache.get(path);
     if (entry && !this.impureValidationPaths.has(path) && !this.#validators.impure.has(path)) return entry;
     const result = this.computeSyncValidation(path);
@@ -47,7 +55,13 @@ export class ValidationRules<Slice> {
   }
 
   refresh(change: Updates | null) {
-    if (!change || change.metadataChangedPaths?.length || change.membershipChangedPaths?.length) this.#index();
+    if (!change || change.metadataChangedPaths?.length || change.replacedFields?.length) this.#index();
+    else if (change.removedFields?.length) {
+      // Pure removals cannot introduce callbacks. Drop retired checks without
+      // reading function names from every surviving collection.
+      this.#paths = undefined;
+      for (const path of change.removedFields) this.impureValidationPaths.delete(path);
+    }
     if (!change) {
       this.syncResultCache.clear();
       this.fieldSliceCache.clear();

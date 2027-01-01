@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Blood SDK callbacks preserve row bindings, wildcard values and decimal
+  precision. Only evaluated `TODAY()` calls request a date.
+- Command transactions roll back when an injected blackboard rejects a write.
+  Tracing a snapshot import preserves computed values and callback counts.
+- Validation reuses pure results and runs impure rules once per field in
+  `validateAll()`. The schema linter reports multiple missing dependencies
+  and independent cycles in one pass.
+
 - Cancels pending async validation on engine teardown without sending commands to the closed session.
 - Reuses scalar edit buffers and frozen built-in definitions while keeping custom registrations local to each registry.
 - Reduces lint work for plain inputs and independent rules in nested collection templates.

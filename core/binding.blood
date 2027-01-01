@@ -37,7 +37,7 @@ priv fn undefined_reference(path: str) -> SessionIssue {
 
 priv fn row_index(scope: RowScope, level: u64, name: str) -> Node fails { SessionIssue } {
     if level >= scope.indices.len() { fail undefined_reference(name) }
-    Node.RowIndex { value: scope.indices[scope.indices.len() - level - 1], item_alias: name == "$$item.index" }
+    Node.RowIndex { alias: name.clone(), value: scope.indices[scope.indices.len() - level - 1], item_alias: name == "$$item.index" }
 }
 
 priv fn parent_reference(owner: str, scope: RowScope, name: str) -> Node fails { SessionIssue } {
@@ -136,7 +136,7 @@ priv fn position_binding(owner: str, scope: RowScope, name: str, fields: Set<str
         let alias = if level == 0 { name.clone() } else { name[..name.len() - 9].clone() }
         return .Some(Node.MissingPosition { alias: move alias })
     }
-    .Some(Node.Position { row: parent.clone(), value: rank })
+    .Some(Node.Position { alias: name.clone(), row: parent.clone(), value: rank })
 }
 
 priv fn bind_rule(owner: str, mut rule: Expression, fields: Set<str>, layout: Layout) -> Vec<str> fails { SessionIssue } {
@@ -149,7 +149,7 @@ priv fn bind_rule_declared(owner: str, mut rule: Expression, declared: Map<str, 
     }
     let names = Set.new<str>()
     for name in declared.keys_view() { let _ = names.insert(name.clone()) }
-    bind_references(owner, mut rule, names, layout, false)?
+    bind_references(owner, mut rule, names, layout, false, declared)?
 }
 
 priv fn bind_simple_root(mut rule: Expression, fields: Set<str>, declared: Map<str, Declaration>, has_names: bool) -> Option<Vec<str>> {
@@ -183,10 +183,15 @@ priv fn bind_expression(owner: str, mut rule: Expression, fields: Set<str>, layo
     if !validation && !layout.positions && !owner.contains("[") {
         if bind_simple_root(mut rule, fields, Map.new(), true) is .Some(deps) { return deps }
     }
-    bind_references(owner, mut rule, fields, layout, validation)?
+    bind_references(owner, mut rule, fields, layout, validation, layout.fields)?
 }
 
-priv fn bind_references(owner: str, mut rule: Expression, fields: Set<str>, layout: Layout, validation: bool) -> Vec<str> fails { SessionIssue } {
+priv fn bind_references(owner: str, mut rule: Expression, fields: Set<str>, layout: Layout, validation: bool, declared: Map<str, Declaration>) -> Vec<str> fails { SessionIssue } {
+    let missing = Set.new<str>()
+    collect_references(owner, mut rule, fields, layout, validation, declared, false, mut missing)?
+}
+
+priv fn collect_references(owner: str, mut rule: Expression, fields: Set<str>, layout: Layout, validation: bool, declared: Map<str, Declaration>, lint: bool, mut missing: Set<str>) -> Vec<str> fails { SessionIssue } {
     let scope = row_scope(owner)
     let named = validation && rule.nodes[rule.root] is Node.Identifier { .. }
     let dependencies = Vec.new<str>()
@@ -210,13 +215,25 @@ priv fn bind_references(owner: str, mut rule: Expression, fields: Set<str>, layo
             Node.Identifier { name: owner.clone() }
         } else { relative_reference(owner, scope, name, fields)? }
         if node is Node.Identifier { name: path } {
-            if !named && !layout.unresolved && !resolves(fields, path) { fail undefined_reference(path) }
+            if root != id && !layout.unresolved {
+                if declared.get_view(path) is .Some(field) {
+                    if field.group { fail undefined_reference(path) }
+                }
+            }
+            if !named && !layout.unresolved && !resolves(fields, path) {
+                if !lint { fail undefined_reference(path) }
+                let _ = missing.insert(path.clone())
+                continue
+            }
             if layout.unresolved && !resolves(fields, path) && !path.contains("[*]") {
                 // A late declaration can bind an implicit row sibling or
                 // fall back to a root name. Watch the owner until it binds.
                 let pending = if path == name && !scope.ends.is_empty() && !name.contains("[") && !name.starts_with("$$") {
                     "${owner[..scope.ends[scope.ends.len() - 1]]}.${name}"
                 } else { path.clone() }
+                if root != id {
+                    if reference_path(rule, root) is .Some(full) { dependencies.push(full.clone()) }
+                }
                 dependencies.push(pending.clone())
                 for i in 0..pending.len() {
                     if pending.byte(i) == '[' {
@@ -226,6 +243,15 @@ priv fn bind_references(owner: str, mut rule: Expression, fields: Set<str>, layo
                 }
                 if rule.nodes[id] is Node.Member { base, .. } {
                     if reference_path(rule, base) is .Some(parent) {
+                        if rule.nodes[base] is Node.Index { base: array, .. } {
+                            if reference_path(rule, array) is .Some(input) {
+                                if fields.contains(input) {
+                                    dependencies.push(input.clone())
+                                    rule.nodes[array] = Node.Bound { path: input.clone(), name: input.clone() }
+                                    continue
+                                }
+                            }
+                        }
                         if fields.contains(parent) {
                             dependencies.push(parent.clone())
                             rule.nodes[base] = Node.Bound { path: parent.clone(), name: parent.clone() }
@@ -241,6 +267,16 @@ priv fn bind_references(owner: str, mut rule: Expression, fields: Set<str>, layo
                 dependencies.push("${path}${full[name.len()..]}")
             }
             dependencies.push(path.clone())
+            // A direct collection slot can disappear and be reused. Nested
+            // references are rebound by the row compiler. Adding their outer
+            // ancestors would invalidate them on unrelated sibling edits.
+            if name == path && path.contains("[") && !path.contains("[*]") {
+                let rows = row_scope(path)
+                if rows.starts.len() == 1 {
+                    let parent = path[..rows.starts[0]]
+                    if layout.rows.roots.contains(parent) { dependencies.push(parent.clone()) }
+                }
+            }
             rule.nodes[id] = Node.Bound { path: path.clone(), name: move name }
         } else { rule.nodes[id] = move node }
     }

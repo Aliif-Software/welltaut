@@ -62,6 +62,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Blood SDK callbacks preserve row bindings, wildcard values and decimal
+  precision. Only evaluated `TODAY()` calls request a date.
+- Command transactions roll back when an injected blackboard rejects a write.
+  Tracing a snapshot import preserves computed values and callback counts.
+- Validation reuses pure results and runs impure rules once per field in
+  `validateAll()`. The schema linter reports multiple missing dependencies
+  and independent cycles in one pass.
+
 - Blood keeps host function reads consistent with staged edits and resolves
   functions introduced by metadata patches. Async validation now cancels
   pending work without sending commands to a closed session.

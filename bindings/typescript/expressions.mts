@@ -107,7 +107,8 @@ function inputs(scope: EvaluationScope) {
       errors[path] = cell.error;
       continue;
     }
-    if (cell.decimal) decimals[path] = cell.decimal;
+    // A scalar decimal mask decodes exact text. A JS number is already materialized.
+    if (cell.decimal && !(cell.decimal === true && typeof cell.value === 'number')) decimals[path] = cell.decimal;
     const { value } = cell;
     if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
       for (const [name, member] of Object.entries(value)) add(path + '.' + name, member as Input);
@@ -169,7 +170,7 @@ function evaluate(
   try {
     host.resolve(functions, registry);
 
-    const precision = precisionTable(precisionContext, input.dependencies);
+    const precision = node.type === 'Identifier' ? undefined : precisionTable(precisionContext, input.dependencies);
     const reply = host.execute({
       evaluate: { ...request, ...inputs(scope), ...(precision && { precision }), ...(decimal && { decimal }) },
     });
@@ -194,18 +195,20 @@ export function invokeLazy(
   for (const [path, error] of Object.entries(args.errors)) scope[path] = { kind: 'error', error };
   const nodes = restoreSyntax(args.nodes);
   const evaluateIn = (node: ASTNode, context: EvaluationScope) =>
-    evaluate(runtime, registry, node, context, clock, decimal, precision);
+    evaluate(runtime, registry, node, context, clock, args.decimal ? (decimal ?? {}) : undefined, precision);
   return fn(
     args.roots.map((id) => nodes[id]!),
     { scope, runtime: clock, evaluateIn, evaluate: (node) => evaluateIn(node, scope) },
   );
 }
 
+const defaultDepth = 100;
+
 export function createExpressionTools(runtime: Host) {
   class Parser {
     readonly #options: ParserOptions;
     constructor(options: ParserOptions = {}) {
-      const depth = options.maxDepth ?? 100;
+      const depth = options.maxDepth ?? defaultDepth;
       if (!Number.isInteger(depth) || depth < 1) throw new WtProtocolError('COMPILE_INVALID_METADATA', 'maxDepth');
       this.#options = cloneData(options);
       // Cap actual recursion at the portable stack limit.
@@ -239,6 +242,17 @@ export function createExpressionTools(runtime: Host) {
       return evaluate(runtime, this.#registry, node, scope, this.#clock, this.#decimal, this.#precision);
     }
   }
+  return {
+    Parser,
+    Evaluator,
+    FunctionRegistry: createRegistryClass(runtime),
+    extractCalledFunctions: (node: ASTNode) => prepare(runtime, node).functions.slice(),
+    extractDependencies: (node: ASTNode) => prepare(runtime, node).dependencies.slice(),
+  };
+}
+
+// Engine-only consumers need the registry but not the standalone API classes.
+export function createRegistryClass(runtime: Host) {
   // Only the frozen builtins are shared. Each registry owns its mutable map.
   let defaults: Map<string, Definition> | undefined;
   class FunctionRegistry {
@@ -296,13 +310,14 @@ export function createExpressionTools(runtime: Host) {
                 };
               return context.evaluate(args[test.value ? 1 : 2]!);
             }
-            return evaluate(
-              runtime,
-              undefined,
-              { type: 'CallExpression', callee: name, args: [...args] },
-              context.scope,
-              context.runtime,
-            );
+            if (name === 'COALESCE') {
+              for (const node of args) {
+                const result = context.evaluate(node);
+                if (!result.ok || result.value !== null) return result;
+              }
+              return { ok: true, value: null };
+            }
+            return context.evaluate({ type: 'CallExpression', callee: name, args: [...args] });
           };
           Object.defineProperty(fn, builtin, { value: name });
           registry.register({ ...definition, evaluate: fn });
@@ -338,11 +353,9 @@ export function createExpressionTools(runtime: Host) {
       return registry;
     }
   }
-  return {
-    Parser,
-    Evaluator,
-    FunctionRegistry,
-    extractCalledFunctions: (node: ASTNode) => prepare(runtime, node).functions.slice(),
-    extractDependencies: (node: ASTNode) => prepare(runtime, node).dependencies.slice(),
-  };
+  return FunctionRegistry;
+}
+
+export function parseExpression(runtime: Host, source: string) {
+  return parse(runtime, { source, syntax: { maxDepth: defaultDepth } });
 }

@@ -81,12 +81,14 @@ export class WtValidation {
     });
     const updates = engine.observeUpdates((commit) => this.#committed(commit));
     const rollback = engine.observeRollback(() => this.#validators.invalidate());
+    const teardown = engine[internalHost].attachLifecycleObserver({ onDestroy: () => this.destroy() });
     const dispose = engine.session.onRevision((revision) => {
       if (revision === null) this.destroy();
     });
     this.#detach = () => {
       updates();
       rollback();
+      teardown();
       dispose();
     };
   }
@@ -243,6 +245,15 @@ export class WtValidation {
   #context(query: ValidationQuery): ValidationContext {
     const selection = selectedFields(this.engine.readSession, query);
     const context = this.#validators.context(undefined, undefined, selection);
+    if (!this.engine.isInTransaction() && !this.engine.inPreview()) {
+      const cached: ValidationResult[] = [];
+      for (const path of selection ?? this.rules.syncResultCache.keys()) {
+        if (this.rules.impureValidationPaths.has(path) || this.#validators.impure.has(path)) continue;
+        const result = this.rules.syncResultCache.get(path);
+        if (result) cached.push(result);
+      }
+      if (cached.length) context.cached = cached;
+    }
     const extra: ValidationResult[] = [];
     const paths = selection && selection.size < this.#drafts.size ? selection : this.#drafts.keys();
     for (const path of paths) {
@@ -327,18 +338,30 @@ export class WtValidation {
     this.#assertReadable(true);
     checkQuery(selection);
     const query = selection ?? null;
-    if (this.#disposed || !this.engine.isCompiled())
+    if (this.#disposed || !this.engine.isCompiled()) {
+      const selected = Array.isArray(selection) ? new Set<string>(selection) : undefined;
+      const results = this.#disposed
+        ? []
+        : (this.#source?.getResolvedResults() ?? []).filter((r) => !selected || selected.has(r.path));
+      const pendingPaths = this.#disposed
+        ? []
+        : (this.#source?.getPendingPaths?.() ?? []).filter((path) => !selected || selected.has(path));
+      if (selected && !this.#disposed) {
+        const present = new Set(results.map((result) => result.path));
+        for (const path of selected)
+          if (!present.has(path)) results.push({ path, valid: true, errors: [], warnings: [] });
+      }
+      const invalid = results.filter((r) => !r.valid);
       return immutable({
-        valid: true,
+        valid: invalid.length === 0,
         ready: false,
-        results: Array.isArray(selection)
-          ? [...new Set<string>(selection)].map((path) => ({ path, valid: true, errors: [], warnings: [] }))
-          : [],
-        issues: [],
-        pendingPaths: [],
+        results,
+        issues: invalid.map((r) => ({ path: r.path, kind: 'invalid' as const, messages: r.errors })),
+        pendingPaths,
         evaluationErrors: {},
-        errorsByPath: {},
+        errorsByPath: Object.fromEntries(invalid.map((r) => [r.path, r.errors.map((m) => m.message)])),
       });
+    }
     const context = this.#context(query);
     const session = this.engine.inPreview() ? this.engine.session : this.engine.readSession;
     return immutable(request(session, { validationView: { query, context } }).status);
@@ -377,7 +400,7 @@ export class WtValidation {
   }
   private readFieldSlice(path: string) {
     const status = this.getValidationStatus([path]);
-    let validation = status.results[0];
+    let validation = this.engine.isCompiled() ? status.results[0] : undefined;
     const active = this.engine.isCompiled() && !this.#disposed;
     const response = active ? this.engine.session.execute({ read: [path] }) : undefined;
     const visible = !active || this.engine.isFieldVisible(path);
@@ -400,7 +423,8 @@ export class WtValidation {
     };
   }
   validateField(path: string) {
-    this.#assertReadable();
+    this.#assertReadable(true);
+    if (this.#disposed || !this.engine.isCompiled()) return immutable({ path, valid: true, errors: [], warnings: [] });
     return this.rules.read(path);
   }
   validateFieldValue(path: string, value: Input) {
@@ -413,7 +437,8 @@ export class WtValidation {
   }
   validateAll() {
     this.#assertReadable();
-    return immutable(this.getValidationResults().map((result) => this.validateField(result.path)));
+    if (this.#disposed || !this.engine.isCompiled()) return immutable([]);
+    return immutable(this.rules.paths().map((path) => this.validateField(path)));
   }
   validatePaths(paths: readonly string[]) {
     this.#assertReadable();

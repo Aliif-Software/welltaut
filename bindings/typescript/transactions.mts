@@ -30,6 +30,7 @@ interface TransactionContext {
   events: EngineEvents;
   limits: Limits;
   rows: RowListings;
+  stageBoard?: (fields: Updates) => () => void;
   watchCalendar: () => void;
   resolvePatch: (action: Extract<Action, { type: 'PATCH_METADATA' }>) => void;
   callbacks: () => boolean;
@@ -44,6 +45,8 @@ export class Transactions {
   readonly #rows: RowListings;
   readonly #resolvePatch: TransactionContext['resolvePatch'];
   readonly #callbacks: TransactionContext['callbacks'];
+  readonly #stageBoard: TransactionContext['stageBoard'];
+  #publishingBoard = false;
   readonly #watchCalendar: () => void;
   readonly #publish: TransactionContext['publish'];
   positionBindings = false;
@@ -59,6 +62,7 @@ export class Transactions {
     this.#events = context.events;
     this.#limits = context.limits;
     this.#rows = context.rows;
+    this.#stageBoard = context.stageBoard;
     this.#watchCalendar = context.watchCalendar;
     this.#callbacks = context.callbacks;
     this.#resolvePatch = context.resolvePatch;
@@ -98,6 +102,7 @@ export class Transactions {
     return paths;
   }
   assertWritable() {
+    if (this.#publishingBoard) throw new WtProtocolError('REENTRANT_TRANSACTION');
     if (this.#projecting)
       throw new WtProtocolError('WT_INVALID_COMMAND', '', 'A preview is read-only.', { reason: 'previewMutation' });
   }
@@ -109,7 +114,7 @@ export class Transactions {
   importDocument(input: StructuredImport, writtenPaths: string[]): ChangeSet {
     this.assertWritable();
     if (this.#events.emitting) throw new WtProtocolError('REENTRANT_TRANSACTION');
-    if (!this.#frame && !this.#events.plugins.derives && !this.#events.trace)
+    if (!this.#frame && !this.#stageBoard && !this.#events.plugins.derives && !this.#events.trace)
       return this.#publish(this.#events.start(), {
         ...request(this.#owner.session, { structuredImport: input }),
         writtenPaths,
@@ -140,7 +145,7 @@ export class Transactions {
     if (this.#events.emitting) throw new WtProtocolError('REENTRANT_TRANSACTION');
     this.#owner.assertCompiled();
     state = snapshotData(state);
-    if (this.#frame || this.#events.plugins.derives || this.#events.trace) {
+    if (this.#frame || this.#events.plugins.derives || this.#stageBoard || this.#events.trace) {
       return this.batch((send) => {
         if (this.#events.plugins.derives) {
           const { removals } = request(this.#owner.session, { stage: { planImport: { state, options } } });
@@ -152,6 +157,7 @@ export class Transactions {
         this.#frame!.imported = true;
         this.#frame!.rows.clear();
         this.#frame!.rowIndex?.clear();
+        if (!this.#events.plugins.derives) return;
         const schema = this.#owner.getSchema();
         const input = (path: string) => {
           const field = Object.hasOwn(schema, path) ? schema[path] : undefined;
@@ -280,23 +286,16 @@ export class Transactions {
     }
     // Other imperative dispatches have their own savepoint so a caught
     // rejection does not poison the outer callback's dispatcher.
-    if (this.#deriving && frame) {
-      if (++frame.derived > this.#limits.maxDerivedCommands)
-        throw new WtProtocolError('WT_MAX_DERIVED_COMMANDS_EXCEEDED');
-      if (this.#dispatchDepth >= this.#limits.maxDerivationPasses)
-        throw new WtProtocolError('MAX_DERIVATION_PASSES_EXCEEDED');
-      this.#dispatchDepth++;
-      this.#deriving = false;
-      try {
-        return this.batch((send) => send(command));
-      } finally {
-        this.#dispatchDepth--;
-        this.#deriving = true;
-      }
-    }
+    if (this.#deriving && frame) return this.#nestedCommands(frame, [command]);
     if (frame) return this.batch((send) => send(command));
     const moving = this.#events.lifecycle.recordMoves && plainRecord(command) && command.type === 'MOVE_ITEM';
-    if (this.#callbacks() || this.#events.plugins.derives || this.#events.trace || (moving && this.positionBindings))
+    if (
+      this.#stageBoard ||
+      this.#callbacks() ||
+      this.#events.plugins.derives ||
+      this.#events.trace ||
+      (moving && this.positionBindings)
+    )
       return this.batch((send) => send(command));
 
     // A single captured action is also its wire command unless a metadata
@@ -308,16 +307,35 @@ export class Transactions {
     this.#trackDate(action);
     return this.#commit(identity, actions, mutation === action ? actions : [mutation], moving);
   }
+  #nestedCommands(frame: Frame, commands: readonly Action[]): ChangeSet {
+    if (commands.length > this.#limits.maxDerivedCommands - frame.derived)
+      throw new WtProtocolError('WT_MAX_DERIVED_COMMANDS_EXCEEDED');
+    if (this.#dispatchDepth >= this.#limits.maxDerivationPasses)
+      throw new WtProtocolError('MAX_DERIVATION_PASSES_EXCEEDED');
+    frame.derived += commands.length;
+    this.#dispatchDepth++;
+    this.#deriving = false;
+    try {
+      return this.batch((send) => {
+        for (const command of commands) send(command);
+      });
+    } finally {
+      this.#dispatchDepth--;
+      this.#deriving = true;
+    }
+  }
   execute(commands: readonly Action[]): ChangeSet {
     this.assertWritable();
     if (!Array.isArray(commands)) throw new WtProtocolError('WT_INVALID_COMMAND');
     this.#owner.assertCompiled();
-    if (this.#events.emitting || this.#deriving) throw new WtProtocolError('REENTRANT_TRANSACTION');
+    if (this.#events.emitting) throw new WtProtocolError('REENTRANT_TRANSACTION');
+    if (this.#deriving && this.#frame) return this.#nestedCommands(this.#frame, commands);
     const captureMoves =
       this.#events.lifecycle.recordMoves && commands.some((cmd) => plainRecord(cmd) && cmd.type === 'MOVE_ITEM');
     const singleMove = captureMoves && commands.length === 1 && !this.positionBindings;
     if (
       this.#frame ||
+      this.#stageBoard ||
       this.#callbacks() ||
       this.#events.plugins.derives ||
       this.#events.trace ||
@@ -440,16 +458,22 @@ export class Transactions {
 
   #finish(frame: Frame): Updates {
     const session = this.#owner.session;
-    if (!frame.moves.length) return writeRequest(session, { stage: { finish: null } });
+    if (!this.#stageBoard && !frame.moves.length) return writeRequest(session, { stage: { finish: null } });
     // Move history needs the old revision while the candidate is available.
     const prepared = request(session, { stage: { seal: null } });
     this.#recordMoves(frame, prepared);
-    return {
-      ...request(session, { stage: { commit: null } }),
-      evaluatedPaths: prepared.evaluatedPaths,
-      traceVisibilityErrors: prepared.traceVisibilityErrors,
-      skippedNoOpCount: prepared.skippedNoOpCount,
-    };
+    let undo: (() => void) | undefined;
+    this.#publishingBoard = true;
+    try {
+      undo = this.#stageBoard?.(prepared);
+      request(session, { stage: { publish: null } });
+    } catch (error) {
+      undo?.();
+      throw error;
+    } finally {
+      this.#publishingBoard = false;
+    }
+    return prepared;
   }
 
   #createFrame(preview = false) {

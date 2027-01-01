@@ -185,3 +185,21 @@ describe.each(sizes)('position-dependent work at %i rows', (n) => {
     }
   }, 30000);
 });
+
+it('does not reload sibling predicate functions on removal', () => {
+  const engine = new WtEngine();
+  const validation = new WtValidation(engine);
+  try {
+    const itemSchema = { p: { value: 1, validations: [{ rule: 'ABS(p) > 0', message: 'Nonzero' }] } };
+    engine.compile({ items: { collection: { itemSchema } }, sibling: { collection: { itemSchema } } });
+    engine.appendItem('items');
+    engine.appendItem('sibling');
+    expect(validation.validateAll()).toHaveLength(2);
+    const { counts } = observeTraffic(engine, () => engine.removeItem('items', 0));
+    expect(counts.siblingReads).toBe(0);
+    expect(validation.validateAll().map(({ path }) => path)).toEqual(['sibling[0].p']);
+  } finally {
+    validation.destroy();
+    engine.destroy();
+  }
+});

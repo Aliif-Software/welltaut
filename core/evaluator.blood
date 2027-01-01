@@ -172,7 +172,7 @@ priv fn evaluate_call(expr: Expression, cells: Map<str, Cell>, omitted: Set<str>
             return lazy_call(mut frame, expr, cells, omitted, runtime, binding, name, args)?
         }
         let arguments = Vec.new<Value>()
-        for id in args { arguments.push(evaluate_node(expr, cells, omitted, runtime, mut frame, binding, id)?) }
+        for id in args { arguments.push(materialize(evaluate_node(expr, cells, omitted, runtime, mut frame, binding, id)?, runtime.policy)?) }
         if arity.matcher { return match_result(mut frame.patterns, arguments)? }
         return host_call(mut frame, name, arguments)?
     }

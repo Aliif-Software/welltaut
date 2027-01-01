@@ -100,6 +100,12 @@ priv fn exact_selection(query: std.json.Value) -> Vec<Selected> fails { SessionI
 
 // Validate the entire selection before asking the host to run any predicates.
 priv fn validation_paths(live: LiveSession, query: std.json.Value) -> str fails { SessionIssue } {
+    // An unscoped validateAll needs exactly the registered checks, including
+    // hidden fields. Scoped preview queries still select visible fields only.
+    if query is std.json.Value.Null {
+        let paths = live.engine.validation.checks.keys()
+        return check_reply(live.engine.layout.reply_limit, "{\"ok\":true,\"paths\":${std.json.encode(paths)}${live_status(live)}}")?
+    }
     let paths = Vec.new<str>()
     let entries = Vec.new<Selected>()
     if query is std.json.Value.List { .. } { entries = exact_selection(query)? }

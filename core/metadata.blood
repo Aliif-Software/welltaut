@@ -134,6 +134,12 @@ priv fn patch_metadata(mut draft: Draft, path: str, updates: Map<str, std.json.V
     restore_declaration_order(mut draft)
     materialize_patch(mut draft, path)?
     let field = draft.layout.fields.lookup(path) ?? Declaration {}
+    if decimal_input(draft.layout, field) && !updates.contains("value") && !updates.contains("precision") {
+        if field.initial is .Some(initial) {
+            let normalized = normalize_input(path, initial.clone(), true, draft.layout.decimal, "WT_INVALID_COMMAND")?
+            field.initial = .Some(input_from_cell(normalized, path)?)
+        }
+    }
     let calculated = field.rule.is_some()
     let removed = Set.new<str>()
     for name in unset {
@@ -146,7 +152,7 @@ priv fn patch_metadata(mut draft: Draft, path: str, updates: Map<str, std.json.V
     if (field.group || field.template.is_some()) && (field.rule.is_some() || field.initial.is_some()) { fail bad_request(path) }
     // An explicit rule patch requests evaluation, even if the text did
     // not change. An absent ancestor may have appeared since its last run.
-    if updates.contains("rule") { let _ = draft.recheck.insert(path.clone()) }
+    if updates.contains("rule") || updates.contains("value") { let _ = draft.recheck.insert(path.clone()) }
     field.runtime = true
     if field.rule.is_none() && !field.group && field.template.is_none() {
         let value = draft.inputs.lookup(path)

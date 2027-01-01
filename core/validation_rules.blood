@@ -40,7 +40,7 @@ priv fn compile_checks(mut s: Session, path: str, field: Declaration, names: Set
                 inspect_calls(mut s.host, expr, path)?
                 let inputs = bind_expression(path, mut expr, names, s.layout, true)?
                 for name in inputs { dependencies.push(name.clone()) }
-                let explicit_decimal = field.precision is NumericMode.Infer && calls_decimal(expr)
+                let explicit_decimal = field.precision is NumericMode.Infer && (!s.host.definitions.contains("DECIMAL") && calls_decimal(expr))
                 let rule = Predicate { expr: move expr, dependencies: move inputs, explicit_decimal }
                 checks.push(CompiledCheck.Test { rule: move rule })
             },
@@ -144,6 +144,11 @@ priv fn evaluate_checks(s: Session, path: str, candidate: Option<Value>, context
             let passed = try { test_check(s, path, checks[i], candidate, context, i)? } catch {
                 EvalIssue { code, message, pattern, invocation } => {
                     if invocation is .Some(call) { result.calls.push(call.clone()) }
+                    if code == "EVAL_CALLBACK_FAILED" {
+                        problem.message = "Validation rule \"${check.source}\" threw an unexpected error"
+                        result.errors.push(move problem)
+                        continue
+                    }
                     if !pattern.is_empty() {
                         problem.code = code.clone()
                         problem.message = message.clone()

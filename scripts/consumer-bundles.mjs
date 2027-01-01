@@ -86,8 +86,8 @@ export function verifyConsumerBundles(consumerDir, { blood = false } = {}) {
       });
       if (blood) {
         const source = result.outputFiles[0].text;
-        // Check the base64 signatures of the WASM and Zstandard headers.
-        const modules = source.split('AGFzbQEAAAA').length - 1;
+        // The scalar WASM uses hex and the pattern WASM uses base64.
+        const modules = source.match(/0061736d01000000|AGFzbQEAAAA/g)?.length ?? 0;
         const full = /KLUv\/[A-Za-z0-9+/]{32}/.test(source);
         const expectFull = wasm && !pattern && !external;
         const expectSmall = wasm && names !== 'lintSchema';
