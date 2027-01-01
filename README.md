@@ -208,11 +208,12 @@ engine.exportState().values.total; // '0.3'
   compare 4,000 price updates with and without a sum, and measure appends and
   state imports at 4,000 and 16,000 rows.
 - See the [TypeScript benchmark history](./docs/BENCHMARKS.md) and the
-  [Blood and TypeScript comparison](./docs/BLOOD-BENCHMARKS.md). In five earlier runs
-  on an Apple M3 Pro, Blood had lower medians in 61 of 61 Core cases and
-  11 of 12 JSON Schema cases. Editing a 10,000-row decimal invoice took
-  0.170 ms with Blood and 3.264 ms with TypeScript. Blood led on eight of
-  nine JSON Schema compilation cases. Both use the same string checker.
+  [Blood and TypeScript comparison](./docs/BLOOD-BENCHMARKS.md). On an Apple
+  M3 Pro, Blood had lower medians in all nine JSON Schema compilation cases
+  across 12 runs per build. Compiling 64 nested collections took 1.38 ms
+  with Blood and 1.78 ms with TypeScript. In an earlier five-run Core
+  comparison, a 10,000-row decimal invoice edit took 0.170 ms with Blood
+  and 3.264 ms with TypeScript.
   In Node, import through the first invoice took 6.316 ms
   with Blood and 11.129 ms with TypeScript. Median resident memory grew by
   5.797 MiB and 5.984 MiB respectively in nine fresh processes per engine.

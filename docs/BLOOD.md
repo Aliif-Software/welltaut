@@ -79,16 +79,16 @@ The behavior baseline is [v0.3.1](changelog/0.3.1.md) at `c704994`. It includes 
 
 ## Performance
 
-The [benchmark report](BLOOD-BENCHMARKS.md) compares both JavaScript packages on the same workloads. In the five-run comparison at `34a6c34`, Blood had lower medians in 61 of 61 Core measurements and 11 of 12 JSON Schema measurements. A 10,000-row decimal edit took 0.170 ms with Blood and 3.264 ms with TypeScript. Appending 16,000 rows with a shared sum took 90.293 ms and 109.127 ms respectively.
+The [benchmark report](BLOOD-BENCHMARKS.md) compares both JavaScript packages on the same workloads. In the January 1 comparison, Blood had lower median compilation times in all nine JSON Schema cases. At 64 nested collections, the median fell from 1.805 ms to 1.380 ms with the lint changes. TypeScript took 1.780 ms. At 256 source nodes the difference was smaller, with overlapping ranges.
 
-Blood led on eight of nine JSON Schema compilation cases. TypeScript led by 0.01 ms on 64 nested collections. The three uniqueness checks use the same JavaScript code.
+In the earlier five-run comparison at `34a6c34`, Blood had lower medians in all 61 Core measurements. A 10,000-row decimal edit took 0.170 ms with Blood and 3.264 ms with TypeScript. Appending 16,000 rows with a shared sum took 90.293 ms and 109.127 ms respectively.
 
 The current Node build escapes Unicode literals so V8 can store the JavaScript source in one byte per character. Across nine fresh processes per engine, import through the first invoice took 6.316 ms with Blood and 11.129 ms with TypeScript. Median resident memory grew by 5.797 MiB and 5.984 MiB respectively. The invoice uses the scalar module. Loading the full module adds memory.
 
 The [SDK comparison](BLOOD-BENCHMARKS.md#sdk-language-comparison) measures the first 100 edits and the next 1,000 separately. At 50,000 fields, the second interval averaged 4.499 µs per edit on Blood in Node, 4.717 µs in C, 7.610 µs on .NET 11, 7.482 µs on .NET 9 and 13.500 µs in Python. The TypeScript reference took 9.846 µs.
 
 - A single edit can update a terminal visibility predicate before publication. The transaction planner handles resets, diagnostics and dependent fields. Short arithmetic expressions can run directly, with the evaluator handling short-circuit logic and failures.
-- `lintSchema` still checks declarations, template limits and decimal defaults on schemas without rules. It skips precision propagation and cycle detection only when there are no rules anywhere in the schema, including nested templates.
+- `lintSchema` checks names and precision directly for plain inputs. It still checks template limits and decimal defaults. When no expression reads a computed or visibility-controlled field, the linter can skip a second compilation for cycle detection. Errors and concrete row indices still trigger the full check.
 - When one input drives one terminal formula, Blood can locate both fields during compilation. Subsequent edits read the current values at those positions. The binding publishes compact changes without scanning for changes to the schema or row membership. History still sees the committed values before subscribers run.
 - When restoring history without rows, Blood can reuse the decoded declarations. It validates the snapshot and recalculates computed fields before publishing the result.
 - A direct `SUM` over a numeric wildcard column can read and add values in one pass. It still scans the column. When successive rows have a regular layout, Blood checks the expected cell by name and can skip a map lookup. The general evaluator handles mixed decimal scales, large coefficients and exceptional terms.

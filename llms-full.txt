@@ -214,11 +214,12 @@ engine.exportState().values.total; // '0.3'
   compare 4,000 price updates with and without a sum, and measure appends and
   state imports at 4,000 and 16,000 rows.
 - See the [TypeScript benchmark history](./docs/BENCHMARKS.md) and the
-  [Blood and TypeScript comparison](./docs/BLOOD-BENCHMARKS.md). In five earlier runs
-  on an Apple M3 Pro, Blood had lower medians in 61 of 61 Core cases and
-  11 of 12 JSON Schema cases. Editing a 10,000-row decimal invoice took
-  0.170 ms with Blood and 3.264 ms with TypeScript. Blood led on eight of
-  nine JSON Schema compilation cases. Both use the same string checker.
+  [Blood and TypeScript comparison](./docs/BLOOD-BENCHMARKS.md). On an Apple
+  M3 Pro, Blood had lower medians in all nine JSON Schema compilation cases
+  across 12 runs per build. Compiling 64 nested collections took 1.38 ms
+  with Blood and 1.78 ms with TypeScript. In an earlier five-run Core
+  comparison, a 10,000-row decimal invoice edit took 0.170 ms with Blood
+  and 3.264 ms with TypeScript.
   In Node, import through the first invoice took 6.316 ms
   with Blood and 11.129 ms with TypeScript. Median resident memory grew by
   5.797 MiB and 5.984 MiB respectively in nine fresh processes per engine.
@@ -3153,17 +3154,17 @@ Report bugs or edge cases at [github.com/aliif-software/welltaut/issues](https:/
 
 In Node, importing Blood and finishing the first invoice took **6.316 ms** against **11.129 ms** for TypeScript. The median resident memory increase was **5.797 MiB** for Blood and **5.984 MiB** for TypeScript. This invoice uses the scalar WebAssembly module. Workloads that need the full module have a different memory profile.
 
-The [SDK language comparison](#sdk-language-comparison) covers Node, Python, C and C# with [`wt_session_edit_v2`](BLOOD-ABI.md). The startup, browser, SDK and live memory tests use the December 31 build. The workload tables from Flat graph through JSON Schema record the earlier five-run comparison at `34a6c34`.
+The [SDK language comparison](#sdk-language-comparison) covers Node, Python, C and C# with [`wt_session_edit_v2`](BLOOD-ABI.md). The startup, browser, SDK and live memory tests use the December 31 build. The Core tables from Flat graph through Formulas, removals and imports record the five-run comparison at `34a6c34`. The [JSON Schema results](#json-schema) use the January 1 lint changes.
 
-Blood had the lower median in **61 of 61 Core cases** and **11 of 12 JSON Schema cases**. The median of the 61 TypeScript-to-Blood time ratios was 1.61. Blood led in all five pairs on 59 Core workloads. On 18, its median time was at most half the TypeScript median. Editing a 10,000-row decimal invoice took 0.170 ms with Blood and 3.264 ms with TypeScript. With automatic checkpoints enabled, the edit took 0.180 ms and 3.300 ms respectively.
+In the earlier comparison, Blood had the lower median in **61 of 61 Core cases**. The median of the 61 TypeScript-to-Blood time ratios was 1.61. Blood led in all five pairs on 59 Core workloads. On 18, its median time was at most half the TypeScript median. Editing a 10,000-row decimal invoice took 0.170 ms with Blood and 3.264 ms with TypeScript. With automatic checkpoints enabled, the edit took 0.180 ms and 3.300 ms respectively.
 
-Blood led on eight of nine JSON Schema compilation medians. At 64 nested collections, TypeScript took 1.77 ms and Blood took 1.78 ms. Their ranges overlapped and Blood led in three of the five pairs. The three string uniqueness checks had lower medians in the Blood run but execute the same JavaScript checker in both packages.
+On January 1, Blood had the lower median in **all nine JSON Schema compilation cases**. At 64 nested collections, Blood took 1.380 ms against 1.780 ms for TypeScript and led in all 12 rounds. At 256 source nodes, Blood took 1.385 ms against 1.420 ms and led in eight rounds. The small difference at that size can vary with machine load.
 
 ## How to read the results
 
-We measured the 0.0.1 SDK preview on December 30 and 31, 2026, with Node 24.22.1 on an Apple M3 Pro running macOS arm64. The TypeScript reference is the 0.3.1 workspace build. Blood timings include JavaScript binding work, command transport and WebAssembly execution. The SDK comparison measures native hosts separately. The browser measurements use Chrome 159.
+We measured the 0.0.1 SDK preview from December 30, 2026 through January 1, 2027, with Node 24.22.1 on an Apple M3 Pro running macOS arm64. The TypeScript reference is the 0.3.1 workspace build. Blood timings include JavaScript binding work, command transport and WebAssembly execution. The SDK comparison measures native hosts separately. The browser measurements use Chrome 159.
 
-- Times are in milliseconds unless a column specifies microseconds. In the workload tables from Flat graph through JSON Schema, each engine column gives the median and the lowest and highest results across five processes. The ranges show variation between runs. Each run contributes its p50 for sampled operations, median for bulk work or single compile time.
+- Times are in milliseconds unless a column specifies microseconds. In the workload tables from Flat graph through Formulas, removals and imports, each engine column gives the median and the lowest and highest results across five processes. The ranges show variation between runs. Each run contributes its p50 for sampled operations, median for bulk work or single compile time.
 - We alternated which engine ran first in each pair. All five runs per engine are included. A Blood / TS ratio below 1 means Blood took less time. Counts use the reported times before rounding the ratio. Small differences can reflect measurement noise.
 - Earlier Blood gives the five-run median from commit `db81b4e` on this machine. These historical numbers come from a different run. Comparing absolute times from different runs can confound engine changes with machine load. The [startup comparison](#changes-since-the-previous-build) isolates the effect of escaping Unicode literals in the Node entry.
 
@@ -3237,7 +3238,7 @@ The [memory benchmark](../conformance/memory.mjs) creates equal numbers of input
 
 All four sizes used the scalar module. In a five-run probe on the earlier build, calling `engine.getFunctionRegistry()` after the edits loaded the full module. After another garbage collection, Blood used 7.719 MiB against 7.609 MiB for TypeScript at 100 fields and 107.797 MiB against 170.094 MiB at 50,000 fields.
 
-The JavaScript binding reuses a 64 KiB reply buffer per WebAssembly instance for compact operations. A session that finishes eligible numeric batches can retain up to 64 KiB of additional scratch space until disposal.
+The JavaScript binding reuses a 64 KiB reply buffer per full WebAssembly instance for compact operations. A scalar instance shares one edit buffer across sessions. It grows on demand to at most 128 KiB plus 256 bytes for the field path. A session that finishes eligible numeric batches can retain up to 64 KiB of additional scratch space until disposal.
 
 For large schemas, the packaged JavaScript engine estimates space from top-level field and rule counts. It can grow linear memory in advance to a target of up to 160 MiB. Existing pages count toward that target. Normal allocation can grow beyond it. The instance retains pages for reuse after a document closes. V8 heap deltas omit this memory.
 
@@ -3466,34 +3467,45 @@ Rows compute `line = p * 2` for a shared sum. Replacement removes the highest sl
 
 ## JSON Schema
 
-The same JavaScript compiler calls each Core build for analysis. Blood skips building the dependency graph when there are no rules anywhere in the schema. For declarations without templates, rules or decimal defaults, it can also skip the symbol and precision tables. Declaration and row checks still run.
+On January 1, 2027, we compared TypeScript 0.3.1 with Blood before (`709b8b4`) and after the lint changes in `11e5cf2`. Both Blood builds used compiler 0.0.30 and LLD 22.1.6. The comparison preceded the unrelated JavaScript export and validation cleanup included in the same commit.
 
-The [unique string check](../packages/json-schema/src/check.ts) reuses a compiled plan. For these string arrays, both packages run the same JavaScript loop and `Set` lookup. A separate trace of the [benchmark](../packages/json-schema/benchmarks/report.mjs) recorded calls to Core during compilation and none during the timed string checks at any of the three sizes. Timing differences in these three rows cannot be attributed to Core execution. Sizes count source nodes, collections, expanded nodes or strings as indicated. Each run takes the median of seven samples after warmup.
+The same JavaScript compiler calls each Core build for analysis. Blood now checks plain input names and precision without allocating full declarations. It also avoids compiling a second graph when independent rules cannot form a cycle. The largest gain came from nested collections, where many templates repeat the same independent calculation.
 
-| Operation                        |             TypeScript |                  Blood | Blood / TS |
-| -------------------------------- | ---------------------: | ---------------------: | ---------: |
-| Compile source nodes, 256        |     1.6 (1.52 to 3.29) |     1.48 (1.44 to 1.5) |      0.925 |
-| Compile source nodes, 1024       |    5.92 (5.71 to 6.67) |      5.34 (5.3 to 6.6) |      0.902 |
-| Compile source nodes, 4096       | 23.36 (21.61 to 26.29) | 19.39 (18.99 to 20.14) |      0.830 |
-| Compile nested collections, 64   |    1.77 (1.73 to 1.91) |     1.78 (1.72 to 1.8) |      1.006 |
-| Compile nested collections, 256  |     6.34 (5.89 to 6.7) |    5.55 (5.39 to 6.18) |      0.875 |
-| Compile nested collections, 1024 |  23.81 (21.57 to 26.3) | 19.93 (19.62 to 25.54) |      0.837 |
-| Compile expanded nodes, 1025     |     3.1 (3.04 to 3.21) |    2.44 (2.39 to 2.65) |      0.787 |
-| Compile expanded nodes, 4097     |  10.57 (9.67 to 12.69) |    8.01 (7.88 to 8.41) |      0.758 |
-| Compile expanded nodes, 16257    |  36.6 (33.91 to 42.99) | 27.66 (27.41 to 35.48) |      0.756 |
-| Check unique strings, 256        |    0.49 (0.46 to 0.52) |    0.47 (0.45 to 0.49) |      0.959 |
-| Check unique strings, 1024       |    1.85 (1.79 to 1.92) |     1.76 (1.7 to 1.82) |      0.951 |
-| Check unique strings, 4096       |     7.12 (6.7 to 7.84) |    6.78 (6.66 to 7.03) |      0.952 |
+Each cell shows the median in milliseconds and the range across 12 fresh Node processes. Each process reports the median of seven timed samples after warmup. The three builds ran in all six possible orders twice. The driver rounds process medians to 0.01 ms, so the midpoint of two observations can have three decimal places.
+
+The [unique string check](../packages/json-schema/src/check.ts) reuses a compiled plan. All three builds execute the same JavaScript loop and `Set` lookup for these rows. The timed check makes no Core calls.
+
+| Operation                        |              TypeScript |            Blood before |             Blood after | After / TS |
+| -------------------------------- | ----------------------: | ----------------------: | ----------------------: | ---------: |
+| Compile source nodes, 256        |    1.420 (1.38 to 1.59) |    1.420 (1.37 to 1.53) |    1.385 (1.34 to 1.49) |      0.975 |
+| Compile source nodes, 1024       |    5.615 (5.53 to 6.13) |    5.175 (5.06 to 6.21) |    5.165 (4.93 to 5.52) |      0.920 |
+| Compile source nodes, 4096       | 21.785 (20.95 to 22.55) | 19.490 (19.15 to 20.48) | 19.365 (19.09 to 20.04) |      0.889 |
+| Compile nested collections, 64   |    1.780 (1.73 to 1.84) |    1.805 (1.70 to 1.92) |    1.380 (1.33 to 1.74) |      0.775 |
+| Compile nested collections, 256  |    5.940 (5.85 to 6.13) |    5.460 (5.33 to 5.56) |    4.325 (4.15 to 4.45) |      0.728 |
+| Compile nested collections, 1024 | 21.525 (20.35 to 22.48) | 19.860 (19.32 to 21.25) | 15.915 (15.10 to 16.97) |      0.739 |
+| Compile expanded nodes, 1025     |    3.030 (2.97 to 3.13) |    2.570 (2.51 to 3.11) |    2.585 (2.54 to 2.77) |      0.853 |
+| Compile expanded nodes, 4097     |  10.095 (9.24 to 10.59) |    8.635 (8.47 to 8.88) |    8.720 (8.40 to 9.14) |      0.864 |
+| Compile expanded nodes, 16257    | 33.895 (32.81 to 37.98) | 29.950 (29.30 to 30.54) | 29.890 (29.14 to 30.59) |      0.882 |
+| Check unique strings, 256        |    0.470 (0.46 to 0.49) |    0.465 (0.44 to 0.49) |    0.470 (0.45 to 0.49) |      1.000 |
+| Check unique strings, 1024       |    1.755 (1.71 to 1.79) |    1.725 (1.69 to 1.92) |    1.740 (1.71 to 1.79) |      0.991 |
+| Check unique strings, 4096       |    6.745 (6.58 to 6.96) |    6.645 (6.56 to 6.83) |    6.650 (6.53 to 6.79) |      0.986 |
 
 ## Reproduce the comparison
 
-Use the [SDK toolchain](BLOOD.md#run-an-invoice) from the repository root. Run the two timing reports in separate processes. Alternate their order across five runs and keep each report. The startup command runs its own nine-process sample for each engine.
+Use the [SDK toolchain](BLOOD.md#run-an-invoice) from the repository root. For the historical Core comparison, alternate the two timing reports across five runs and keep each report. The startup command runs its own nine-process sample for each engine.
 
 ```sh
 pnpm run benchmark:report
 pnpm run benchmark:blood:report
 pnpm run benchmark:blood:startup
 pnpm run benchmark:blood:memory
+```
+
+For JSON Schema alone, build the TypeScript packages and the Blood SDK first. Run the driver in a fresh process for each build and round. The second command selects the Blood build in the current checkout. Repeat it in the baseline checkout for the third measurement.
+
+```sh
+node --expose-gc packages/json-schema/benchmarks/report.mjs
+node --expose-gc --import ./conformance/benchmark-report.mjs packages/json-schema/benchmarks/report.mjs
 ```
 
 To include the language bindings, use the [SDK prerequisites](BLOOD.md#other-checks) and a Python environment with the pinned Wasmtime dependency. The runner needs macOS or Linux with `ps` and tests each supported .NET SDK installed locally. It uses the same C toolchain and json-c installation as the SDK checks. It uses a temporary directory with isolated packages and a local NuGet feed.
@@ -3590,16 +3602,16 @@ The behavior baseline is [v0.3.1](changelog/0.3.1.md) at `c704994`. It includes 
 
 ## Performance
 
-The [benchmark report](BLOOD-BENCHMARKS.md) compares both JavaScript packages on the same workloads. In the five-run comparison at `34a6c34`, Blood had lower medians in 61 of 61 Core measurements and 11 of 12 JSON Schema measurements. A 10,000-row decimal edit took 0.170 ms with Blood and 3.264 ms with TypeScript. Appending 16,000 rows with a shared sum took 90.293 ms and 109.127 ms respectively.
+The [benchmark report](BLOOD-BENCHMARKS.md) compares both JavaScript packages on the same workloads. In the January 1 comparison, Blood had lower median compilation times in all nine JSON Schema cases. At 64 nested collections, the median fell from 1.805 ms to 1.380 ms with the lint changes. TypeScript took 1.780 ms. At 256 source nodes the difference was smaller, with overlapping ranges.
 
-Blood led on eight of nine JSON Schema compilation cases. TypeScript led by 0.01 ms on 64 nested collections. The three uniqueness checks use the same JavaScript code.
+In the earlier five-run comparison at `34a6c34`, Blood had lower medians in all 61 Core measurements. A 10,000-row decimal edit took 0.170 ms with Blood and 3.264 ms with TypeScript. Appending 16,000 rows with a shared sum took 90.293 ms and 109.127 ms respectively.
 
 The current Node build escapes Unicode literals so V8 can store the JavaScript source in one byte per character. Across nine fresh processes per engine, import through the first invoice took 6.316 ms with Blood and 11.129 ms with TypeScript. Median resident memory grew by 5.797 MiB and 5.984 MiB respectively. The invoice uses the scalar module. Loading the full module adds memory.
 
 The [SDK comparison](BLOOD-BENCHMARKS.md#sdk-language-comparison) measures the first 100 edits and the next 1,000 separately. At 50,000 fields, the second interval averaged 4.499 µs per edit on Blood in Node, 4.717 µs in C, 7.610 µs on .NET 11, 7.482 µs on .NET 9 and 13.500 µs in Python. The TypeScript reference took 9.846 µs.
 
 - A single edit can update a terminal visibility predicate before publication. The transaction planner handles resets, diagnostics and dependent fields. Short arithmetic expressions can run directly, with the evaluator handling short-circuit logic and failures.
-- `lintSchema` still checks declarations, template limits and decimal defaults on schemas without rules. It skips precision propagation and cycle detection only when there are no rules anywhere in the schema, including nested templates.
+- `lintSchema` checks names and precision directly for plain inputs. It still checks template limits and decimal defaults. When no expression reads a computed or visibility-controlled field, the linter can skip a second compilation for cycle detection. Errors and concrete row indices still trigger the full check.
 - When one input drives one terminal formula, Blood can locate both fields during compilation. Subsequent edits read the current values at those positions. The binding publishes compact changes without scanning for changes to the schema or row membership. History still sees the committed values before subscribers run.
 - When restoring history without rows, Blood can reuse the decoded declarations. It validates the snapshot and recalculates computed fields before publishing the result.
 - A direct `SUM` over a numeric wildcard column can read and add values in one pass. It still scans the column. When successive rows have a regular layout, Blood checks the expected cell by name and can skip a map lookup. The general evaluator handles mixed decimal scales, large coefficients and exceptional terms.
@@ -8725,6 +8737,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Performance
 
+- Blood checks plain input declarations directly and avoids a second graph
+  compilation when independent rules cannot form a cycle.
+- The JavaScript SDK reuses scalar edit buffers and frozen built-in function
+  definitions. Each registry keeps its own custom functions. Browser bundlers
+  can drop unused pattern and migration helpers.
+
 - Node and browser builds can calculate exact decimal invoices and edit
   integer quantities without loading the full engine. The full engine
   handles wider values, repeating quotients and custom decimal policies.
@@ -8771,6 +8789,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Core and JSON Schema with the TypeScript reference.
 
 ### Fixed
+
+- Blood keeps host function reads consistent with staged edits and resolves
+  functions introduced by metadata patches. Async validation now cancels
+  pending work without sending commands to a closed session.
 
 - `apps/edge/rules-api` `resolveAuthoringField()` traverses nested object group
   `fields` as well as canonical collection row segments while rejecting empty

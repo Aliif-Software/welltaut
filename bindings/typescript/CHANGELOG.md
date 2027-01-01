@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Cancels pending async validation on engine teardown without sending commands to the closed session.
+- Reuses scalar edit buffers and frozen built-in definitions while keeping custom registrations local to each registry.
+- Reduces lint work for plain inputs and independent rules in nested collection templates.
+- Lets browser bundlers omit unused pattern and migration helpers.
+
 - Keeps host function reads consistent with staged edits and resolves functions introduced by metadata patches.
 - Fixes schema, expression, validation and plugin lifecycle differences from the TypeScript API. Legacy snapshots with stale collection keys on scalars can be exported and reimported.
 - Reports retired engine sessions as uncompiled and replaces retired lint sessions on the next call.

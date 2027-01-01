@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Performance
 
+- Blood checks plain input declarations directly and avoids a second graph
+  compilation when independent rules cannot form a cycle.
+- The JavaScript SDK reuses scalar edit buffers and frozen built-in function
+  definitions. Each registry keeps its own custom functions. Browser bundlers
+  can drop unused pattern and migration helpers.
+
 - Node and browser builds can calculate exact decimal invoices and edit
   integer quantities without loading the full engine. The full engine
   handles wider values, repeating quotients and custom decimal policies.
@@ -55,6 +61,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Core and JSON Schema with the TypeScript reference.
 
 ### Fixed
+
+- Blood keeps host function reads consistent with staged edits and resolves
+  functions introduced by metadata patches. Async validation now cancels
+  pending work without sending commands to a closed session.
 
 - `apps/edge/rules-api` `resolveAuthoringField()` traverses nested object group
   `fields` as well as canonical collection row segments while rejecting empty
