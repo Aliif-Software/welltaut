@@ -28,6 +28,13 @@ export class ValueEvaluation {
   }
 
   evaluateLiteral(node: LiteralNode): EvalResult<RuntimeValue> {
+    if (node.numericOverflow && node.raw) {
+      if (this.decimal) return { ok: true, value: this.decimal.parse(node.raw) };
+      return {
+        ok: false,
+        error: { code: ErrorCode.EvalNumericOverflow, message: 'Numeric literal exceeds Standard range' },
+      };
+    }
     const value =
       this.decimal && typeof node.value === 'number' ? this.decimal.parse(node.raw ?? String(node.value)) : node.value;
     return { ok: true, value };

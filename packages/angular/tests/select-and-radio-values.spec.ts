@@ -148,3 +148,7 @@ describe('select and radio values', () => {
     expect(new Set(arrOptions.map((opt) => encodeOptionDomValue(opt.value, arrOptions))).size).toBe(arrOptions.length);
   });
 });
+
+it('rejects indistinguishable signed zero options even after a typed option', () => {
+  expect(() => hasOptionValueCollision([{ value: '0' }, { value: 0 }, { value: -0 }])).toThrow(/duplicate zero/);
+});

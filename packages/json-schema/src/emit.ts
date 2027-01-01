@@ -33,7 +33,10 @@ function preflight(top: Node, detached?: Node) {
     if (node.item) count(node.item, length + 3, 'items', site);
   }
   count(top, 0, '');
-  if (detached) count(detached, 0, '');
+  // Synthetic names and row scopes exist only for dependency analysis.
+  for (const [key, entry] of detached?.properties ?? []) {
+    count(entry.kind === undefined && entry.item ? entry.item : entry, 0, key);
+  }
 }
 
 // A disconnected definition with expressions still needs strict name and cycle

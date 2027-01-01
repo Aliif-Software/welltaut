@@ -336,13 +336,17 @@ function verifyPackedManifest(pkgDir, pkgName, isAdapter, targetVersion) {
       }
     }
     if (isAdapter) {
-      const resolvedCore =
-        packedManifest.dependencies?.['@welltaut/core'] ?? packedManifest.peerDependencies?.['@welltaut/core'];
-      if (resolvedCore !== targetVersion && resolvedCore !== `^${targetVersion}`) {
-        errors.push(
-          `${pkgName}: packed @welltaut/core dependency must resolve to ${targetVersion} or ^${targetVersion} (found: ${resolvedCore})`,
-        );
-      }
+      const specs = [
+        packedManifest.dependencies?.['@welltaut/core'],
+        packedManifest.peerDependencies?.['@welltaut/core'],
+      ].filter((spec) => spec !== undefined);
+      if (!specs.length) errors.push(`${pkgName}: missing packed @welltaut/core dependency`);
+      for (const resolvedCore of specs)
+        if (resolvedCore !== targetVersion && resolvedCore !== `^${targetVersion}`) {
+          errors.push(
+            `${pkgName}: packed @welltaut/core dependency must resolve to ${targetVersion} or ^${targetVersion} (found: ${resolvedCore})`,
+          );
+        }
     }
   } finally {
     fs.rmSync(tempDir, { recursive: true, force: true });

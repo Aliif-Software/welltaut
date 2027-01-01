@@ -101,7 +101,7 @@ priv fn local_rank_patch(path: str, key: str, value: std.json.Value) -> bool {
 }
 
 priv fn can_defer_patch(layout: Layout, path: str, updates: Map<str, std.json.Value>) -> bool {
-    if layout.positions && path == "$$position" { return false }
+    if layout.positions && (path == "$$position" || layout.fields.contains("$$position")) { return false }
     if layout.positions && path.ends_with(".position") {
         let owner = path[..path.len()-9]
         // A literal position declaration may shadow a descendant's parent

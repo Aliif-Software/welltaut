@@ -74,13 +74,22 @@ export function stageBlackboard(sink: BlackboardSink, fields: Fields & { deleted
   };
   const read = reader();
   const before = new Map<string, ValueNode | undefined>();
-  for (const path of paths) before.set(path, read(path));
+  for (const path of paths) before.set(path, cloneData(read(path)));
   const rollback = () => {
-    const after = reader();
     const failures: unknown[] = [];
+    let after: typeof read | undefined;
+    try {
+      after = reader();
+    } catch (error) {
+      failures.push(error);
+    }
     for (const [path, original] of before) {
       try {
-        if (sameData(original, after(path))) continue;
+        if (after && sameData(original, after(path))) continue;
+      } catch (error) {
+        failures.push(error);
+      }
+      try {
         if (original === undefined) sink.delete(path);
         else sink.set(path, original);
       } catch (error) {

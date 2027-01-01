@@ -36,7 +36,7 @@ export interface EvaluationRequest extends SyntaxRequest {
 }
 
 type Leaf =
-  | { type: 'Literal'; value: string | number | boolean | null; raw?: string }
+  | { type: 'Literal'; value: string | number | boolean | null; raw?: string; numericOverflow?: true }
   | { type: 'Identifier'; name: string };
 interface Nodes<Child> {
   UnaryExpression: { type: 'UnaryExpression'; operator: '-' | '!'; argument: Child };
@@ -72,7 +72,11 @@ export function restoreSyntax(records: readonly SyntaxNode[]): ASTNode[] {
   for (const record of records) {
     switch (record.type) {
       case 'Number':
-        nodes.push({ type: 'Literal', value: Number(record.raw), raw: record.raw });
+        nodes.push(
+          Number.isFinite(Number(record.raw))
+            ? { type: 'Literal', value: Number(record.raw), raw: record.raw }
+            : { type: 'Literal', value: null, raw: record.raw, numericOverflow: true },
+        );
         break;
       case 'Literal':
       case 'Identifier':
@@ -113,6 +117,8 @@ export function expressionSource(node: ASTNode, keyword?: (value: boolean | null
   const emit = (child: ASTNode) => expressionSource(child, keyword);
   switch (node.type) {
     case 'Literal':
+      if (node.numericOverflow && node.raw && !Number.isFinite(Number(node.raw)) && !Number.isNaN(Number(node.raw)))
+        return node.raw;
       if (typeof node.value === 'string') return '"' + node.value.replace(/["\\]/g, '\\$&') + '"';
       if (typeof node.value === 'number')
         return node.raw && Number(node.raw) === node.value ? node.raw : String(node.value);

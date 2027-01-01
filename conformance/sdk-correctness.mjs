@@ -15,6 +15,159 @@ function run(options, test) {
   }
 }
 
+run({}, (engine) => {
+  engine.compile({ a: { value: 1 }, b: { rule: 'a + 1' }, c: { rule: 'b + 1' } });
+  const patch = (path, rule) => ({ type: 'PATCH_METADATA', path, payload: { rule } });
+  assert.throws(() => engine.batch((send) => send(patch('a', 'c'))), { code: 'COMPILE_CYCLE_DETECTED' });
+  assert.equal(engine.getBlackboard().get('a').value, 1);
+});
+
+for (const rule of ['rows', 'rows[0]', 'rows[0][1]', 'meta']) {
+  run({}, (engine) => {
+    assert.throws(
+      () =>
+        engine.compile({
+          rows: { collection: { itemSchema: { x: { value: 1 } } } },
+          meta: { group: true },
+          bad: { rule },
+        }),
+      { code: 'COMPILE_UNDEFINED_IDENTIFIER' },
+    );
+  });
+}
+run({}, (engine) => {
+  engine.compile({
+    lines: { collection: { itemSchema: { price: { precision: 'DECIMAL', value: '1.50' } } } },
+    copy: { rule: 'lines[*].price' },
+  });
+  engine.appendItem('lines');
+  engine.dispatch({ type: 'PATCH_METADATA', path: 'copy', payload: { rule: undefined, precision: 'STANDARD' } });
+  assert.deepEqual(engine.explain('copy').value, ['1.5']);
+  assert.deepEqual(engine.dispatch(set('copy', ['1.5'])).changes, {});
+});
+
+run({}, (engine) => {
+  engine.compile({ bad: { value: 1 } });
+  engine.dispatch({ type: 'DELETE', path: 'bad' });
+  assert.throws(() => engine.dispatch({ type: 'PATCH_METADATA', path: 'bad', payload: { precision: 'DECIMAL' } }), {
+    code: 'COMPILE_INVALID_METADATA',
+  });
+});
+const queuedErrors = [];
+run({ onQueuedDispatchError: (_, error) => queuedErrors.push(error.code) }, (engine) => {
+  class Row {
+    x = 2;
+  }
+  engine.compile({ x: { value: 1 }, rows: { collection: { itemSchema: { x: { value: 1 } } } } });
+  const stop = engine.subscribe(() => {
+    stop();
+    engine.dispatch({ type: 'APPEND_ITEM', path: 'rows', payload: new Row() });
+    engine.dispatch(set('x', () => 0));
+    engine.dispatch(set('x', Symbol()));
+  });
+  engine.dispatch(set('x', 2));
+  assert.deepEqual(queuedErrors, Array(3).fill('WT_INVALID_COMMAND'));
+});
+
+run({}, (engine) => {
+  engine.compile({
+    matrix: {
+      value: [
+        [1, 2],
+        [3, 4],
+      ],
+    },
+    total: { rule: 'SUM_IF(matrix, $item[0] > 1, $item[1])' },
+  });
+  assert.equal(engine.exportState().values.total, 4);
+  assert.throws(() => engine.compile({ x: { rule: '$item + 1' } }), { code: 'COMPILE_UNDEFINED_IDENTIFIER' });
+});
+
+run({}, (engine) => {
+  engine.compile({ x: { value: 1 } });
+  let reads = 0;
+  const preview = engine.preview([
+    {
+      type: 'SET_VALUE',
+      path: 'x',
+      get payload() {
+        reads++;
+        engine.getSchema();
+        return 2;
+      },
+    },
+  ]);
+  assert.equal(preview.changes.x, 2);
+  assert.equal(reads, 1);
+  assert.equal(engine.exportState().values.x, 1);
+});
+
+run({}, (engine) => {
+  const validation = new m.WtValidation(engine);
+  engine.compile({ x: { value: 1, validations: [{ rule: 'x > 5', message: 'gt5' }] } });
+  engine.batch((send) => {
+    send(set('x', 10));
+    const slice = validation.getFieldSlice('x');
+    assert.equal(slice.value, 10);
+    assert.equal(slice.validation.valid, true);
+  });
+});
+
+const historyBoard = new m.InMemoryBlackboard();
+run({ blackboard: historyBoard }, (engine) => {
+  engine.compile({ x: { value: 1 }, double: { rule: 'x*2' } });
+  const history = new m.EngineHistory(engine, { autoCheckpoint: true });
+  history.attach();
+  try {
+    engine.dispatch(set('x', 2));
+    const write = historyBoard.set.bind(historyBoard);
+    const before = historyBoard.snapshot();
+    historyBoard.set = (path, node) => {
+      write(path, node);
+      if (path === 'double' && node.value === 2) throw new Error('history write failed');
+    };
+    assert.throws(() => history.undo(), /history write failed/);
+    assert.deepEqual(historyBoard.snapshot(), before);
+    assert.equal(engine.exportState().values.x, 2);
+    historyBoard.set = write;
+    assert.equal(history.undo(), true);
+    assert.equal(historyBoard.get('double').value, 2);
+    assert.equal(history.redo(), true);
+    assert.equal(historyBoard.get('double').value, 4);
+  } finally {
+    history.detach();
+  }
+});
+
+run({}, (engine) => {
+  engine.compile(
+    {
+      items: {
+        collection: {
+          itemSchema: {
+            v: { rule: '$position == 0 ? 10 : 20', visibility: { rule: 'false', onHide: 'omit' } },
+            guard: { value: 'secret', visibility: { rule: 'v > 15', onHide: 'preserve' } },
+          },
+        },
+      },
+    },
+    { positionBindings: true },
+  );
+  engine.appendItem('items');
+  engine.appendItem('items');
+  engine.moveItemByKey('items', engine.getCollectionRowKey('items', 0), 1);
+  assert.equal(engine.isFieldVisible('items[0].guard'), true);
+  assert.equal(engine.isFieldVisible('items[1].guard'), false);
+});
+
+run({}, (engine) => {
+  engine.compile({ '😀.x': { value: 1 }, '\uf900.x': { value: 2 } });
+  const state = engine.exportState();
+  assert.deepEqual(state.presentContainers, ['😀', '\uf900']);
+  engine.importState(state);
+  assert.deepEqual(engine.exportState(), state);
+});
+
 const registry = m.FunctionRegistry.createWithBuiltins();
 registry.register({ name: 'LAZY', arity: one, mode: 'lazy', evaluate: ([node], ctx) => ctx.evaluate(node) });
 run({ registry, decimal: { divisionScale: 2 } }, (engine) => {
@@ -63,6 +216,22 @@ run({ blackboard }, (engine) => {
   assert.throws(() => engine.execute([set('a', 7), set('b', 8)]), /write rejected/);
   assert.deepEqual(snapshot(), committed);
   assert.equal(published, 1);
+
+  let reads = 0;
+  blackboard.snapshot = () => {
+    if (++reads === 2) throw new Error('rollback snapshot failed');
+    return snapshot();
+  };
+  assert.throws(
+    () => engine.execute([set('a', 7), set('b', 8)]),
+    (error) => {
+      assert.ok(error instanceof AggregateError);
+      assert.match(error.errors[0].message, /write rejected/);
+      assert.match(error.errors[1].errors[0].message, /rollback snapshot failed/);
+      return true;
+    },
+  );
+  assert.deepEqual(snapshot(), committed);
 });
 
 for (const onTrace of [undefined, () => {}]) {
@@ -155,6 +324,43 @@ run({ maxDerivedCommands: 1 }, (engine) => {
   assert.throws(() => engine.dispatch(set('x', 1)), { code: 'WT_MAX_DERIVED_COMMANDS_EXCEEDED' });
   assert.deepEqual(engine.exportState(), initial);
 });
+run({}, (engine) => {
+  engine.compile({
+    tiny: { rule: 'TO_NUMBER(TEXT(-1e-7))' },
+    huge: { rule: 'TO_NUMBER(TEXT(1e21))' },
+    big: { value: [1e20] },
+    hit: { rule: 'CONTAINS(big,1e20)', precision: 'DECIMAL' },
+    text: { value: 'x'.repeat(4001) },
+    number: { rule: 'TO_NUMBER(text)' },
+    a: { value: [[1, 2]] },
+    b: { value: [[1, 2]] },
+    same: { rule: 'a == b' },
+    different: { rule: 'a != b' },
+  });
+  const board = engine.getBlackboard();
+  assert.equal(board.get('tiny').value, -1e-7);
+  assert.equal(board.get('huge').value, 1e21);
+  assert.equal(board.get('hit').error.code, 'EVAL_NUMERIC_OVERFLOW');
+  assert.equal(board.get('number').error.code, 'EVAL_TYPE_MISMATCH');
+  assert.equal(board.get('same').value, true);
+  assert.equal(board.get('different').value, false);
+  assert.throws(() => engine.compile({ x: { rule: '$item.foo' } }), { code: 'COMPILE_UNDEFINED_IDENTIFIER' });
+});
+for (const maxDepth of [1, 2, 3]) assert.throws(() => new m.Parser({ maxDepth }));
+assert.equal(new m.Parser({ maxDepth: 4 }).parse('1').ok, true);
+assert.deepEqual(m.extractDependencies(new m.Parser().parse('SUM_IF(matrix, $item[0] > 1, $item[1])').node), [
+  'matrix',
+]);
+const templateIssues = m.lintSchema({
+  broken: { rule: '(' },
+  items: { collection: { itemSchema: { a: { rule: 'b' }, b: { rule: 'a' } } } },
+  fraction: { rule: 'POWER(-0.1,37)', precision: 'DECIMAL' },
+}).issues;
+for (const code of ['INVALID_RULE_SYNTAX', 'CYCLE_DETECTED', 'UNROUNDED_DECIMAL_DIVISION'])
+  assert.ok(
+    templateIssues.some((i) => i.code === code),
+    code,
+  );
 const issues = m.lintSchema({
   a: { rule: 'a' },
   b: { rule: 'b' },

@@ -63,7 +63,7 @@ priv fn validate_presence(mut draft: Draft, state: Snapshot, plan: ImportedRows)
     }
     let previous = ""
     for path in state.containers {
-        if !possible.contains(path) || path <= previous { fail invalid_presence(path) }
+        if !possible.contains(path) || !(compare_names(path, previous) is std.Ordering.Greater) { fail invalid_presence(path) }
         include_parents(mut required, path)
         let _ = draft.layout.present.insert(path.clone())
         previous = path.clone()

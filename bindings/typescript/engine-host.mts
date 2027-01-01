@@ -4,7 +4,7 @@ import type { Engine } from './engine.mjs';
 import { parseExpression } from './expressions.mts';
 import { immutable } from './immutable.mts';
 import type { Lifecycle, LifecycleQueries } from './lifecycle.mjs';
-import type { Runtime, Updates } from './protocol.mjs';
+import type { Runtime, RestoreRequest, Mutation } from './protocol.mjs';
 import { request } from './request.mts';
 import type { RowIndex } from './rows.mjs';
 import { expressionSource } from './syntax.mts';
@@ -18,7 +18,7 @@ export function createInternalHost(
   lifecycle: Lifecycle,
   rows: RowIndex,
   logger: () => EngineOptions['logger'],
-  publish: (commit: () => Updates, imported?: boolean) => ChangeSet,
+  publish: (operation: { restore: RestoreRequest } | { batch: Mutation[] }) => ChangeSet,
 ): InternalHost {
   const schema = () => (engine.isCompiled() ? request(engine.session, { schema: null }).schema : {});
   return {
@@ -53,22 +53,18 @@ export function createInternalHost(
     captureRuntimeSchema: schema,
     restoreHistoryCheckpoint: (state, schema, options, sourceRows) => {
       engine.assertWritable();
-      return publish(
-        () =>
-          request(engine.session, {
-            restore: {
-              state,
-              ...(schema && { schema }),
-              ...(options && { options }),
-              ...(sourceRows && { sourceRows }),
-            },
-          }),
-        true,
-      );
+      return publish({
+        restore: {
+          state,
+          ...(schema && { schema }),
+          ...(options && { options }),
+          ...(sourceRows && { sourceRows }),
+        },
+      });
     },
     replayHistoryCommands: (commands) => {
       engine.assertWritable();
-      publish(() => request(engine.session, { batch: commands.map(captureAction).map(encodeAction) }));
+      publish({ batch: commands.map(captureAction).map(encodeAction) });
     },
   };
 }

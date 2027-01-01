@@ -224,16 +224,14 @@ public sealed unsafe class WtRuntime : IDisposable
 
         public void AppendQuoted(ReadOnlySpan<byte> bytes)
         {
-            Ensure(bytes.Length + 2);
-            buffer[position++] = (byte)'"';
-            for (var j = 0; j < bytes.Length; j++)
-            {
-                var ch = bytes[j];
-                if (ch is < 32 or >= 128 or (byte)'"' or (byte)'\\')
-                    throw new InvalidDataException("Invalid ASCII byte in scalar reply.");
-                buffer[position++] = ch;
-            }
-            buffer[position++] = (byte)'"';
+            foreach (var ch in bytes)
+                if (ch >= 128) throw new InvalidDataException("Invalid ASCII byte in scalar reply.");
+            Append("\""u8);
+            if (bytes.IndexOfAnyInRange((byte)0, (byte)31) >= 0 || bytes.IndexOfAny((byte)'"', (byte)'\\') >= 0)
+                Append(JsonEncodedText.Encode(bytes).EncodedUtf8Bytes);
+            else
+                Append(bytes);
+            Append("\""u8);
         }
 
         public void AppendUInt64(ulong value)

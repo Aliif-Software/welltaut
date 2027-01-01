@@ -6,8 +6,8 @@ priv fn missing_result(path: str) -> ValidationResult {
 }
 
 priv fn combined_validation(s: Session, path: str, include_remote: bool, context: ValidationContext) -> ValidationResult {
+    if !s.is_visible(path) { return ValidationResult { path: path.clone() } }
     let result = if context.cached.lookup(path) is .Some(entry) { move entry } else { evaluate_checks(s, path, .None, context) }
-    if !s.is_visible(path) { return result }
     if context.supplemental.get_view(path) is .Some(extra) {
         for error in extra.errors { result.errors.push(error.clone()) }
         for warning in extra.warnings { result.warnings.push(warning.clone()) }

@@ -1,11 +1,33 @@
 namespace welltaut
 
+priv fn standard_text(value: f64) -> str fails { EvalIssue } {
+    let text = ""
+    std.text.push_f64_shortest(mut text, value)
+    let magnitude = if value < 0.0 { -value } else { value }
+    if text.contains("e") && magnitude >= 0.000001 && magnitude < 1.0e21 {
+        text = parse_decimal(text)?.canonical()?
+    } else if magnitude >= 1.0e21 && !text.contains("e+") {
+        for i in 0..text.len() {
+            if text.byte(i) == 'e' {
+                text = "${text[..i]}e+${text[i + 1..]}"
+                break
+            }
+        }
+    }
+    if text.ends_with(".0") { text[..text.len() - 2].clone() } else { text }
+}
+
 priv fn eager_builtin(name: str, args: [Value]) -> Value fails { EvalIssue } {
     if name == "DECIMAL" { fail mismatch() }
     if name == "TO_NUMBER" {
         if args[0] is Value.Number { value } { return numeric(value)? }
         let Value.Text { value: text } = args[0] else { fail mismatch() }
         let canonical = parse_decimal_limited(text, 1000, 1000, 1000)?
+        if text.contains("e") {
+            let number = parse_numeric(text)?
+            if standard_text(as_number(number)?)? != text { fail mismatch() }
+            return number
+        }
         if canonical.canonical()? != text { fail mismatch() }
         return parse_numeric(text)?
     }
@@ -19,7 +41,11 @@ priv fn eager_builtin(name: str, args: [Value]) -> Value fails { EvalIssue } {
         let Value.Number { value: x } = args[0] else { fail mismatch() }
         let Value.Number { value: y } = args[1] else { fail mismatch() }
         if name == "ROUND" { return standard_round(x, y)? }
-        if name == "POWER" { return numeric(x.pow(y))? }
+        if name == "POWER" {
+            if x == 0.0 && y < 0.0 { fail EvalIssue { code: "EVAL_DIVISION_BY_ZERO", message: "Division by zero" } }
+            if x < 0.0 && (!y.is_finite() || y != y.floor()) { fail invalid_argument() }
+            return numeric(x.pow(y))?
+        }
         if y == 0.0 { fail EvalIssue { code: "EVAL_DIVISION_BY_ZERO", message: "Modulo by zero" } }
         let magnitude = x.abs().rem_euclid(y.abs())
         return numeric(if x < 0.0 { -magnitude } else { magnitude })?
@@ -31,11 +57,11 @@ priv fn eager_builtin(name: str, args: [Value]) -> Value fails { EvalIssue } {
             return Value.Boolean { value: includes_text(value, needle) }
         }
         if args[0] is Value.Packed { table } {
-            return Value.Boolean { value: contains_table_value(table, args[1]) }
+            return Value.Boolean { value: contains_table_value(table, args[1])? }
         }
         let Value.Array { items } = args[0] else { fail mismatch() }
         for item in items {
-            if same_value(item, args[1]) { return Value.Boolean { value: true } }
+            if matches_value(item, args[1])? { return Value.Boolean { value: true } }
         }
         return Value.Boolean { value: false }
     }
@@ -57,22 +83,7 @@ priv fn eager_builtin(name: str, args: [Value]) -> Value fails { EvalIssue } {
     if name == "TEXT" {
         let text = match args[0] {
             Value.Text { value } => value.clone(),
-            Value.Number { value } => {
-                let text = ""
-                std.text.push_f64_shortest(mut text, value)
-                let magnitude = if value < 0.0 { -value } else { value }
-                if text.contains("e") && magnitude >= 0.000001 && magnitude < 1.0e21 {
-                    text = parse_decimal(text)?.canonical()?
-                } else if magnitude >= 1.0e21 && !text.contains("e+") {
-                    for i in 0..text.len() {
-                        if text.byte(i) == 'e' {
-                            text = "${text[..i]}e+${text[i + 1..]}"
-                            break
-                        }
-                    }
-                }
-                if text.ends_with(".0") { text[..text.len() - 2].clone() } else { text }
-            },
+            Value.Number { value } => standard_text(value)?,
             Value.Boolean { value } => "$value",
             _ => fail mismatch(),
         }
@@ -105,6 +116,7 @@ priv struct StandardAggregate {
 
 priv fn StandardAggregate.add(mut acc: StandardAggregate, name: str, term: Value) fails { EvalIssue } {
     if term is Value.Null { return }
+    if acc.count == 9007199254740991 { fail overflow() }
     acc.count += 1
     if name == "COUNT" { return }
     let Value.Number { value: x } = term else {
@@ -117,19 +129,68 @@ priv fn StandardAggregate.add(mut acc: StandardAggregate, name: str, term: Value
     } else { acc.result += x }
 }
 
-// Standard aggregates flatten just the top level. A nested array is one
-// non-null COUNT term and a type error for the numeric operations.
+// Extrema visit nested wildcard results. Shared rows need only one visit
+// because duplicating an operand cannot change either extremum.
+priv fn StandardAggregate.extreme(mut acc: StandardAggregate, name: str, term: Value) fails { EvalIssue } {
+    if !is_array(term) { acc.add(name, term)?; return }
+    if term is Value.Array { items } {
+        if !items.any(|item| is_array(item)) {
+            for item in items { acc.add(name, item)? }
+            return
+        }
+    }
+    let stack = Vec.new<Value>()
+    stack.push(term.clone())
+    while stack.try_pop() is .Some(current) {
+        if current is Value.Array { items } {
+            for i in 0..items.len() { stack.push(items[items.len() - 1 - i].clone()) }
+        } else if current is Value.Packed { table } {
+            for row in table.rows {
+                for slot in row {
+                    if slot is ArraySlot.Scalar { value } { acc.add(name, value)? }
+                }
+            }
+        } else { acc.add(name, current)? }
+    }
+}
+
+priv fn StandardAggregate.merge(mut acc: StandardAggregate, part: StandardAggregate) fails { EvalIssue } {
+    if part.count > 9007199254740991 - acc.count { fail overflow() }
+    acc.count += part.count
+    acc.result += part.result
+}
+
+// Packed arrays are postordered. A shared row contributes its subtotal
+// once per incoming link without expanding a potentially exponential tree.
+priv fn StandardAggregate.add_packed(mut acc: StandardAggregate, name: str, table: ArrayTable) fails { EvalIssue } {
+    let parts = Vec.with_capacity<StandardAggregate>(table.rows.len())
+    for row in table.rows {
+        let part = StandardAggregate {}
+        for slot in row {
+            if slot is ArraySlot.Child { row: child } { part.merge(parts[child])? }
+            else if slot is ArraySlot.Scalar { value } { part.add(name, value)? }
+        }
+        parts.push(move part)
+    }
+    acc.merge(parts[parts.len()-1])?
+}
+
 priv fn aggregate(name: str, args: [Value]) -> Value fails { EvalIssue } {
     let acc = StandardAggregate {}
     for arg in args {
+        if name == "MIN" || name == "MAX" { acc.extreme(name, arg)?; continue }
         if arg is Value.Array { items } {
-            for item in items { acc.add(name, item)? }
-        } else if arg is Value.Packed { table } {
-            for slot in table.rows[table.rows.len() - 1] {
-                if slot is ArraySlot.Scalar { value } { acc.add(name, value)? }
-                else if name == "COUNT" { acc.count += 1 }
-                else { fail EvalIssue { code: "EVAL_TYPE_MISMATCH", message: "$name expected numbers, got object" } }
+            if items.any(|item| is_array(item)) {
+                let table = ArrayTable {}
+                let _ = append_array(mut table, arg)
+                acc.add_packed(name, table)?
+            } else {
+                let part = StandardAggregate {}
+                for item in items { part.add(name, item)? }
+                acc.merge(part)?
             }
+        } else if arg is Value.Packed { table } {
+            acc.add_packed(name, table)?
         } else { acc.add(name, arg)? }
     }
     if name == "COUNT" { return numeric(acc.count.to_f64())? }

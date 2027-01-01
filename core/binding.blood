@@ -53,7 +53,8 @@ priv fn parent_reference(owner: str, scope: RowScope, name: str) -> Node fails {
     }
     let rest = name[dot + 1..].clone()
     if rest == "index" { return row_index(scope, level, name)? }
-    if level >= scope.ends.len() { return Node.Identifier { name: move rest } }
+    if level > scope.ends.len() { fail undefined_reference(name) }
+    if level == scope.ends.len() { return Node.Identifier { name: move rest } }
     let prefix = owner[..scope.ends[scope.ends.len() - level - 1]]
     Node.Identifier { name: "${prefix}.${rest}" }
 }
@@ -155,7 +156,10 @@ priv fn bind_rule_declared(owner: str, mut rule: Expression, declared: Map<str, 
 priv fn bind_simple_root(mut rule: Expression, fields: Set<str>, declared: Map<str, Declaration>, has_names: bool) -> Option<Vec<str>> {
     for node in rule.nodes {
         if node is Node.Identifier { name } {
-            let found = if has_names { fields.contains(name) } else { declared.contains(name) }
+            let found = if has_names { fields.contains(name) } else {
+                let .Some(field) = declared.get_view(name) else { return .None }
+                !field.group && field.template.is_none()
+            }
             if name.starts_with("$$") || !found { return .None }
         } else if node is Node.Member || node is Node.Index || node is Node.Wildcard { return .None }
     }
@@ -191,10 +195,42 @@ priv fn bind_references(owner: str, mut rule: Expression, fields: Set<str>, layo
     collect_references(owner, mut rule, fields, layout, validation, declared, false, mut missing)?
 }
 
+// Parser nodes are in postorder. Propagate iterator scope from the body
+// arguments down to their references, excluding the source argument.
+priv fn iterator_nodes(rule: Expression) -> Set<u64> {
+    let scoped = Set.new<u64>()
+    for offset in 0..rule.nodes.len() {
+        let id = rule.nodes.len() - 1 - offset
+        let inner = scoped.contains(id)
+        if rule.nodes[id] is Node.Call { name, args } {
+            for i in 0..args.len() {
+                if inner || (i > 0 && is_iterator(name)) { let _ = scoped.insert(args[i]) }
+            }
+        } else if inner {
+            match rule.nodes[id] {
+                Node.Unary { argument, .. } => { let _ = scoped.insert(argument) },
+                Node.Binary { left, right, .. } => {
+                    let _ = scoped.insert(left)
+                    let _ = scoped.insert(right)
+                },
+                Node.Conditional { test_id, yes, no } => {
+                    let _ = scoped.insert(test_id)
+                    let _ = scoped.insert(yes)
+                    let _ = scoped.insert(no)
+                },
+                Node.Index { base, .. } | Node.Member { base, .. } | Node.Wildcard { base } => { let _ = scoped.insert(base) },
+                _ => {},
+            }
+        }
+    }
+    scoped
+}
+
 priv fn collect_references(owner: str, mut rule: Expression, fields: Set<str>, layout: Layout, validation: bool, declared: Map<str, Declaration>, lint: bool, mut missing: Set<str>) -> Vec<str> fails { SessionIssue } {
     let scope = row_scope(owner)
     let named = validation && rule.nodes[rule.root] is Node.Identifier { .. }
     let dependencies = Vec.new<str>()
+    let iterator = Set.new<u64>()
     for root in reference_roots(rule) {
         let id = root
         while rule.nodes[id] is Node.Index { base, .. } { id = base }
@@ -205,19 +241,20 @@ priv fn collect_references(owner: str, mut rule: Expression, fields: Set<str>, l
                 continue
             }
         }
-        // Iterator bodies get a fresh item scope. A numeric access on $item
-        // is an indexed dependency, unlike a member of that scope.
         if name == "$$item" || name.starts_with("$$item.") && name != "$$item.index" {
-            if name == "$$item" && root != id { fail undefined_reference(name) }
+            if iterator.is_empty() { iterator = iterator_nodes(rule) }
+            if !iterator.contains(root) { fail undefined_reference(name) }
             continue
         }
         let node = if validation && name == "value" && binds_value(owner, scope, fields) {
             Node.Identifier { name: owner.clone() }
         } else { relative_reference(owner, scope, name, fields)? }
         if node is Node.Identifier { name: path } {
-            if root != id && !layout.unresolved {
+            if !named && !layout.unresolved {
                 if declared.get_view(path) is .Some(field) {
-                    if field.group { fail undefined_reference(path) }
+                    if field.group || field.template.is_some() { fail undefined_reference(path) }
+                } else if layout.fields.get_view(path) is .Some(field) {
+                    if field.group || field.template.is_some() { fail undefined_reference(path) }
                 }
             }
             if !named && !layout.unresolved && !resolves(fields, path) {
@@ -245,17 +282,21 @@ priv fn collect_references(owner: str, mut rule: Expression, fields: Set<str>, l
                     if reference_path(rule, base) is .Some(parent) {
                         if rule.nodes[base] is Node.Index { base: array, .. } {
                             if reference_path(rule, array) is .Some(input) {
-                                if fields.contains(input) {
-                                    dependencies.push(input.clone())
-                                    rule.nodes[array] = Node.Bound { path: input.clone(), name: input.clone() }
-                                    continue
+                                if relative_reference(owner, scope, input, fields)? is Node.Identifier { name: resolved } {
+                                    if fields.contains(resolved) {
+                                        dependencies.push(resolved.clone())
+                                        rule.nodes[array] = Node.Bound { path: resolved.clone(), name: input.clone() }
+                                        continue
+                                    }
                                 }
                             }
                         }
-                        if fields.contains(parent) {
-                            dependencies.push(parent.clone())
-                            rule.nodes[base] = Node.Bound { path: parent.clone(), name: parent.clone() }
-                            continue
+                        if relative_reference(owner, scope, parent, fields)? is Node.Identifier { name: resolved } {
+                            if fields.contains(resolved) {
+                                dependencies.push(resolved.clone())
+                                rule.nodes[base] = Node.Bound { path: resolved.clone(), name: parent.clone() }
+                                continue
+                            }
                         }
                     }
                 }

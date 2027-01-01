@@ -34,7 +34,7 @@ function parse(path: string, template: boolean): PathSegment[] | undefined {
   for (const [position, part] of parts.entries()) {
     const match = PART.exec(part);
     const name = match?.[1];
-    if (name === undefined || name.trim() === '') return undefined;
+    if (name === undefined || !name || /\s/.test(name)) return undefined;
     result.push({ kind: 'field', name });
     const suffix = match?.[2];
     if (suffix === undefined || suffix === '') continue;
@@ -68,14 +68,12 @@ export function parseTemplatePath(path: string): PathSegment[] | undefined {
 export function isValidDeclarationPath(path: string, inItemSchema = false): boolean {
   if (path.includes('[') && inItemSchema) return false;
   if (path.includes('[') === false && path.includes(']') === false && path.includes('.') === false)
-    return path.trim() !== '';
+    return !!path && !/\s/.test(path);
   return parseFieldPath(path) !== undefined;
 }
 
 export function hasForbiddenProtoSegment(path: string): boolean {
-  return (
-    path.includes('__proto__') && path.split('.').some((part) => part === '__proto__' || part.startsWith('__proto__['))
-  );
+  return /(?:^|\.)(?:__proto__|constructor|prototype)(?=$|\.|\[)/.test(path);
 }
 
 function collectRows(path: string, segments: readonly PathSegment[]): TemplateRow[] {
@@ -164,7 +162,7 @@ export function normalizeToWildcard(path: string): string {
 }
 
 export function trailingCollection(path: string): string | undefined {
-  if (path.endsWith(']') === false || parseTemplatePath(path)?.at(-2)?.kind !== 'field') return undefined;
+  if (!path.endsWith(ROW_WILDCARD) || parseTemplatePath(path)?.at(-2)?.kind !== 'field') return undefined;
   return path.slice(0, path.lastIndexOf('['));
 }
 

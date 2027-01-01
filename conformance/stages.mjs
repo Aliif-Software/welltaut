@@ -121,6 +121,34 @@ export async function checkStages({ runtime, nativeFile, example, directory }) {
       assert.ok(!('values' in ack));
       assert.equal(run({ explain: field }).explanation.value, expected);
     }
+    run({
+      compile: {
+        schema: { flag: { value: true }, secret: { value: 1, visibility: { rule: 'flag', onHide: 'preserve' } } },
+      },
+    });
+    stage({ begin: null });
+    stage({ apply: { path: 'flag', value: false } });
+    assert.deepEqual(stage({ read: { validationPaths: ['secret'] } }).paths, []);
+    stage({ discard: null });
+    run({ compile: { schema: { a: { value: 1 }, b: { rule: 'a + 1' }, c: { rule: 'b + 1' } } } });
+    run({
+      batch: [
+        { type: 'PATCH_METADATA', path: 'a', payload: { rule: 'c' } },
+        { type: 'PATCH_METADATA', path: 'b', payload: {}, unset: ['rule'] },
+      ],
+    });
+    assert.equal(run({ explain: 'b' }).explanation.value, 2);
+    assert.equal(run({ explain: 'a' }).explanation.value, 3);
+    run({ compile: { schema: { x: { value: 1 } } } });
+    run({
+      batch: [
+        { type: 'SET_VALUE', path: 'x', payload: 3 },
+        { type: 'PATCH_METADATA', path: 'y', payload: { rule: 'x+1' } },
+        { type: 'PATCH_METADATA', path: 'x', payload: { rule: 'y' } },
+        { type: 'PATCH_METADATA', path: 'y', payload: {}, unset: ['rule'] },
+      ],
+    });
+    assert.equal(run({ explain: 'y' }).explanation.value, 4);
     assert.deepEqual(await runNativeCommands(sequence, example, nativeFile, directory, 'stages'), replies);
     console.log(
       sequence.length +

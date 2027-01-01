@@ -1,4 +1,4 @@
-import { AstNodeType, SchemaLintCode } from '../constants';
+import { AstNodeType, EngineLimit, SchemaLintCode } from '../constants';
 import { isBuiltinEvaluator } from '../core/builtins';
 import { callsDecimal, resolveFieldPrecision } from '../core/engine-precision';
 import { isValidEngineValue } from '../core/field-guards';
@@ -8,7 +8,7 @@ import { FunctionRegistry } from '../core/registry';
 import { analyzeSchema } from '../core/schema-analyzer';
 import { extractCalledFunctions } from '../graph/dependency-graph';
 import type { ASTNode } from '../parser/ast';
-import { Parser } from '../parser/parser';
+import { Parser, hasOversizedLiteral } from '../parser/parser';
 import type { DecimalOptions } from '../precision/big-decimal';
 import { isDecimalInput } from '../precision/decimal-input';
 import { parseNormalizedDecimal, validateDecimalOptions } from '../precision/decimal-lexeme';
@@ -128,7 +128,7 @@ export function lintSchema(schema: WtSchema, options?: SchemaLintOptions): Schem
   );
   for (const [path, { field, rule, extraExpressions }] of precisionFields) {
     const fieldDecimal = decimalPaths.has(path);
-    if (rule) lintPrecisionRound(rule, path, fieldDecimal, registry, issues, 'Rule');
+    if (rule) lintPrecisionRound(rule, path, fieldDecimal, registry, issues, 'Rule', decimalOptions?.maxScale);
     for (const expression of extraExpressions) {
       const decimal =
         fieldDecimal ||
@@ -136,14 +136,20 @@ export function lintSchema(schema: WtSchema, options?: SchemaLintOptions): Schem
           resolveLintSources(dep, precisionFields, concreteColumns).some((source) => decimalPaths.has(source)),
         ) ||
         (field.precision !== PrecisionMode.Standard && callsDecimal(expression.node, registry));
-      lintPrecisionRound(expression.node, path, decimal, registry, issues, expression.label);
+      lintPrecisionRound(expression.node, path, decimal, registry, issues, expression.label, decimalOptions?.maxScale);
     }
   }
 
   for (const [path, { field }] of fields) {
     if (Object.hasOwn(schema, path) === false) continue;
     const isReferenced = referenced.has(path) || referenced.has(normalizeToWildcard(path));
-    if (field.rule && !field.collection && field.group !== true && !isReferenced) {
+    if (
+      typeof field.rule === 'string' &&
+      field.rule.trim() &&
+      !field.collection &&
+      field.group !== true &&
+      !isReferenced
+    ) {
       issues.push({
         severity: 'info',
         code: SchemaLintCode.UnusedComputed,
@@ -191,20 +197,25 @@ const RATIONAL_PRESERVING_CALLS = new Set<string>([
   FunctionName.Power,
 ]);
 
-function hasImplicitDecimalDivision(node: ASTNode, registry: IFunctionRegistryView, exactContext = false): boolean {
+function hasImplicitDecimalDivision(
+  node: ASTNode,
+  registry: IFunctionRegistryView,
+  maxScale: number,
+  exactContext = false,
+): boolean {
   switch (node.type) {
     case AstNodeType.BinaryExpression: {
       const comparesExactly = ['==', '!=', '<', '<=', '>', '>='].includes(node.operator);
       return (
         (exactContext === false && node.operator === '/') ||
-        hasImplicitDecimalDivision(node.left, registry, exactContext || comparesExactly) ||
-        hasImplicitDecimalDivision(node.right, registry, exactContext || comparesExactly)
+        hasImplicitDecimalDivision(node.left, registry, maxScale, exactContext || comparesExactly) ||
+        hasImplicitDecimalDivision(node.right, registry, maxScale, exactContext || comparesExactly)
       );
     }
     case AstNodeType.CallExpression: {
       // Evaluating an argument for a custom callback materializes its decimal result.
       if (isBuiltinEvaluator(node.callee, registry.get(node.callee)?.evaluate) === false) {
-        return node.args.some((arg) => hasImplicitDecimalDivision(arg, registry));
+        return node.args.some((arg) => hasImplicitDecimalDivision(arg, registry, maxScale));
       }
       const exponent = node.args[1];
       if (
@@ -213,6 +224,19 @@ function hasImplicitDecimalDivision(node: ASTNode, registry: IFunctionRegistryVi
         (exponent?.type !== AstNodeType.Literal || typeof exponent.value !== 'number' || exponent.value < 0)
       ) {
         return true;
+      }
+      let base = node.args[0];
+      while (base?.type === AstNodeType.UnaryExpression && base.operator === '-') base = base.argument;
+      if (
+        !exactContext &&
+        node.callee === FunctionName.Power &&
+        base?.type === AstNodeType.Literal &&
+        typeof base.value === 'number' &&
+        exponent?.type === AstNodeType.Literal &&
+        typeof exponent.value === 'number'
+      ) {
+        const x = parseNormalizedDecimal(base.raw ?? String(base.value), undefined, maxScale);
+        if (typeof x === 'object' && x.scale * exponent.value > maxScale) return true;
       }
       if (node.callee === FunctionName.Sqrt || (exactContext === false && node.callee === FunctionName.Avg)) {
         return true;
@@ -232,23 +256,23 @@ function hasImplicitDecimalDivision(node: ASTNode, registry: IFunctionRegistryVi
           arg.args.length === 1 &&
           isBuiltinEvaluator(arg.callee, registry.get(arg.callee)?.evaluate)
         ) {
-          return arg.args.some((operand) => hasImplicitDecimalDivision(operand, registry, true));
+          return arg.args.some((operand) => hasImplicitDecimalDivision(operand, registry, maxScale, true));
         }
-        return hasImplicitDecimalDivision(arg, registry, exactArguments || (index === 0 && explicitRounding));
+        return hasImplicitDecimalDivision(arg, registry, maxScale, exactArguments || (index === 0 && explicitRounding));
       });
     }
     case AstNodeType.UnaryExpression:
-      return hasImplicitDecimalDivision(node.argument, registry, exactContext);
+      return hasImplicitDecimalDivision(node.argument, registry, maxScale, exactContext);
     case AstNodeType.ConditionalExpression:
       return (
-        hasImplicitDecimalDivision(node.test, registry, exactContext) ||
-        hasImplicitDecimalDivision(node.consequent, registry, exactContext) ||
-        hasImplicitDecimalDivision(node.alternate, registry, exactContext)
+        hasImplicitDecimalDivision(node.test, registry, maxScale, exactContext) ||
+        hasImplicitDecimalDivision(node.consequent, registry, maxScale, exactContext) ||
+        hasImplicitDecimalDivision(node.alternate, registry, maxScale, exactContext)
       );
     case AstNodeType.MemberExpression:
     case AstNodeType.IndexExpression:
     case AstNodeType.WildcardExpression:
-      return hasImplicitDecimalDivision(node.object, registry, exactContext);
+      return hasImplicitDecimalDivision(node.object, registry, maxScale, exactContext);
     default:
       return false;
   }
@@ -314,9 +338,19 @@ function lintPrecisionRound(
   registry: IFunctionRegistryView,
   issues: SchemaLintIssue[],
   expressionKind: string,
+  maxScale: number = EngineLimit.MaxDecimalScale,
 ): void {
+  if (!decimal && hasOversizedLiteral(ast)) {
+    issues.push({
+      severity: 'error',
+      code: 'EVAL_NUMERIC_OVERFLOW',
+      path,
+      message: 'Numeric literal exceeds Standard range',
+    });
+    return;
+  }
   if (decimal) {
-    if (hasImplicitDecimalDivision(ast, registry)) {
+    if (hasImplicitDecimalDivision(ast, registry, maxScale)) {
       issues.push({
         severity: 'warning',
         code: SchemaLintCode.UnroundedDecimalDivision,

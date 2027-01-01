@@ -73,7 +73,7 @@ export interface TransactionFrameSavepoint {
   hasFullBackup: boolean;
   collectionRowBaseline: Map<string, RowBaseline>;
   containers?: Map<string, boolean>;
-  validationRanks?: Map<RowSegment, number | undefined>;
+  validationRanks?: Map<string, { owner: RowSegment; before: number | undefined }>;
   patchedPaths?: Set<string>;
   projectingValidation?: boolean;
   failureCausesUndo?: Map<string, CauseUndoEntry>;

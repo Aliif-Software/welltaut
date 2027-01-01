@@ -33,11 +33,7 @@ export function PriceCalculator() {
 
   return (
     <div>
-      <input
-        type="number"
-        value={Number(price.value ?? 0)}
-        onChange={(e) => price.setValue(Number(e.target.value))}
-      />
+      <input type="number" value={Number(price.value ?? 0)} onChange={(e) => price.setValue(Number(e.target.value))} />
       <button type="button" onClick={() => items.append({ name: 'Line' })}>
         Add item ({items.count})
       </button>

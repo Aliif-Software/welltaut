@@ -125,7 +125,12 @@ priv fn evaluate_checks(s: Session, path: str, candidate: Option<Value>, context
     if candidate.is_none() && !s.is_visible(path) { return result }
     let .Some(checks) = s.validation.checks.get_view(path) else { return result }
     let .Some(field) = s.layout.fields.get_view(path) else { return result }
+    let failed = candidate.is_none() && s.cells.get_view(path) is .Some(Cell.Failed { .. })
     for i in 0..checks.len() {
+        if failed {
+            let CompiledCheck.Test { rule } = checks[i] else { continue }
+            if rule.dependencies.contains(path) { continue }
+        }
         let check = field.checks[i]
         let problem = ValidationMessage { message: check.message.clone(), rule: check.source.clone() }
         let supplied = supplied_check(context, path, check.source)

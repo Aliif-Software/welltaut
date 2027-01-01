@@ -1,5 +1,5 @@
 import { AstNodeType, ErrorCode, RoundingMode } from '../constants';
-import { containsValue, createElementIterationScope, isBuiltinEvaluator } from '../core/builtins';
+import { containsValue, sameBuiltinValue, createElementIterationScope, isBuiltinEvaluator } from '../core/builtins';
 import {
   FunctionName,
   PrecisionMode,
@@ -78,6 +78,11 @@ export interface NumericPrecisionContext {
 }
 
 export class NumericEvaluation {
+  selectedBranches: Map<ASTNode, ASTNode> | undefined;
+  selectBranch(parent: ASTNode, selected: ASTNode) {
+    if (this.shouldCheckPrecision()) (this.selectedBranches ??= new Map()).set(parent, selected);
+  }
+
   expressionPrecisions: Map<ASTNode, ExpressionPrecision> | undefined;
   #itemPrecisions?: WeakMap<EvalContext, ExpressionPrecision>;
 
@@ -99,6 +104,20 @@ export class NumericEvaluation {
   }
 
   exactEquality(left: RuntimeValue, right: RuntimeValue): EvalResult<RuntimeValue> | null {
+    if (Array.isArray(left) && Array.isArray(right)) {
+      const equal = sameBuiltinValue(left, right, (a, b) => {
+        if (
+          this.decimal &&
+          (isExactNumeric(a) || isExactNumeric(b)) &&
+          (isExactNumeric(a) || typeof a === 'number') &&
+          (isExactNumeric(b) || typeof b === 'number')
+        ) {
+          return this.decimal.compare(this.exactNumber(a), this.exactNumber(b)) === 0;
+        }
+        return a === b;
+      });
+      return { ok: true, value: equal };
+    }
     if (!this.decimal || (!isExactNumeric(left) && !isExactNumeric(right))) return null;
     if (left === null || right === null) return { ok: true, value: false };
     const equal = this.decimal.compare(this.exactNumber(left), this.exactNumber(right)) === 0;
@@ -152,12 +171,17 @@ export class NumericEvaluation {
         if (!this.#isArithmetic(node.operator)) return undefined;
         return this.#combineExpressionPrecision(node, node.left, node.right, itemPrecision);
       case AstNodeType.ConditionalExpression:
-        return this.#combineExpressionPrecision(node, node.consequent, node.alternate, itemPrecision);
+        return this.#selectedPrecision(node, itemPrecision);
       case AstNodeType.CallExpression:
         return this.#resolveCallPrecision(node, itemPrecision);
       default:
         return undefined;
     }
+  }
+
+  #selectedPrecision(node: ASTNode, itemPrecision: ExpressionPrecision): ExpressionPrecision {
+    const selected = this.selectedBranches?.get(node);
+    return selected && this.#resolveExpressionPrecision(selected, itemPrecision);
   }
 
   #resolveCallPrecision(node: CallExpressionNode, itemPrecision: ExpressionPrecision): ExpressionPrecision {
@@ -181,6 +205,7 @@ export class NumericEvaluation {
       }
       case FunctionName.If:
       case FunctionName.Coalesce:
+        return this.#selectedPrecision(node, itemPrecision);
       case FunctionName.Min:
       case FunctionName.Max:
       case FunctionName.Sum:
@@ -188,7 +213,7 @@ export class NumericEvaluation {
       case FunctionName.Mod:
       case FunctionName.Power: {
         let result: ExpressionPrecision;
-        for (let i = callee === FunctionName.If ? 1 : 0; i < args.length; i++) {
+        for (let i = 0; i < args.length; i++) {
           const arg = args[i];
           if (arg) result = this.#combinePrecision(result, this.#resolveExpressionPrecision(arg, itemPrecision));
           if (result === null) break;
@@ -281,11 +306,15 @@ export class NumericEvaluation {
       if (typeof condition.value !== 'boolean') {
         return failExpected(name, condition.value, 'boolean', [argumentAt(node.args, 0)]);
       }
-      return this.evaluateChecked(argumentAt(node.args, condition.value ? 1 : 2), context);
+      const branch = argumentAt(node.args, condition.value ? 1 : 2);
+      this.selectBranch(node, branch);
+      return this.evaluateChecked(branch, context);
     }
     if (name === FunctionName.Coalesce) {
+      this.selectedBranches?.delete(node);
       for (const arg of node.args) {
         const result = this.evaluateChecked(arg, context);
+        if (result.ok && result.value !== null) this.selectBranch(node, arg);
         if (!result.ok || result.value !== null) return result;
       }
       return { ok: true, value: null };
@@ -330,18 +359,25 @@ export class NumericEvaluation {
       if (!Array.isArray(haystack) || needle === undefined) {
         return failExpected(name, haystack ?? null, 'array or string with a text needle');
       }
+      let operand: number | undefined;
       try {
         return {
           ok: true,
           value: containsValue(haystack, needle, (a, b) => {
-            if ((isExactNumeric(a) || typeof a === 'number') && (isExactNumeric(b) || typeof b === 'number'))
-              return arithmetic.compare(this.exactNumber(a), this.exactNumber(b)) === 0;
+            if ((isExactNumeric(a) || typeof a === 'number') && (isExactNumeric(b) || typeof b === 'number')) {
+              operand = 0;
+              const left = this.exactNumber(a);
+              operand = 1;
+              const right = this.exactNumber(b);
+              operand = undefined;
+              return arithmetic.compare(left, right) === 0;
+            }
             return Object.is(a, b);
           }),
         };
       } catch (error) {
         if (!(error instanceof DecimalError)) throw error;
-        return failDecimal(error, [argumentAt(node.args, 0)]);
+        return failDecimal(error, operand === undefined ? undefined : [argumentAt(node.args, operand)]);
       }
     }
     if (
@@ -475,7 +511,12 @@ export class NumericEvaluation {
       }
       mode = rounding;
     }
-    return { ok: true, value: round(scale, mode) };
+    try {
+      return { ok: true, value: round(scale, mode) };
+    } catch (error) {
+      if (!(error instanceof DecimalError) || error.code !== ErrorCode.EvalInvalidArgument) throw error;
+      return failDecimal(error, [digitsNode]);
+    }
   }
 
   #aggregate(node: CallExpressionNode, args: RuntimeValue[], arithmetic: DecimalArithmetic): EvalResult<RuntimeValue> {

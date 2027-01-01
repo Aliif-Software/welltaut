@@ -5,11 +5,16 @@ import type { ASTNode, CallExpressionNode } from '../parser/ast';
 // Extract dependencies from AST
 export function extractDependencies(ast: ASTNode): string[] {
   const deps = new Set<string>();
+  let inIterator = false;
+  function add(path: string) {
+    if (inIterator && (path === '$item' || path.startsWith('$item[') || path.startsWith('$item.'))) return;
+    deps.add(path);
+  }
 
   const extract = (node: ASTNode): void => {
     switch (node.type) {
       case AstNodeType.Identifier:
-        deps.add(node.name);
+        add(node.name);
         break;
 
       case AstNodeType.UnaryExpression:
@@ -21,7 +26,7 @@ export function extractDependencies(ast: ASTNode): string[] {
         if (parentPath === null) {
           extract(node.object);
         } else {
-          deps.add(`${parentPath}.${node.property}`);
+          add(`${parentPath}.${node.property}`);
         }
         break;
       }
@@ -37,7 +42,7 @@ export function extractDependencies(ast: ASTNode): string[] {
           while (column.type === AstNodeType.IndexExpression) column = column.object;
           extract(column);
         } else {
-          deps.add(`${objPath}[${node.index}]`);
+          add(`${objPath}[${node.index}]`);
         }
         break;
       }
@@ -47,7 +52,7 @@ export function extractDependencies(ast: ASTNode): string[] {
         if (wildcardObjPath === null) {
           extract(node.object);
         } else {
-          deps.add(`${wildcardObjPath}[*]`);
+          add(`${wildcardObjPath}[*]`);
         }
         break;
       }
@@ -63,11 +68,16 @@ export function extractDependencies(ast: ASTNode): string[] {
         extract(node.alternate);
         break;
 
-      case AstNodeType.CallExpression:
+      case AstNodeType.CallExpression: {
+        const outer = inIterator;
+        const iterator = ['ANY', 'ALL', 'COUNT_IF', 'SUM_IF'].includes(node.callee);
         for (const arg of node.args) {
           extract(arg);
+          inIterator ||= iterator;
         }
+        inIterator = outer;
         break;
+      }
 
       case AstNodeType.Literal:
         break;

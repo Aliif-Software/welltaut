@@ -117,7 +117,7 @@ priv fn checkpoint_numbers(s: Session, draft: Draft) -> Option<Vec<NumberEdit>> 
         if draft.layout.fields.keys_view()[i] != path || path.contains(".") || path.contains("[") { return .None }
         let previous = s.layout.fields.values_view()[i]
         let field = draft.layout.fields.values_view()[i]
-        if previous.group || field.group || previous.template.is_some() || field.template.is_some() ||
+        if previous.has_group != field.has_group || previous.group || field.group || previous.template.is_some() || field.template.is_some() ||
             previous.numeric != field.numeric || previous.has_checks || field.has_checks ||
             previous.visibility.is_some() || field.visibility.is_some() || previous.rule != field.rule ||
             !(previous.precision is NumericMode.Infer) || !(field.precision is NumericMode.Infer) { return .None }

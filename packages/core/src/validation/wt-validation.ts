@@ -284,6 +284,9 @@ export class WtValidation {
 
   validateFieldValue(path: string, value: EngineValue): ValidationResult {
     this.#reader.assertCommittedRead();
+    if (typeof value === 'number' && !Number.isFinite(value)) {
+      return withIssue(createValidResult(path), ValidationRuleName.Numeric, 'Expected a finite number');
+    }
     if (value !== null && this.engine.isDecimalInput(path)) {
       if (typeof value !== 'string') {
         return withIssue(

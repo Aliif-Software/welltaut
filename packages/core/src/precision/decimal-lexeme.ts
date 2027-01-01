@@ -100,10 +100,9 @@ export function parseNormalizedDecimal(
   maxScale: number = EngineLimit.MaxDecimalScale,
   maxExponent: number = EngineLimit.DefaultDecimalExponentMagnitude,
 ): { readonly negative: boolean; readonly coefficient: string; readonly scale: number } | 'overflow' | 'syntax' {
-  // Bound parser work independently of the normalized coefficient and scale limits.
-  if (text.length > MAX_DECIMAL_SOURCE_LENGTH) return 'overflow';
   const lexeme = parseDecimalLexeme(text);
   if (!lexeme) return 'syntax';
+  if (text.length > MAX_DECIMAL_SOURCE_LENGTH) return 'overflow';
   if (Math.abs(lexeme.exponent) > maxExponent) return 'overflow';
   let scale = lexeme.fraction.length - lexeme.exponent;
   let coefficient = (lexeme.integer + lexeme.fraction).replace(/^0+/, '');

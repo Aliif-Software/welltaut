@@ -2,7 +2,7 @@ namespace welltaut
 
 priv fn conditional(mut p: Parser, depth: u64) -> u64 fails { ParseIssue } {
     guard_depth(p, depth)?
-    let test_id = binary(mut p, depth + 1, 0.0)?
+    let test_id = binary(mut p, depth + 1, -9007199254740991.0, true)?
     if !take(mut p, '?') { return test_id }
     let yes = conditional(mut p, depth + 1)?
     if !take(mut p, ':') { fail issue(p, "Expected \":\" in ternary expression") }
@@ -45,10 +45,10 @@ priv fn precedence(op: str) -> u64 {
     }
 }
 
-priv fn binary(mut p: Parser, depth: u64, minimum: f64) -> u64 fails { ParseIssue } {
+priv fn binary(mut p: Parser, depth: u64, minimum: f64, inclusive: bool) -> u64 fails { ParseIssue } {
     guard_depth(p, depth)?
     let left = unary(mut p, depth + 1)?
-    let comparison = false
+    let comparison: Option<f64> = .None
     let chain: u64 = 0
     loop {
         skip_space(mut p)
@@ -60,14 +60,15 @@ priv fn binary(mut p: Parser, depth: u64, minimum: f64) -> u64 fails { ParseIssu
             associativity: if default_rank == 2 { "none" } else { "left" }
         }
         let rank = config.precedence
-        if rank < minimum { return left }
+        if rank < minimum || (!inclusive && rank == minimum) { return left }
         p.pos += op.len()
-        if comparison && config.associativity == "none" { fail issue(p, "Comparison operators cannot be chained") }
-        comparison = config.associativity == "none"
+        if comparison is .Some(previous) {
+            if previous == rank && config.associativity == "none" { fail issue(p, "Comparison operators cannot be chained") }
+        }
+        comparison = if config.associativity == "none" { .Some(rank) } else { .None }
         chain += 1
         guard_depth(p, depth + chain)?
-        let bound = if config.associativity == "right" { rank } else { rank + 1.0 }
-        let right = binary(mut p, depth + 1, bound)?
+        let right = binary(mut p, depth + 1, rank, config.associativity == "right")?
         left = push_node(mut p, Node.Binary { op: move op, left, right })
     }
 }
@@ -121,7 +122,7 @@ priv fn subscript(mut p: Parser, base: u64) -> u64 fails { ParseIssue } {
 
 priv fn primary(mut p: Parser, depth: u64) -> u64 fails { ParseIssue } {
     let c = peek(p)
-    if identifier_start(c) {
+    if identifier_start(c) || c >= 128 {
         let name = identifier(mut p)?
         if take(mut p, '(') {
             let args = Vec.new<u64>()
@@ -153,6 +154,9 @@ priv fn primary(mut p: Parser, depth: u64) -> u64 fails { ParseIssue } {
     }
     if digit(c) || c == '.' || c == '-' {
         let raw = number_token(mut p)?
+        if raw.len() > 308 || raw.contains("e") || raw.contains("E") {
+            try { let _ = parse_numeric(raw)? } catch { EvalIssue { .. } => { p.oversized = true } }
+        }
         return push_node(mut p, Node.Number { raw: move raw })
     }
     if c == '"' || c == '\'' {

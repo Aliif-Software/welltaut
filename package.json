@@ -1,10 +1,6 @@
 {
   "name": "welltaut-monorepo",
   "private": true,
-  "packageManager": "pnpm@11.0.9",
-  "engines": {
-    "node": "^24.15.0 || ^26.0.0"
-  },
   "scripts": {
     "site": "pnpm --filter @welltaut/site run start",
     "demo:angular": "pnpm --filter @welltaut/angular-invoice-demo run start",
@@ -70,5 +66,9 @@
     "postcss": "^8.5.34",
     "publint": "^0.3.25",
     "tailwindcss": "^4.3.5"
-  }
+  },
+  "engines": {
+    "node": "^24.15.0 || ^26.0.0"
+  },
+  "packageManager": "pnpm@11.0.9"
 }

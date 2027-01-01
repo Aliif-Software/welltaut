@@ -47,10 +47,14 @@ export function createWtNumericEditor(
 
   const reject = (fieldPath: string, raw: string, canonical: boolean): void => {
     buffer.set({ text: null, canonical });
-    service.setDraft(fieldPath, {
-      ...(options.issue?.() ?? { message: InvalidNumericDraftMessage }),
-      text: raw,
-    });
+    service.setDraft(
+      fieldPath,
+      {
+        ...(options.issue?.() ?? { message: InvalidNumericDraftMessage }),
+        text: raw,
+      },
+      canonical,
+    );
   };
 
   return {

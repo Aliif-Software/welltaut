@@ -339,13 +339,15 @@ export class WtValidation {
     checkQuery(selection);
     const query = selection ?? null;
     if (this.#disposed || !this.engine.isCompiled()) {
-      const selected = Array.isArray(selection) ? new Set<string>(selection) : undefined;
+      const selected = Array.isArray(selection)
+        ? new Set<string>(selection)
+        : selection && 'scopes' in selection
+          ? new Set<string>()
+          : undefined;
       const results = this.#disposed
         ? []
         : (this.#source?.getResolvedResults() ?? []).filter((r) => !selected || selected.has(r.path));
-      const pendingPaths = this.#disposed
-        ? []
-        : (this.#source?.getPendingPaths?.() ?? []).filter((path) => !selected || selected.has(path));
+      const pendingPaths: string[] = [];
       if (selected && !this.#disposed) {
         const present = new Set(results.map((result) => result.path));
         for (const path of selected)
@@ -402,7 +404,7 @@ export class WtValidation {
     const status = this.getValidationStatus([path]);
     let validation = this.engine.isCompiled() ? status.results[0] : undefined;
     const active = this.engine.isCompiled() && !this.#disposed;
-    const response = active ? this.engine.session.execute({ read: [path] }) : undefined;
+    const response = active ? this.engine.readSession.execute({ read: [path] }) : undefined;
     const visible = !active || this.engine.isFieldVisible(path);
     const missing =
       active &&

@@ -86,13 +86,13 @@ constraints that a Core declaration alone cannot express.
 
 ## Packages
 
-| Package | Description |
-|---------|-------------|
-| [`@welltaut/core`](./packages/core) | Zero-dependency computation and rules runtime: AST parser, incremental DAG, transactional state updates, schema transform, validation, tracing, static schema linter, undo/redo history, and state migrations |
-| [`welltaut`](./packages/welltaut) | Unscoped convenience package re-exporting `@welltaut/core` |
-| [`@welltaut/json-schema`](./packages/json-schema) | Compiler for closed JSON Schema records with separate instance checks and annotations |
-| [`@welltaut/angular`](./packages/angular) | Angular 22 Signal Forms (`@angular/forms/signals`) adapter, SSR-safe form-scoped DI (`provideWtForm`, `provideWtEngine`), and custom field renderer registry (`provideWtFieldRenderers`) |
-| [`@welltaut/react`](./packages/react) | React 18/19 hooks (`useWtEngine`, `useWtField`, `useWtCollection`, `useWtHistory`), `<WtForm>` context, recursive `<WtNode>`, pluggable field `renderers`, and headless `<WtCollection>` |
+| Package                                           | Description                                                                                                                                                                                                   |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`@welltaut/core`](./packages/core)               | Zero-dependency computation and rules runtime: AST parser, incremental DAG, transactional state updates, schema transform, validation, tracing, static schema linter, undo/redo history, and state migrations |
+| [`welltaut`](./packages/welltaut)                 | Unscoped convenience package re-exporting `@welltaut/core`                                                                                                                                                    |
+| [`@welltaut/json-schema`](./packages/json-schema) | Compiler for closed JSON Schema records with separate instance checks and annotations                                                                                                                         |
+| [`@welltaut/angular`](./packages/angular)         | Angular 22 Signal Forms (`@angular/forms/signals`) adapter, SSR-safe form-scoped DI (`provideWtForm`, `provideWtEngine`), and custom field renderer registry (`provideWtFieldRenderers`)                      |
+| [`@welltaut/react`](./packages/react)             | React 18/19 hooks (`useWtEngine`, `useWtField`, `useWtCollection`, `useWtHistory`), `<WtForm>` context, recursive `<WtNode>`, pluggable field `renderers`, and headless `<WtCollection>`                      |
 
 ## Quick Start (`@welltaut/core`)
 
@@ -118,8 +118,8 @@ engine.compile({
 const edit = { type: CommandType.SetValue, path: 'qty', payload: 3 } as const;
 const quote = engine.withPreview([edit], (view) => view.explain('total').value);
 
-console.log(quote);                               // '59.85'
-console.log(engine.explain('total').value);       // '39.9'
+console.log(quote); // '59.85'
+console.log(engine.explain('total').value); // '39.9'
 console.log(engine.dispatch(edit).changes.total); // '59.85'
 ```
 
@@ -240,9 +240,7 @@ import { WtFormComponent, WtNodeComponent, provideWtForm } from '@welltaut/angul
   standalone: true,
   imports: [WtFormComponent, WtNodeComponent],
   providers: provideWtForm(),
-  template: `
-    <wt-form [schema]="schema" />
-  `,
+  template: ` <wt-form [schema]="schema" /> `,
 })
 export class InvoiceComponent {
   schema = {
@@ -288,11 +286,11 @@ export function PriceForm() {
 
 ### API Stability Tiers
 
-| Tier | Surfaces |
-|------|----------|
+| Tier                   | Surfaces                                                                                                                                                                                                                                                                                                              |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Stable application API | `WtEngine`, `IWtEngine`, commands, `ChangeSet`, state import and export, collection row identity, `ErrorCode`, `PrecisionMode`, `HiddenValueBehavior`, Decimal helpers, `WtValidation`, `AsyncValidationService`, `EngineHistory`, `SchemaTransform`, `applyMigrations`, `migrateLegacyDecimalState` and `lintSchema` |
-| Stable extension API | `WtPlugin` lifecycle, `EngineOptions.onTrace` and the typed [`@welltaut/core/adapter` contract](./API.md#welltautcoreadapter) for third-party framework integrations |
-| Stable framework APIs | `@welltaut/react` and `@welltaut/angular`. Angular tracks Angular 22's `@angular/forms/signals` API. |
+| Stable extension API   | `WtPlugin` lifecycle, `EngineOptions.onTrace` and the typed [`@welltaut/core/adapter` contract](./API.md#welltautcoreadapter) for third-party framework integrations                                                                                                                                                  |
+| Stable framework APIs  | `@welltaut/react` and `@welltaut/angular`. Angular tracks Angular 22's `@angular/forms/signals` API.                                                                                                                                                                                                                  |
 
 Use the documented package entry points. Internal symbols, generated chunks and private
 implementation files can change independently of these contracts.
@@ -306,15 +304,15 @@ implementation files can change independently of these contracts.
   `attw` in strict mode. An isolated TypeScript consumer emits declarations with
   bundler and NodeNext resolution and runs ESM and CommonJS smoke tests.
 
-| Target | Supported Versions |
-|--------|--------------------|
-| Node.js (`@welltaut/core`, `welltaut`, `@welltaut/json-schema`, `@welltaut/react`) | `^22.12.0 \|\| ^24.15.0 \|\| ^26.0.0` |
-| Node.js (`@welltaut/angular`) | `^22.22.3 \|\| ^24.15.0 \|\| ^26.0.0` |
-| Node.js (workspace development) | `^24.15.0 \|\| ^26.0.0` |
-| Edge / Browser Runtimes (`@welltaut/core`) | ES2022 + `Intl.DateTimeFormat` (Cloudflare Workers, Deno, Bun, modern browsers) |
-| TypeScript | `5.x` / `6.x` (strict mode) |
-| Angular (`@welltaut/angular`) | `^22.0.0` (Signal Forms, partial Ivy) |
-| React (`@welltaut/react`) | `^18.0.0 \|\| ^19.0.0` |
+| Target                                                                             | Supported Versions                                                              |
+| ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Node.js (`@welltaut/core`, `welltaut`, `@welltaut/json-schema`, `@welltaut/react`) | `^22.12.0 \|\| ^24.15.0 \|\| ^26.0.0`                                           |
+| Node.js (`@welltaut/angular`)                                                      | `^22.22.3 \|\| ^24.15.0 \|\| ^26.0.0`                                           |
+| Node.js (workspace development)                                                    | `^24.15.0 \|\| ^26.0.0`                                                         |
+| Edge / Browser Runtimes (`@welltaut/core`)                                         | ES2022 + `Intl.DateTimeFormat` (Cloudflare Workers, Deno, Bun, modern browsers) |
+| TypeScript                                                                         | `5.x` / `6.x` (strict mode)                                                     |
+| Angular (`@welltaut/angular`)                                                      | `^22.0.0` (Signal Forms, partial Ivy)                                           |
+| React (`@welltaut/react`)                                                          | `^18.0.0 \|\| ^19.0.0`                                                          |
 
 CI also installs the packed packages under the latest Node 22 patch and checks
 both module formats. Node 22 is in maintenance until

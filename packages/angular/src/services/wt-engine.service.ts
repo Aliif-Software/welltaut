@@ -36,7 +36,7 @@ import {
 
 import { formatDisplayValue } from '../format-display-value';
 import { tryInjectOptional } from '../try-inject';
-import { OBSERVE_EDIT_RESET } from './edit-reset';
+import { canonicalDrafts, OBSERVE_EDIT_RESET } from './edit-reset';
 import { EngineOwner } from './engine-owner';
 import { EngineSignals, EMPTY_STATE, type WtCollectionOrder, type WtCollectionRow } from './engine-signals';
 
@@ -434,8 +434,15 @@ export class WtEngineService implements OnDestroy {
     return this.validation?.getValidationStatus(paths) ?? null;
   }
 
-  public setDraft(path: string, draft: FieldDraft | undefined): void {
+  public setDraft(path: string, draft: FieldDraft | undefined, canonical = false): void {
     this.validation?.setDraft(path, draft);
+    if (draft) {
+      const stored = this.validation?.getFieldSlice(path).draft;
+      if (stored) {
+        if (canonical) canonicalDrafts.add(stored);
+        else canonicalDrafts.delete(stored);
+      }
+    }
   }
 
   /** Track draft edits directly in the caller's reactive context. */

@@ -374,6 +374,17 @@ export class SchemaTransform {
         toCanonical.set(currentPath, currentPath);
         toAuthoring.set(currentPath, currentPath);
       } else if (field.fields) {
+        if (
+          field.value !== undefined ||
+          field.rule !== undefined ||
+          field.validations !== undefined ||
+          field.precision !== undefined
+        ) {
+          throw new WtProtocolError(
+            ErrorCode.CompileInvalidMetadata,
+            `Group "${currentPath}" cannot define value, rule, validations or precision.`,
+          );
+        }
         if (visited.has(field.fields)) {
           throw new WtProtocolError(
             ErrorCode.CompileInvalidMetadata,

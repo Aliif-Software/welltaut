@@ -17,6 +17,7 @@ import {
 import {
   useCallback,
   useInsertionEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -101,15 +102,15 @@ export function usePlaygroundWorkspace({ initialPresetId, initialHash }: Playgro
   const seededInitialDataRef = useRef(false);
   const hashCheckedRef = useRef(false);
 
-  // Import initial preset domain data once synchronously after engine creation.
-  if (!seededInitialDataRef.current && wt.compiled) {
+  useLayoutEffect(() => {
+    if (seededInitialDataRef.current || !wt.compiled) return;
     seededInitialDataRef.current = true;
     try {
       importStructuredData(wt.engine, startPreset.data, { mode: 'replace' });
     } catch (error) {
       setDataError(error instanceof Error ? error.message : 'Failed to import initial data.');
     }
-  }
+  }, [wt.compiled, wt.engine, startPreset]);
 
   const applyDecodedPayload = useCallback(
     (payload: SharePayload) => {
@@ -138,8 +139,8 @@ export function usePlaygroundWorkspace({ initialPresetId, initialHash }: Playgro
     [wt, loads],
   );
 
-  // Decode untrusted URL hash once on mount (no useEffect).
-  if (!hashCheckedRef.current) {
+  useLayoutEffect(() => {
+    if (hashCheckedRef.current || !seededInitialDataRef.current) return;
     hashCheckedRef.current = true;
     const rawHash = initialHash !== undefined ? initialHash : typeof window !== 'undefined' ? window.location.hash : '';
     if (rawHash.length > 1) {
@@ -156,7 +157,7 @@ export function usePlaygroundWorkspace({ initialPresetId, initialHash }: Playgro
         }
       });
     }
-  }
+  }, [initialHash, loads, wt.validation, applyDecodedPayload]);
 
   const runSchemaCompile = useCallback(
     (source: string) => {
@@ -244,6 +245,12 @@ export function usePlaygroundWorkspace({ initialPresetId, initialHash }: Playgro
     const preset = getPresetById(nextPresetId);
     const nextCompiled = compileInitialPreset(preset.schema, preset.schemaFormat);
     if (!nextCompiled) return;
+    try {
+      wt.compile(nextCompiled.coreSchema);
+    } catch (error) {
+      setSchemaParseError(error instanceof Error ? error.message : 'Failed to compile preset.');
+      return;
+    }
 
     setSchemaFormat(preset.schemaFormat);
     setPresetId(preset.id);
@@ -257,7 +264,6 @@ export function usePlaygroundWorkspace({ initialPresetId, initialHash }: Playgro
     setStagedCommands([]);
     setCompiledState(nextCompiled);
 
-    wt.compile(nextCompiled.coreSchema);
     try {
       importStructuredData(wt.engine, preset.data, { mode: 'replace' });
     } catch (error) {

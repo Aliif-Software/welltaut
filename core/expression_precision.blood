@@ -51,56 +51,44 @@ priv fn call_mode(p: Promotion, name: str, modes: [OperandMode]) -> OperandMode 
         if modes[0] is .Conflict || modes.len() < 3 { return modes[0] }
         return modes[2]
     }
-    if name == "IF" || name == "COALESCE" || name == "MIN" || name == "MAX" ||
+    if name == "MIN" || name == "MAX" ||
         name == "SUM" || name == "AVG" || name == "MOD" || name == "POWER" {
-        let first: u64 = if name == "IF" { 1 } else { 0 }
         let result = OperandMode.Neutral
-        for i in first..modes.len() { result = combine_modes(p, result, modes[i]) }
+        for i in 0..modes.len() { result = combine_modes(p, result, modes[i]) }
         return result
     }
     .Neutral
 }
 
-priv fn infer_mode(expr: Expression, id: u64, p: Promotion, host: HostFunctions, item: OperandMode, mut conflicts: Set<u64>) -> OperandMode {
+// Standalone strict evaluation records only the operands actually read.
+priv fn evaluated_mode(expr: Expression, id: u64, p: Promotion, frame: CallFrame) -> OperandMode {
     if reference_path(expr, id) is .Some(path) {
-        if path == "$$item" { return item }
+        if path == "$$item" { return frame.item_mode }
         return p.paths.lookup(path) ?? OperandMode.Neutral
     }
-    let mode = match expr.nodes[id] {
+    match expr.nodes[id] {
         Node.Unary { op, argument } => {
-            let inner = infer_mode(expr, argument, p, host, item, mut conflicts)
-            if op == "-" { inner } else { OperandMode.Neutral }
+            if op == "-" { frame.modes.lookup(argument) ?? OperandMode.Neutral } else { OperandMode.Neutral }
         },
         Node.Binary { op, left, right } => {
-            let a = infer_mode(expr, left, p, host, item, mut conflicts)
-            let b = infer_mode(expr, right, p, host, item, mut conflicts)
-            if op == "&&" || op == "||" { return .Neutral }
-            let result = combine_modes(p, a, b)
-            if op == "+" || op == "-" || op == "*" || op == "/" { result }
-            else {
-                if result is .Conflict { let _ = conflicts.insert(id) }
-                OperandMode.Neutral
-            }
+            if op != "+" && op != "-" && op != "*" && op != "/" { return .Neutral }
+            combine_modes(p, frame.modes.lookup(left) ?? OperandMode.Neutral, frame.modes.lookup(right) ?? OperandMode.Neutral)
         },
-        Node.Conditional { test_id, yes, no } => {
-            let _ = infer_mode(expr, test_id, p, host, item, mut conflicts)
-            let a = infer_mode(expr, yes, p, host, item, mut conflicts)
-            let b = infer_mode(expr, no, p, host, item, mut conflicts)
-            combine_modes(p, a, b)
-        },
+        Node.Conditional { .. } => frame.modes.lookup(id) ?? OperandMode.Neutral,
         Node.Call { name, args } => {
+            if frame.definitions.contains(name) { return .Neutral }
+            if name == "IF" || name == "COALESCE" { return frame.modes.lookup(id) ?? OperandMode.Neutral }
             let modes = Vec.new<OperandMode>()
-            let builtin = !host.definitions.contains(name)
-            for i in 0..args.len() {
-                let bound = if builtin && i > 0 && is_iterator(name) { modes[0] } else { item }
-                modes.push(infer_mode(expr, args[i], p, host, bound, mut conflicts))
-            }
-            if builtin { call_mode(p, name, modes) } else { OperandMode.Neutral }
+            for child in args { modes.push(frame.modes.lookup(child) ?? OperandMode.Neutral) }
+            call_mode(p, name, modes)
         },
         _ => OperandMode.Neutral,
     }
-    if mode is .Conflict { let _ = conflicts.insert(id) }
-    mode
+}
+
+priv fn select_mode(mut frame: CallFrame, parent: u64, child: u64) {
+    let mode = frame.modes.lookup(child) ?? OperandMode.Neutral
+    frame.modes.insert(parent, mode)
 }
 
 // The decimal mask is independent of precision inference. Numeric strings

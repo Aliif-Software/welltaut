@@ -209,7 +209,7 @@ export function createExpressionTools(runtime: Host) {
     readonly #options: ParserOptions;
     constructor(options: ParserOptions = {}) {
       const depth = options.maxDepth ?? defaultDepth;
-      if (!Number.isInteger(depth) || depth < 1) throw new WtProtocolError('COMPILE_INVALID_METADATA', 'maxDepth');
+      if (!Number.isInteger(depth) || depth < 4) throw new WtProtocolError('COMPILE_INVALID_METADATA', 'maxDepth');
       this.#options = cloneData(options);
       // Cap actual recursion at the portable stack limit.
       this.#options.maxDepth = Math.min(depth, 512);

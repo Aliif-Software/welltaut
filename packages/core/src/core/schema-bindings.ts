@@ -54,11 +54,13 @@ export function scopedBindingError(dep: string, path: string): string | undefine
   if (/^\$parent(?:0\d*|1)\./.test(dep)) {
     return `Invalid parent alias "${dep}" at "${path}". Use $parent, $parent2 or higher.`;
   }
+  if (dep === '$item' || dep.startsWith('$item[') || (dep.startsWith('$item.') && dep !== '$item.index'))
+    return `Iterator reference "${dep}" is out of scope at "${path}".`;
   const parent = PARENT_DEPENDENCY.exec(dep);
   if (dep === '$index' || dep === '$item.index' || parent?.[2] === 'index') {
     const level = parent ? Number(parent[1] ?? 1) : 0;
     if (nestingDepth(path) <= level) return `Row index "${dep}" is out of scope at "${path}".`;
-  } else if (parent && nestingDepth(path) === 0) {
+  } else if (parent && nestingDepth(path) < Number(parent[1] ?? 1)) {
     return `Parent reference "${dep}" requires an enclosing collection row at "${path}".`;
   }
   return undefined;
@@ -171,7 +173,7 @@ export function declaredField(path: string, schema: Readonly<WtSchema>): WtField
 }
 
 export function resolvesDependency(dep: string, schema: Readonly<WtSchema>): boolean {
-  if (Object.hasOwn(schema, dep)) return true;
+  if (Object.hasOwn(schema, dep)) return !schema[dep]?.group && !schema[dep]?.collection;
   if (dep.includes('[') === false) return false;
   const base = indexedArrayBase(dep);
   if (base !== undefined) {
@@ -180,7 +182,8 @@ export function resolvesDependency(dep: string, schema: Readonly<WtSchema>): boo
   }
   const collection = trailingCollection(dep);
   if (collection !== undefined) return declaredField(collection, schema)?.collection !== undefined;
-  return declaredField(dep, schema) !== undefined;
+  const target = declaredField(dep, schema);
+  return target !== undefined && !target.group && !target.collection;
 }
 
 export interface SchemaDiagnostic {

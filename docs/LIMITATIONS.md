@@ -83,13 +83,13 @@ Invalid literals fail compilation or metadata patching, including in
 dead branches and empty row templates. See the [syntax table](../API.md#syntax)
 and [M4 migration guide](./MIGRATION-0.3.md#m4-audit-patterns).
 
-| Limit | Maximum |
-| --- | --- |
-| Source length, group depth, finite repeat count | 200 UTF-16 units, 16, 100 |
-| Expanded nodes, instructions, intervals per class | 1,024, 512, 256 |
-| Encoded program and transient typed arrays | 32 KiB and 128 KiB |
-| Subject length and work | 16,384 UTF-16 units and 1,048,576 work units |
-| Encoded cache per engine, including speculative records | 128 entries and 512 KiB |
+| Limit                                                   | Maximum                                      |
+| ------------------------------------------------------- | -------------------------------------------- |
+| Source length, group depth, finite repeat count         | 200 UTF-16 units, 16, 100                    |
+| Expanded nodes, instructions, intervals per class       | 1,024, 512, 256                              |
+| Encoded program and transient typed arrays              | 32 KiB and 128 KiB                           |
+| Subject length and work                                 | 16,384 UTF-16 units and 1,048,576 work units |
+| Encoded cache per engine, including speculative records | 128 entries and 512 KiB                      |
 
 A valid pattern can still fail with `input` or `steps`. Handle a failed
 `EvalResult` before reading its boolean. The work and workspace budgets

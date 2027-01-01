@@ -168,7 +168,7 @@ priv fn compile_field_with(mut s: Session, path: str, field: Declaration, names:
             let rule = Predicate { expr: move expr, dependencies: move inputs, explicit_decimal }
             s.visibility.rules.insert(path.clone(), move rule)
             if visibility.on_hide == "omit" { let _ = s.visibility.omit_on_hide.insert(path.clone()) }
-            if visibility.on_hide == "reset" { let _ = s.visibility.reset_on_hide.insert(path.clone()) }
+            if visibility.on_hide == "reset" && field.rule.is_none() { let _ = s.visibility.reset_on_hide.insert(path.clone()) }
         }
     }
     if !field.checks.is_empty() {
@@ -250,7 +250,7 @@ priv fn compile_candidate(move layout: Layout, move today: Option<str>, move inp
     if s.layout.positions { index_positions(mut s) }
     if !symbols.templates.is_empty() {
         for i in 0..symbols.templates.len() {
-            compile_field(mut s, symbols.templates.keys_view()[i], symbols.templates.values_view()[i], symbols.names, true, mut values, mut parsed)?
+            compile_field_with(mut s, symbols.templates.keys_view()[i], symbols.templates.values_view()[i], symbols.names, symbols.templates, true, true, mut values, mut parsed)?
         }
         if full_plan(s.graph).is_none() { fail graph_cycle(s.graph) }
         // The initial compile checks hypothetical rows. A live declaration

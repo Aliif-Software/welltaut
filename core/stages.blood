@@ -70,7 +70,9 @@ priv fn open_stage(mut live: LiveSession, trace: bool) -> str fails { SessionIss
         candidate.begin()
     }
     let imported = size > 0 && live.stages[size - 1].imported
-    live.stages.push(Stage { state: move candidate, imported })
+    let child = Stage { state: move candidate, imported }
+    if size > 0 { child.derived.count = live.stages[size - 1].derived.count }
+    live.stages.push(move child)
     stage_started(live)
 }
 
@@ -118,7 +120,7 @@ priv fn replace_stage(mut s: Session, move candidate: Session) {
 }
 
 priv fn prepare_read(mut s: Session, kind: str, query: std.json.Value) fails { SessionIssue } {
-    if kind == "schema" || kind == "patternStats" || kind == "precision" || kind == "dependencies" || kind == "rows" || kind == "row" || kind == "validationFunctions" || kind == "validationPaths" { return }
+    if kind == "schema" || kind == "patternStats" || kind == "precision" || kind == "dependencies" || kind == "rows" || kind == "row" || kind == "validationFunctions" || (kind == "validationPaths" && query is std.json.Value.Null) { return }
     if kind == "cell" || kind == "explain" || kind == "lookup" {
         let .Some(path) = query.as_str() else { fail bad_request(kind) }
         flush_path(mut s, path)?
@@ -254,15 +256,17 @@ priv fn read_or_write_stage(mut live: LiveSession, index: u64, kind: str, query:
     if kind == "planImport" {
         return import_removals(live, query)?
     }
-    if kind == "import" {
-        let draft = prepare_import(live.engine.layout, query, false)?
+    if kind == "import" || kind == "restore" {
+        let draft = prepare_import(live.engine.layout, query, kind == "restore")?
         // Keep unchanged computed cells just as an unstaged import does.
         // Pending writes can make the previous computed cells stale.
-        let next = if live.engine.dirty.is_empty() {
+        let reuse = kind == "import" && live.engine.dirty.is_empty()
+        let next = if reuse {
             compile_replacement(move draft, live.engine, true)?
         } else {
             compile_candidate(move draft.layout, live.engine.today.clone(), .Some(move draft.inputs), live.engine.host, true)?
         }
+        if !reuse { next.patterns = live.engine.patterns.clone() }
         next.trace = std.mem.replace(mut live.engine.trace, EvaluationTrace {})
         live.engine = move next
         live.stages[index].imported = true
@@ -313,6 +317,10 @@ priv fn commit_stage(mut live: LiveSession, index: u64) -> str fails { SessionIs
     if index > 0 {
         bind_pending_rows(mut live.stages[index])?
         let .Some(child) = live.stages.try_pop() else { fail no_transaction() }
+        // The structured import belongs to its parent. A savepoint may
+        // edit unrelated fields but cannot consume its parent's plan.
+        child.plan = std.mem.replace(mut live.stages[index - 1].plan, .None)
+        child.cursor = live.stages[index - 1].cursor
         live.stages[index - 1] = move child
         return staged_ok(live)
     }
@@ -356,7 +364,7 @@ priv fn stage_command(mut live: LiveSession, request: std.json.Value) -> str fai
     if !live.stages.is_empty() && live.stages[live.stages.len() - 1].derived.depth > 0 && kind != "read" && kind != "discard" {
         fail bad_request("derive")
     }
-    if kind == "apply" || kind == "read" || kind == "import" || kind == "planImport" ||
+    if kind == "apply" || kind == "read" || kind == "import" || kind == "restore" || kind == "planImport" ||
         kind == "structuredBegin" || kind == "structuredNext" || kind == "structuredImport" {
         if live.stages.is_empty() { fail no_transaction() }
         let index = live.stages.len() - 1

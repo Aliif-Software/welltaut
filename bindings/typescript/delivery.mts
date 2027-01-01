@@ -28,16 +28,8 @@ export class DispatchQueue {
     if (this.#reserved >= this.#limit) throw new WtProtocolError('REENTRANT_TRANSACTION');
     this.#reserved++;
     try {
-      const malformed =
-        !plainRecord(action) || ('type' in action && action.type === 'PATCH_METADATA' && !plainRecord(action.payload));
-      const copy = cloneData(action);
-      if (plainRecord(action)) {
-        for (const key of Object.getOwnPropertyNames(action)) {
-          if (!Object.hasOwn(copy, key))
-            Object.defineProperty(copy, key, { value: cloneData(Reflect.get(action, key)), enumerable: true });
-        }
-      }
-      this.#items.push({ value: copy, malformed });
+      const copy = cloneData(action, true);
+      this.#items.push({ value: copy, malformed: !plainRecord(copy) });
     } catch (error) {
       this.#reserved--;
       throw error;

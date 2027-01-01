@@ -4,15 +4,15 @@ Upgrade snapshot readers before enabling a new writer. The new engine always
 exports V2, even when no one has moved a row. Keep an untouched V1 backup
 if an older client may need to reopen the file.
 
-| Change | Check your application | Action |
-| --- | --- | --- |
-| [M1](#m1-handle-the-move-command) | Exhaustive command handlers | Handle `MoveItem` and keep the key. Enable position bindings only for schemas using them. |
-| [M2](#m2-observe-order-and-container-presence) | Lists, projections and view mocks | Observe order and presence even with empty value maps. Choose presentation order for sorted displays. |
-| [M3](#m3-persist-both-wire-versions-safely) | Stored files, transports and migrations | Accept V1 and V2 before writing V2. Preserve sparse paths, explicit presence, order and default policy. |
-| [M4](#m4-audit-patterns) | Static and dynamic `MATCH` rules | Check the supported syntax and work limits before rollout. |
-| [M5](#m5-keep-previews-read-only) | Plugins, validation and scenario editors | Move registrations to setup. Read staged validation through the preview view. |
-| [M6](#m6-observe-committed-changes) | External stores and autosave | Observe committed revisions for editors. Filter emitted input changes for persistence. |
-| [M7](#m7-migrate-angular-collections-to-headless-templates) | Angular apps using `<wt-collection>` | Provide `<ng-template wtCollectionTemplate ...>` and move table markup and styles into your application. |
+| Change                                                      | Check your application                   | Action                                                                                                   |
+| ----------------------------------------------------------- | ---------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| [M1](#m1-handle-the-move-command)                           | Exhaustive command handlers              | Handle `MoveItem` and keep the key. Enable position bindings only for schemas using them.                |
+| [M2](#m2-observe-order-and-container-presence)              | Lists, projections and view mocks        | Observe order and presence even with empty value maps. Choose presentation order for sorted displays.    |
+| [M3](#m3-persist-both-wire-versions-safely)                 | Stored files, transports and migrations  | Accept V1 and V2 before writing V2. Preserve sparse paths, explicit presence, order and default policy.  |
+| [M4](#m4-audit-patterns)                                    | Static and dynamic `MATCH` rules         | Check the supported syntax and work limits before rollout.                                               |
+| [M5](#m5-keep-previews-read-only)                           | Plugins, validation and scenario editors | Move registrations to setup. Read staged validation through the preview view.                            |
+| [M6](#m6-observe-committed-changes)                         | External stores and autosave             | Observe committed revisions for editors. Filter emitted input changes for persistence.                   |
+| [M7](#m7-migrate-angular-collections-to-headless-templates) | Angular apps using `<wt-collection>`     | Provide `<ng-template wtCollectionTemplate ...>` and move table markup and styles into your application. |
 
 ## Upgrading from a release candidate
 
@@ -29,12 +29,12 @@ arguments to `editor.input(value, value)` after a full-field paste or drop.
 These changes first shipped in RC.3. For example, set `x` to
 `[[99, 99], [-99]]` and run the following rules on a default engine.
 
-| Rule | Field precision | Before (0.2.0 and RC.2) | After (RC.3 and RC.4) |
-| --- | --- | --- | --- |
-| `COUNT(x)` | Decimal | `"2"` | `"3"` |
-| `COUNT(x)` | Standard | `2` | `2` |
-| `SUM(x) / COUNT(x)` | Decimal | `EVAL_TYPE_MISMATCH` | `"33"`, the same as `AVG(x)` |
-| `DECIMAL("0.1") + DECIMAL("0.2")` | Unspecified | `EVAL_TYPE_MISMATCH` | `"0.3"` |
+| Rule                              | Field precision | Before (0.2.0 and RC.2) | After (RC.3 and RC.4)        |
+| --------------------------------- | --------------- | ----------------------- | ---------------------------- |
+| `COUNT(x)`                        | Decimal         | `"2"`                   | `"3"`                        |
+| `COUNT(x)`                        | Standard        | `2`                     | `2`                          |
+| `SUM(x) / COUNT(x)`               | Decimal         | `EVAL_TYPE_MISMATCH`    | `"33"`, the same as `AVG(x)` |
+| `DECIMAL("0.1") + DECIMAL("0.2")` | Unspecified     | `EVAL_TYPE_MISMATCH`    | `"0.3"`                      |
 
 Decimal `COUNT` now counts every non-null leaf, including repeated references
 to the same values. If you need the number of non-null top-level entries,
@@ -161,7 +161,7 @@ function observeLists(
   invalidateList: (path: string) => void,
   invalidateContainer: (path: string) => void,
 ) {
-  return engine.subscribe(change => {
+  return engine.subscribe((change) => {
     for (const path of change.orderChangedPaths ?? []) {
       // A removed parent's old child path may no longer be a collection.
       invalidateList(path);
@@ -223,10 +223,10 @@ original engine identities. The remapping rule below applies to snapshots.
 
 ## M3. Persist both wire versions safely
 
-| Reader | V1 file | V2 file |
-| --- | --- | --- |
-| 0.2 | Existing behavior | Rejects with `UnsupportedStateVersion` before mutation |
-| 0.3 | Numeric order, defaults on | Saved order and presence, defaults off |
+| Reader | V1 file                    | V2 file                                                |
+| ------ | -------------------------- | ------------------------------------------------------ |
+| 0.2    | Existing behavior          | Rejects with `UnsupportedStateVersion` before mutation |
+| 0.3    | Numeric order, defaults on | Saved order and presence, defaults off                 |
 
 Both formats accept an explicit `applyDefaults` option. Keep application
 `schemaVersion` separate from the file's `version`. Older files can omit
@@ -237,7 +237,9 @@ options before restoring. Calculated fields and diagnostics are recomputed.
 ```ts
 import type { EngineStateV1, EngineStateV2, ExportedEngineState } from '@welltaut/core';
 
-interface LegacyBackup extends EngineStateV1 { savedAt: number }
+interface LegacyBackup extends EngineStateV1 {
+  savedAt: number;
+}
 type SavedFile = ExportedEngineState & { savedAt: number };
 
 function saveAfterRestore(engine: WtEngine, file: ExportedEngineState): EngineStateV2 {
@@ -261,7 +263,12 @@ distinct. A full V2 file for a reordered empty item template can look like this.
   "version": 2,
   "values": {},
   "errors": {},
-  "rowKeys": { "items": [{ "key": "A", "index": 0 }, { "key": "C", "index": 8 }] },
+  "rowKeys": {
+    "items": [
+      { "key": "A", "index": 0 },
+      { "key": "C", "index": 8 }
+    ]
+  },
   "order": { "items": ["C", "A"] },
   "presentContainers": ["items"]
 }
@@ -278,14 +285,14 @@ stable across server assignments.
 ```ts
 function replaceKey(file: ExportedEngineState, oldKey: string, newKey: string): ExportedEngineState {
   const rows = file.rowKeys?.materials;
-  if (!rows?.some(row => row.key === oldKey)) return file;
-  if (!newKey.trim() || rows.some(row => row.key === newKey)) throw new Error('Invalid key');
-  const materials = rows.map(row => row.key === oldKey ? { ...row, key: newKey } : row);
+  if (!rows?.some((row) => row.key === oldKey)) return file;
+  if (!newKey.trim() || rows.some((row) => row.key === newKey)) throw new Error('Invalid key');
+  const materials = rows.map((row) => (row.key === oldKey ? { ...row, key: newKey } : row));
   const rowKeys = { ...file.rowKeys, materials };
   if (file.version === 1) return { ...file, rowKeys };
   const keys = file.order.materials;
   if (!keys) throw new Error('Missing materials order');
-  const order = { ...file.order, materials: keys.map(key => key === oldKey ? newKey : key) };
+  const order = { ...file.order, materials: keys.map((key) => (key === oldKey ? newKey : key)) };
   return { ...file, rowKeys, order };
 }
 ```
@@ -307,18 +314,18 @@ visibility and validation expressions, including templates with no rows,
 patches and schemas saved for replay. Test real subjects as well. A
 source can compile and still exceed the runtime budget.
 
-| Existing pattern or use | 0.3 behavior | Migration |
-| --- | --- | --- |
-| `^[A-Z][A-Z0-9]*-[A-Z0-9]+$` | Continues to accept `HW-01`. | Keep both anchors for a complete SKU. |
-| `^-?(0\|[1-9][0-9]*)(\.[0-9]+)?$` | Continues to accept `10.50` and reject `01`. | Preserve the escaped decimal point. |
-| `^.$` on a surrogate pair | Still false. A lone surrogate can match. | Count UTF-16 units. |
-| `a*a+`, `(a\|aa)+b` | Former overlap rejections now have bounded boolean results. | Review code that expected an error. |
-| `a(?=b)`, `(?<=a)b` | Lookaround is unsupported. | For these two boolean searches use `ab`. Review other assertions individually. |
-| `(?<part>a)`, `a+?` | Named groups and lazy repetition are unsupported. | Use `(a)` and `a+` for these boolean cases. |
-| `[]`, `[^]`, `\0`, stray `{` | Empty classes and stray braces are syntax errors. The zero escape is unsupported. | Use `[\s\S]` for any unit, `\x00` for NUL and `\{` for a literal brace. |
-| `MATCH(text, '[')` | Invalid string literals fail even in dead branches. | Handle `COMPILE_INVALID_SYNTAX` on compile, patch and schema restore. Inspect `details.reason` and `details.offset`. |
-| `MATCH(text, source)` with `source` equal to `[` | The dynamic call reports `EVAL_INVALID_ARGUMENT` and `patternProblem` equal to `syntax`. | Keep failures distinct from a successful false result. |
-| Subject longer than 16,384 units | Even an empty pattern fails with `input`. | Validate size before evaluation. Truncation can change a match. |
+| Existing pattern or use                          | 0.3 behavior                                                                             | Migration                                                                                                            |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `^[A-Z][A-Z0-9]*-[A-Z0-9]+$`                     | Continues to accept `HW-01`.                                                             | Keep both anchors for a complete SKU.                                                                                |
+| `^-?(0\|[1-9][0-9]*)(\.[0-9]+)?$`                | Continues to accept `10.50` and reject `01`.                                             | Preserve the escaped decimal point.                                                                                  |
+| `^.$` on a surrogate pair                        | Still false. A lone surrogate can match.                                                 | Count UTF-16 units.                                                                                                  |
+| `a*a+`, `(a\|aa)+b`                              | Former overlap rejections now have bounded boolean results.                              | Review code that expected an error.                                                                                  |
+| `a(?=b)`, `(?<=a)b`                              | Lookaround is unsupported.                                                               | For these two boolean searches use `ab`. Review other assertions individually.                                       |
+| `(?<part>a)`, `a+?`                              | Named groups and lazy repetition are unsupported.                                        | Use `(a)` and `a+` for these boolean cases.                                                                          |
+| `[]`, `[^]`, `\0`, stray `{`                     | Empty classes and stray braces are syntax errors. The zero escape is unsupported.        | Use `[\s\S]` for any unit, `\x00` for NUL and `\{` for a literal brace.                                              |
+| `MATCH(text, '[')`                               | Invalid string literals fail even in dead branches.                                      | Handle `COMPILE_INVALID_SYNTAX` on compile, patch and schema restore. Inspect `details.reason` and `details.offset`. |
+| `MATCH(text, source)` with `source` equal to `[` | The dynamic call reports `EVAL_INVALID_ARGUMENT` and `patternProblem` equal to `syntax`. | Keep failures distinct from a successful false result.                                                               |
+| Subject longer than 16,384 units                 | Even an empty pattern fails with `input`.                                                | Validate size before evaluation. Truncation can change a match.                                                      |
 
 ```ts
 import { checkPattern, testPattern } from '@welltaut/core';
@@ -357,14 +364,13 @@ Preview plugins can still return commands to change the scenario.
 import { CommandType, type WtValidation } from '@welltaut/core';
 
 function installChecks(validation: WtValidation) {
-  validation.registerValidator('positive', value => typeof value === 'number' && value > 0);
+  validation.registerValidator('positive', (value) => typeof value === 'number' && value > 0);
 }
 
 function propose(validation: WtValidation, rowKey: string, qty: number) {
   const path = validation.engine.resolveCollectionPath('items', rowKey, 'qty');
-  return validation.withPreview(
-    [{ type: CommandType.SetValue, path, payload: qty }],
-    view => view.getValidationStatus({
+  return validation.withPreview([{ type: CommandType.SetValue, path, payload: qty }], (view) =>
+    view.getValidationStatus({
       scopes: [{ kind: 'row', path: 'items', rowKey }],
     }),
   );
@@ -407,7 +413,7 @@ order, presence or errors, include those changes in your filter.
 import type { WtEngine } from '@welltaut/core';
 
 function watchValues(engine: WtEngine, saveInputs: () => void) {
-  return engine.subscribe(change => {
+  return engine.subscribe((change) => {
     if (Object.keys(change.changes).length || change.deletedPaths.length) saveInputs();
   });
 }
@@ -430,7 +436,7 @@ function watchEditor(validation: WtValidation, refresh: (next: AdapterSnapshot) 
     last = next;
     refresh(next);
   };
-  const stop = subscribeAdapter(engine, event => update(event.snapshot), validation);
+  const stop = subscribeAdapter(engine, (event) => update(event.snapshot), validation);
   update(getAdapterSnapshot(engine, validation));
   return stop;
 }
@@ -483,11 +489,11 @@ After (`0.3.0-alpha.2` and later)
   >
     <button type="button" [disabled]="disabled" (click)="append()">Add</button>
     @for (row of rows; track row.key; let pos = $index) {
-      <div>
-        <wt-field [fieldName]="resolveFieldPath(row.key, 'description')" [hideLabel]="true" />
-        <button type="button" [disabled]="disabled || pos === 0" (click)="moveByKey(row.key, pos - 1)">Up</button>
-        <button type="button" [disabled]="disabled" (click)="removeByKey(row.key)">Remove</button>
-      </div>
+    <div>
+      <wt-field [fieldName]="resolveFieldPath(row.key, 'description')" [hideLabel]="true" />
+      <button type="button" [disabled]="disabled || pos === 0" (click)="moveByKey(row.key, pos - 1)">Up</button>
+      <button type="button" [disabled]="disabled" (click)="removeByKey(row.key)">Remove</button>
+    </div>
     }
   </ng-template>
 </wt-collection>

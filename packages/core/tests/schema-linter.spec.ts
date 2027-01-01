@@ -2,11 +2,16 @@ import { describe, it, expect } from 'vitest';
 
 import { CommandType, ErrorCode, SchemaLintCode, ValidationRuleName } from '../src/constants';
 import { WtEngine } from '../src/core/engine';
-import { HiddenValueBehavior, type WtSchema } from '../src/core/model';
+import { HiddenValueBehavior, PrecisionMode, type WtSchema } from '../src/core/model';
 import { lintSchema } from '../src/validation/schema-linter';
 import { WtValidation } from '../src/validation/wt-validation';
 
 describe('lintSchema', () => {
+  it('recognizes the scale of signed bases in POWER', () => {
+    expect(
+      lintSchema({ x: { rule: 'POWER(-0.1,37)', precision: PrecisionMode.Decimal } }).issues.map((i) => i.code),
+    ).toContain('UNROUNDED_DECIMAL_DIVISION');
+  });
   describe('shared compile diagnostics', () => {
     const validation = (rule: string) => ({ validations: [{ rule, message: 'Rejected' }] });
     const visibility = (rule: string) => ({

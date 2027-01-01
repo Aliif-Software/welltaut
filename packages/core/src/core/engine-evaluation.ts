@@ -251,7 +251,11 @@ export class EngineEvaluation {
   }
 
   stagePendingValue(path: string, node: ValueNode): void {
-    if (node.kind === 'value' && path.includes('.') && !this.model.schema[path]?.rule) {
+    if (
+      node.kind === 'value' &&
+      path.includes('.') &&
+      (!Object.hasOwn(this.model.schema, path) || !this.model.schema[path]?.rule)
+    ) {
       this.model.containers.include(path, this.tx.frameManager.currentFrame());
     }
     this.tx.frameManager.stageValue(path, node);
@@ -344,7 +348,7 @@ export class EngineEvaluation {
     const cached = this.model.visibilityStore.getTxCached(path);
     if (cached !== undefined) return cached;
 
-    const field = this.model.schema[path];
+    const field = Object.hasOwn(this.model.schema, path) ? this.model.schema[path] : undefined;
     const compiled = this.model.compiledFields.get(path);
     if (!field?.visibility?.rule || !compiled?.visibilityAST?.ok || !compiled.visibilityBindings) {
       return { visible: !field?.visibility?.rule };
@@ -381,6 +385,7 @@ export class EngineEvaluation {
     const raw =
       node.kind === 'value' &&
       typeof node.value === 'string' &&
+      Object.hasOwn(this.model.schema, path) &&
       isDecimalInput(this.model.schema[path], this.model.defaultPrecision)
         ? { ...node, decimal: true as const }
         : node;
@@ -559,7 +564,8 @@ export class EngineEvaluation {
       const frame = this.tx.frameManager.currentFrame();
       if (!frame) return;
       const baseline = (frame.validationRanks ??= new Map());
-      if (!baseline.has(owner)) baseline.set(owner, before);
+      const key = `${owner.collectionPath}[${owner.index}]`;
+      if (!baseline.has(key)) baseline.set(key, { owner, before });
     }
   };
 
@@ -671,7 +677,7 @@ export class EngineEvaluation {
     const schema = this.model.schema;
     let ownerOverride: ValueNode | undefined;
     if (valueOverride !== undefined) {
-      const field = schema[path];
+      const field = Object.hasOwn(schema, path) ? schema[path] : undefined;
       const existing = this.readRawNode(path);
       const decimal =
         isDecimalInput(field, this.model.defaultPrecision) && typeof valueOverride === 'string'

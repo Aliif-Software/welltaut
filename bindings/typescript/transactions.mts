@@ -7,7 +7,7 @@ import { fieldNode, previewView } from './engine-view.mts';
 import type { Engine } from './engine.mjs';
 import { WtProtocolError } from './errors.mts';
 import type { PreviewView } from './plugins.mjs';
-import type { Mutation, Session, Snapshot, StructuredImport, Updates } from './protocol.mjs';
+import type { Mutation, RestoreRequest, Session, Snapshot, StructuredImport, Updates } from './protocol.mjs';
 import { accepted, request } from './request.mts';
 import { RowIndex, type RowListings } from './rows.mts';
 import { executeWrite, type CapturedWrite, type ScalarPublication } from './scalar.mts';
@@ -21,6 +21,7 @@ function writeRequest<C extends CapturedWrite>(session: Session, command: C) {
 
 export interface CommitOptions extends ScalarPublication {
   silent?: boolean;
+  boardStaged?: boolean;
   frame?: Frame;
   imported?: boolean;
   actions?: readonly Action[];
@@ -153,6 +154,7 @@ export class Transactions {
             for (const index of indices) send({ type: 'REMOVE_ITEM', path, index, origin: 'SYSTEM' });
           }
         }
+        const previous = this.#events.plugins.derives ? request(this.readSession, { read: null }) : undefined;
         request(this.#owner.session, { stage: { import: { state, options } } });
         this.#frame!.imported = true;
         this.#frame!.rows.clear();
@@ -171,7 +173,8 @@ export class Transactions {
           if (!input(path) || Object.hasOwn(state.values, path)) continue;
           if (defaults && field.value !== undefined)
             send({ type: 'SET_VALUE', path, payload: field.value, origin: 'SYSTEM' });
-          else if (this.#owner.getBlackboard().has(path)) send({ type: 'DELETE', path, origin: 'SYSTEM' });
+          else if (previous && (Object.hasOwn(previous.values, path) || Object.hasOwn(previous.errors, path)))
+            send({ type: 'DELETE', path, origin: 'SYSTEM' });
         }
       });
     }
@@ -209,7 +212,9 @@ export class Transactions {
     return isolated;
   }
 
-  #derive(frame: Frame, command: Action): Action[] {
+  #derive(frame: Frame, command: Action, depth: number): Action[] {
+    const priorDepth = this.#dispatchDepth;
+    this.#dispatchDepth = depth;
     const next: Action[] = [];
     const prior = this.#deriving;
     this.#deriving = true;
@@ -220,6 +225,7 @@ export class Transactions {
         next.push(derived);
       });
     } finally {
+      this.#dispatchDepth = priorDepth;
       this.#deriving = prior;
     }
     return next;
@@ -234,9 +240,9 @@ export class Transactions {
       // Keep public commands in the host for metadata removal and pre-move
       // history. Visit each subtree before its siblings, as stage.derive does.
       const pending: { action: Action; depth: number }[] = [];
-      let depth = 0;
+      let depth = this.#dispatchDepth;
       for (;;) {
-        const next = this.#derive(frame, current);
+        const next = this.#derive(frame, current, depth);
         if (next.length && depth >= this.#limits.maxDerivationPasses)
           throw new WtProtocolError('MAX_DERIVATION_PASSES_EXCEEDED');
         for (let i = next.length - 1; i >= 0; i--) pending.push({ action: next[i], depth: depth + 1 });
@@ -456,6 +462,25 @@ export class Transactions {
     frame.moveDelta = { moves: frame.moves, before };
   }
 
+  restoreHistory(operation: { restore: RestoreRequest } | { batch: Mutation[] }, silent = false) {
+    const session = this.#owner.session;
+    const identity = this.#events.start();
+    const imported = 'restore' in operation;
+    if (!this.#stageBoard) return this.#publish(identity, request(session, operation), { imported, silent });
+    if (this.#frame) throw new WtProtocolError('WT_TRANSACTION_ALREADY_ACTIVE');
+    request(session, { stage: { begin: null } });
+    let result: Updates;
+    try {
+      if ('restore' in operation) request(session, { stage: operation });
+      else for (const apply of operation.batch) request(session, { stage: { apply } });
+      result = this.#finish(this.#createFrame());
+    } catch (error) {
+      request(session, { stage: { discard: null } });
+      throw error;
+    }
+    return this.#publish(identity, result, { imported, silent, boardStaged: true });
+  }
+
   #finish(frame: Frame): Updates {
     const session = this.#owner.session;
     if (!this.#stageBoard && !frame.moves.length) return writeRequest(session, { stage: { finish: null } });
@@ -468,7 +493,11 @@ export class Transactions {
       undo = this.#stageBoard?.(prepared);
       request(session, { stage: { publish: null } });
     } catch (error) {
-      undo?.();
+      try {
+        undo?.();
+      } catch (rollback) {
+        throw new AggregateError([error, rollback], 'Commit and blackboard rollback failed');
+      }
       throw error;
     } finally {
       this.#publishingBoard = false;

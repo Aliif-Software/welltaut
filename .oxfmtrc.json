@@ -1,42 +1,35 @@
 {
-	"$schema": "./node_modules/oxfmt/configuration_schema.json",
-	"printWidth": 120,
-	"tabWidth": 2,
-	"useTabs": false,
-	"semi": true,
-	"singleQuote": true,
-	"jsxSingleQuote": false,
-	"trailingComma": "all",
-	"bracketSpacing": true,
-	"bracketSameLine": false,
-	"arrowParens": "always",
-	"endOfLine": "lf",
-	"insertFinalNewline": true,
-	"quoteProps": "as-needed",
-	"objectWrap": "preserve",
-	"proseWrap": "preserve",
-	"htmlWhitespaceSensitivity": "css",
-	"singleAttributePerLine": false,
-	"embeddedLanguageFormatting": "auto",
-	"ignorePatterns": ["node_modules/**", "dist/**", "*.config.*"],
-	"jsdoc": {
-		"printWidth": 120,
-		"capitalizeDescriptions": true,
-		"commentLineStrategy": "singleLine"
-	},
-	"sortImports": {
-		"order": "asc",
-		"ignoreCase": true,
-		"newlinesBetween": true,
-		"groups": [
-			"builtin",
-			"external",
-			["internal", "subpath"],
-			["parent", "sibling", "index"],
-			"style",
-			"unknown"
-		],
-		"internalPattern": ["^~/*", "^@/*"]
-	},
-	"sortPackageJson": true
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "printWidth": 120,
+  "tabWidth": 2,
+  "useTabs": false,
+  "semi": true,
+  "singleQuote": true,
+  "jsxSingleQuote": false,
+  "trailingComma": "all",
+  "bracketSpacing": true,
+  "bracketSameLine": false,
+  "arrowParens": "always",
+  "endOfLine": "lf",
+  "insertFinalNewline": true,
+  "quoteProps": "as-needed",
+  "objectWrap": "preserve",
+  "proseWrap": "preserve",
+  "htmlWhitespaceSensitivity": "css",
+  "singleAttributePerLine": false,
+  "embeddedLanguageFormatting": "auto",
+  "ignorePatterns": ["node_modules/**", "dist/**", "*.config.*"],
+  "jsdoc": {
+    "printWidth": 120,
+    "capitalizeDescriptions": true,
+    "commentLineStrategy": "singleLine"
+  },
+  "sortImports": {
+    "order": "asc",
+    "ignoreCase": true,
+    "newlinesBetween": true,
+    "groups": ["builtin", "external", ["internal", "subpath"], ["parent", "sibling", "index"], "style", "unknown"],
+    "internalPattern": ["^~/*", "^@/*"]
+  },
+  "sortPackageJson": true
 }

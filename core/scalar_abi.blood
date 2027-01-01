@@ -21,7 +21,7 @@ priv fn session_edit_impl(handle: u64, input: [u8], number: f64, mode: i32, allo
     let start = if mode == 8 { 1u64 } else { 0u64 }
     let end = if mode == 8 { start + input[0].to_u64() } else { input.len() }
     if end > input.len() { return 0 }
-    for byte in input[start..] { if byte >= 128 { return 0 } }
+    for byte in input[start..] { if byte == 0 || byte >= 128 { return 0 } }
     let path = try { std.text.from_utf8_slice(input[start..end])? } catch { std.Malformed { .. } => return 0 }
     if !valid_declaration(path, false) { return 0 }
     let key = ""
@@ -168,7 +168,7 @@ priv fn put_name(mut output: [u8], at: u64, name: str, input: str, tag: u8) -> u
     output[at + 1] = n.to_u8()
     for i in 0..n {
         let byte = name.byte(i)
-        if byte >= 128 { return 0 }
+        if byte == 0 || byte >= 128 { return 0 }
         output[at + 2 + i] = byte
     }
     at + 2 + n
@@ -194,7 +194,7 @@ priv fn scalar_reply(s: Session, input: str, paths: [str], changes: Delta, allow
             output[start + 1] = ((text.len() >> 8) & 255).to_u8()
             for i in 0..text.len() {
                 let byte = text.byte(i)
-                if byte >= 128 { return 0 }
+                if byte == 0 || byte >= 128 { return 0 }
                 output[start + 2 + i] = byte
             }
             at = start + 2 + text.len()

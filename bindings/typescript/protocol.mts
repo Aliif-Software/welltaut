@@ -279,7 +279,7 @@ type ImportRequest = {
   state: Snapshot;
   options?: { applyDefaults?: boolean; allowSchemaVersionMismatch?: boolean };
 };
-type RestoreRequest = ImportRequest & { schema?: Schema; sourceRows?: Record<string, Row[]> };
+export type RestoreRequest = ImportRequest & { schema?: Schema; sourceRows?: Record<string, Row[]> };
 type LintRequest = {
   schema: Schema;
   options?: Calculation['options'];
@@ -374,6 +374,7 @@ type StageOperations = {
   structuredNext: Method<null, { ok: true; action: StructuredAction | null }>;
   planImport: Method<ImportRequest, { ok: true; removals: Record<string, number[]> }>;
   import: Method<ImportRequest>;
+  restore: Method<RestoreRequest>;
   seal: Method<null, Updates>;
   finish: Method<null, Updates>;
   commit: Method<null, Updates>;

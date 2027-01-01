@@ -79,7 +79,7 @@ priv fn document_path(operation: str, at: Location) fails { SessionIssue } {
 
 priv fn valid_record_key(name: str) -> bool {
     name != "constructor" && name != "prototype" && name != "__proto__" &&
-        !trim_space(name).is_empty() && !name.contains(".") && !name.contains("[") && !name.contains("]")
+        valid_segment(name) && !name.contains(".") && !name.contains("[") && !name.contains("]")
 }
 
 priv fn enter_document(mut budget: JsonBudget, at: Location, key: Option<str>) fails { SessionIssue } {

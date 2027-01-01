@@ -37,12 +37,13 @@ describe('PrecisionPolicy', () => {
     ['(-stdA) + decC', '1.5'],
     ['(flag ? stdA : stdB) + decC', '3.5'],
     ['(flag ? stdA : 1 / 0) + decC', '3.5'],
-    ['(flag ? 1 : stdB) + decC', '3.5'],
-    ['(flag ? stdA : decC) + stdB', '3'],
+    ['(flag ? 1 : stdB) + decC', '3.5', true],
+    ['(flag ? stdA : decC) + stdB', '3', true],
     ['(stdA / 2) + decC', '3'],
     ['row.cost + amounts[0]', '3.5'],
     ['IF(flag, stdA, stdB) + decC', '3.5'],
-    ['IF(flag, 1, stdB) + decC', '3.5'],
+    ['IF(flag, 1, stdB) + decC', '3.5', true],
+    ['COALESCE(decC, stdA)', '2.5', true],
     ['COALESCE(stdA, 0) + decC', '3.5'],
     ['ABS(stdA) + decC', '3.5'],
     ['ROUND(stdA, 2) + decC', '3.5'],
@@ -55,8 +56,8 @@ describe('PrecisionPolicy', () => {
     ['AVG(stdA, decC)', '1.75'],
     ['MOD(decC, stdB)', '0.5'],
     ['POWER(decC, stdB)', '6.25'],
-    ['IF(flag, decC, stdA)', '2.5'],
-    ['flag ? decC : stdA', '2.5'],
+    ['IF(flag, decC, stdA)', '2.5', true],
+    ['flag ? decC : stdA', '2.5', true],
     ['AVG(stdA, stdB) + decC', '4'],
     ['MOD(stdA, stdB) + decC', '3.5'],
     ['POWER(stdA, stdB) + decC', '3.5'],
@@ -68,7 +69,7 @@ describe('PrecisionPolicy', () => {
     ['SUM_IF(amounts, $item > stdA)', '2.5'],
     ['TO_NUMBER(decC) + decC', '5'],
     ["DECIMAL('2.5') + stdA", '3.5'],
-  ])('checks nested precisions in %s with and without promotion', (expression, expected) => {
+  ])('checks nested precisions in %s with and without promotion', (expression, expected, lazy = false) => {
     const values: Record<string, ValueNode> = {
       flag: { kind: 'value', value: true },
       stdA: { kind: 'value', value: 1 },
@@ -93,10 +94,12 @@ describe('PrecisionPolicy', () => {
       undefined,
       {},
     );
-    expect(evaluator.evaluate(parsed.node, values)).toMatchObject({
-      ok: false,
-      error: { code: ErrorCode.EvalTypeMismatch, message: expect.stringContaining('Cannot mix') },
-    });
+    if (lazy) expect(evaluator.evaluate(parsed.node, values)).toMatchObject({ ok: true, value: expected });
+    else
+      expect(evaluator.evaluate(parsed.node, values)).toMatchObject({
+        ok: false,
+        error: { code: ErrorCode.EvalTypeMismatch, message: expect.stringContaining('Cannot mix') },
+      });
     policy.promotionEnabled = true;
     expect(evaluator.evaluate(parsed.node, values)).toEqual({
       ok: true,

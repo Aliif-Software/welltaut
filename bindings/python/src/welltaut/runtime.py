@@ -251,7 +251,7 @@ class Runtime:
             args[4].i32 = mode
             args[5].i32 = out
             args[6].i32 = _SCRATCH_OUT
-            trap.value = None  # type: ignore[attr-defined]
+            ctypes.memset(trap_ref, 0, ctypes.sizeof(trap))
             error = raw_call(ctx, func_ref, args, 7, trap_ref)  # type: ignore[operator]
             if error:
                 self.close()

@@ -18,6 +18,15 @@ pub fn parse_row_index(token: str) -> Option<u64> {
     .Some(value)
 }
 
+priv fn valid_segment(name: str) -> bool {
+    let i = 0u64
+    while i < name.len() {
+        if js_space(std.text.scalar_at(name, i)) { return false }
+        i += std.text.scalar_len(name.byte(i))
+    }
+    !name.is_empty()
+}
+
 pub fn parse_path(path: str, template: bool) -> Option<Vec<Segment>> {
     let segments = Vec.new<Segment>()
     let pos: u64 = 0
@@ -28,7 +37,7 @@ pub fn parse_path(path: str, template: bool) -> Option<Vec<Segment>> {
             pos += 1
         }
         let name = path[start..pos].clone()
-        if trim_space(name).is_empty() { return .None }
+        if !valid_segment(name) { return .None }
         segments.push(Segment.Field { name: move name })
         let subscripts: u64 = 0
         let wildcard = false

@@ -39,7 +39,7 @@ priv fn lazy_call(
     if !aliases.indices.is_empty() {
         let slot = aliases.indices[aliases.indices.len() - 1]
         scope.push("$$index", integer_value(slot))
-        scope.push("$$item.index", integer_value(slot))
+        if binding.is_empty() { scope.push("$$item.index", integer_value(slot)) }
         let seen = Set.new<str>()
         for node in expr.nodes {
             if node is Node.Position { value, alias, .. } | Node.RowIndex { value, alias, .. } {
@@ -52,16 +52,13 @@ priv fn lazy_call(
     for i in 0..names.len() {
         let path = names.values_view()[i]
         let local = names.keys_view()[i]
-        if !path.contains("[*]") && absent(cells, path) { continue }
+        if path != runtime.candidate_path && !path.contains("[*]") && absent(cells, path) { continue }
         let value = try {
             if path.contains("[*]") { read_column(cells, omitted, path, runtime)? }
             else { read_operand(cells, omitted, path, runtime)? }
         } catch {
             issue => {
-                let error = std.json.object()
-                error.push("code", string_value(issue.code))
-                error.push("message", string_value(issue.message))
-                errors.push(local, error.finish())
+                errors.push(local, expression_issue(issue))
                 continue
             },
         }
@@ -71,7 +68,11 @@ priv fn lazy_call(
         }
         scope.push(local, encode_result(value)?)
     }
-    if !binding.is_empty() { scope.push("$$item", encode_result(binding[0])?) }
+    if !binding.is_empty() {
+        scope.push("$$item", encode_result(binding[0])?)
+        let mask = lazy_decimal_shape(binding[0])
+        if !(mask is std.json.Value.Null) { decimals.push("$$item", mask) }
+    }
     let ids = std.buf.new<std.json.Value>()
     for id in args { ids.push(integer_value(id)) }
     let lazy = std.json.object()

@@ -28,6 +28,16 @@ The `main` branch builds SDK 0.0.1 as local packages. Its behavior includes the 
 - [Benchmarks](docs/BENCHMARKS.md) covers graphs up to 50,000 fields, 4,000 price edits, and collection appends and imports up to 16,000 rows.
 - [Known limitations](docs/LIMITATIONS.md) covers expression scope, precision, aggregate costs, queued dispatches and adapter constraints.
 
+## Unreleased behavior on main
+
+- See the [upgrade notes](CHANGELOG.md#unreleased) before migrating schemas or saved paths. The [consolidated documentation](llms-full.txt) includes the API and design contracts.
+- Field names support Unicode. Reject whitespace anywhere in a path segment and reserve `__proto__`, `constructor` and `prototype` at every level. Update references and saved paths together when renaming fields.
+- Strict precision follows the selected result of `IF`, `?:` and `COALESCE`. Standard numeric literals must be finite even in skipped branches.
+- `SUM`, `AVG`, `COUNT`, `MIN` and `MAX` visit nested array leaves and skip nulls. Array equality compares elements in order.
+- Reset on hide clears inputs. Hidden computed fields keep evaluating their rules.
+- A warning-level `MATCH` rule warns on a valid nonmatch. An invalid or over-budget dynamic pattern blocks submission with `EVAL_INVALID_ARGUMENT`.
+- In the Blood package, the `module` condition selects `browser.js` under `require` and `browser.mjs` under `import`.
+
 ## Project records
 
 - [0.3.1 release notes](docs/changelog/0.3.1.md) cover hidden async validation, V1 migration collision guards and dynamic prefix clearing.

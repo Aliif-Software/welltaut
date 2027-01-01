@@ -107,18 +107,22 @@ priv fn decode_fields(v: std.json.Value, prefix: str, mut layout: Layout, depth:
     fields
 }
 
+priv fn reserved_key(name: str) -> bool {
+    name == "__proto__" || name == "constructor" || name == "prototype"
+}
+
 priv fn valid_declaration(path: str, nested: bool) -> bool {
     if !path.contains(".") && !path.contains("[") && !path.contains("]") {
-        return path != "__proto__" && !trim_space(path).is_empty()
+        return !reserved_key(path) && valid_segment(path)
     }
     if nested && path.contains("[") { return false }
     parse_path(path, false).is_some() && !forbidden_segment(path)
 }
 
 priv fn forbidden_segment(path: str) -> bool {
-    if path.contains("__proto__") {
+    if path.contains("__proto__") || path.contains("constructor") || path.contains("prototype") {
         for part in path.split(".") {
-            if part == "__proto__" || part.starts_with("__proto__[") { return true }
+            if reserved_key(part) || part.starts_with("__proto__[") || part.starts_with("prototype[") || part.starts_with("constructor[") { return true }
         }
     }
     false

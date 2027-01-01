@@ -15,7 +15,7 @@ export function getSharedHistory(engine: WtEngine): EngineHistory {
 export function rebindSharedHistory(previous: WtEngine, next: WtEngine, mode: 'restore' | 'replace'): void {
   const history = sharedHistories.get(previous);
   if (!history) return;
+  rebindOwnedHistory(history, next, mode);
   sharedHistories.delete(previous);
   sharedHistories.set(next, history);
-  rebindOwnedHistory(history, next, mode);
 }

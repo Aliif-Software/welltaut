@@ -78,9 +78,12 @@ export class PositionReaders {
 
   // Validation observes committed positions. Resolve against the live index,
   // including after a nested rollback that rebuilt the reader objects.
-  validations(baseline: ReadonlyMap<RowSegment, number | undefined>): Set<string> {
+  validations(baseline: ReadonlyMap<string, { owner: RowSegment; before: number | undefined }>): Set<string> {
     const paths = new Set<string>();
-    for (const [{ collectionPath, index }, before] of baseline) {
+    for (const {
+      owner: { collectionPath, index },
+      before,
+    } of baseline.values()) {
       const row = this.owners.get(collectionPath)?.get(index);
       if (!row || row.position === before) continue;
       for (const [path, sites] of row.paths) if (sites & PositionSite.Validation) paths.add(path);

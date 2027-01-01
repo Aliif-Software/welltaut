@@ -159,18 +159,16 @@ priv fn is_ascii_bytes(bytes: [u8]) -> bool {
 
 priv fn flat_name_ok(bytes: [u8]) -> bool {
     if bytes.is_empty() || bytes.len() > 65535 { return false }
-    let blank = true
     for b in bytes {
         if b >= 128 || b == '.' || b == '[' || b == ']' { return false }
-        if !is_space(b) { blank = false }
+        if is_space(b) || b == 11 || b == 12 { return false }
     }
-    if blank { return false }
-    if bytes.len() == 9 &&
-        bytes[0] == '_' && bytes[1] == '_' && bytes[2] == 'p' &&
-        bytes[3] == 'r' && bytes[4] == 'o' && bytes[5] == 't' &&
-        bytes[6] == 'o' && bytes[7] == '_' && bytes[8] == '_' {
-        return false
-    }
+    !matches_name(bytes, "__proto__") && !matches_name(bytes, "constructor") && !matches_name(bytes, "prototype")
+}
+
+priv fn matches_name(bytes: [u8], name: str) -> bool {
+    if bytes.len() != name.len() { return false }
+    for i in 0..bytes.len() { if bytes[i] != name.byte(i) { return false } }
     true
 }
 

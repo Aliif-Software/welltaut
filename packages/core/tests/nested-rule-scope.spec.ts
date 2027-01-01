@@ -36,6 +36,7 @@ describe('nested rule scope', () => {
     expect(stdNode?.kind).toBe('error');
     expect(decNode?.kind).toBe('error');
     if (stdNode?.kind === 'error' && decNode?.kind === 'error') {
+      expect(stdNode.error.code).toBe('EVAL_NULL_ACCESS');
       expect(decNode.error.code).toBe(stdNode.error.code);
     }
   });

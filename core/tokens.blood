@@ -34,7 +34,12 @@ priv fn take(mut p: Parser, c: u8) -> bool {
 
 priv fn identifier(mut p: Parser) -> str fails { ParseIssue } {
     let start = p.pos
-    while identifier_start(peek(p)) || digit(peek(p)) { p.pos += 1 }
+    while p.pos < p.source.len() {
+        let c = peek(p)
+        if identifier_start(c) || digit(c) { p.pos += 1 }
+        else if c >= 128 && !js_space(std.text.scalar_at(p.source, p.pos)) { p.pos += std.text.scalar_len(c) }
+        else { break }
+    }
     if start == p.pos { fail issue(p, "Expected identifier") }
     p.source[start..p.pos].clone()
 }
@@ -92,6 +97,8 @@ priv fn quoted_text(mut p: Parser) -> str fails { ParseIssue } {
             if escaped == 'n' || escaped == 'r' || escaped == 't' {
                 value.push(if escaped == 'n' { "\n" } else if escaped == 'r' { "\r" } else { "\t" })
                 start += 1
+            } else if escaped != '\\' && escaped != '"' && escaped != '\'' {
+                fail issue(p, "Unknown string escape")
             }
         }
         p.pos += 1

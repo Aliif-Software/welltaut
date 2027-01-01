@@ -11,13 +11,13 @@ They use the same workloads and include the cost of calling WebAssembly from Jav
 
 ## Calculation and decision engines
 
-| Tool | Model | When it fits |
-| --- | --- | --- |
-| `@welltaut/core` | Named fields, ordered collections and rules stored in `WtSchema`. Incremental evaluation, nested batch savepoints and previews. | A form or service has interdependent calculations, visibility rules and validation. |
-| TypeScript + Zod or Valibot + `decimal.js` | Rules in application code. The application manages dependencies, state and rounding. Zod can export representable validation schemas as JSON Schema. | Rules are maintained in code using standard TypeScript tooling. |
-| GoRules ZEN | Compiled JDM decision graphs and tables evaluated against supplied inputs. Decision traces report node results. | The same decision tables need to run in services written in different languages. |
-| HyperFormula 4 | Spreadsheet cells and ranges, dependency-based recalculation and cell precedent and dependent queries. Batching and undo/redo depend on the license features. | The application needs ranges such as `A1:D50` and Excel-style functions. |
-| `json-logic-js` | JSON rule trees evaluated against supplied data. Built-in arithmetic uses JavaScript numbers. | The application needs small rules or predicates it can store as JSON. |
+| Tool                                       | Model                                                                                                                                                         | When it fits                                                                        |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `@welltaut/core`                           | Named fields, ordered collections and rules stored in `WtSchema`. Incremental evaluation, nested batch savepoints and previews.                               | A form or service has interdependent calculations, visibility rules and validation. |
+| TypeScript + Zod or Valibot + `decimal.js` | Rules in application code. The application manages dependencies, state and rounding. Zod can export representable validation schemas as JSON Schema.          | Rules are maintained in code using standard TypeScript tooling.                     |
+| GoRules ZEN                                | Compiled JDM decision graphs and tables evaluated against supplied inputs. Decision traces report node results.                                               | The same decision tables need to run in services written in different languages.    |
+| HyperFormula 4                             | Spreadsheet cells and ranges, dependency-based recalculation and cell precedent and dependent queries. Batching and undo/redo depend on the license features. | The application needs ranges such as `A1:D50` and Excel-style functions.            |
+| `json-logic-js`                            | JSON rule trees evaluated against supplied data. Built-in arithmetic uses JavaScript numbers.                                                                 | The application needs small rules or predicates it can store as JSON.               |
 
 ZEN uses a Rust core with native SDKs. Arbitrary precision is a feature of its Rust crates.
 The Node.js and Python bindings enable it. See [ZEN Engine](https://github.com/gorules/zen).
@@ -32,12 +32,12 @@ See [Zod JSON Schema conversion](https://zod.dev/json-schema) and
 
 ## Form libraries
 
-| Tool | What it provides |
-| --- | --- |
-| Angular Signal Forms | Signal-based form models, reactive field state and schema functions for validation. Stable in Angular 22. |
-| `@welltaut/angular` | Uses Angular Signal Forms for the form layer and requires `@angular/forms` `^22.0.0` as a peer dependency. Core supplies calculations, visibility and validation rules that can also run outside Angular. |
-| React Hook Form and TanStack Form | React form state, field validation and submission. TanStack Form supports linked field validation and subscriptions. |
-| `@welltaut/react` | Hooks and components for rendering fields and collections backed by the Core engine. Form context exposes validation status and focus requests. |
+| Tool                              | What it provides                                                                                                                                                                                          |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Angular Signal Forms              | Signal-based form models, reactive field state and schema functions for validation. Stable in Angular 22.                                                                                                 |
+| `@welltaut/angular`               | Uses Angular Signal Forms for the form layer and requires `@angular/forms` `^22.0.0` as a peer dependency. Core supplies calculations, visibility and validation rules that can also run outside Angular. |
+| React Hook Form and TanStack Form | React form state, field validation and submission. TanStack Form supports linked field validation and subscriptions.                                                                                      |
+| `@welltaut/react`                 | Hooks and components for rendering fields and collections backed by the Core engine. Form context exposes validation status and focus requests.                                                           |
 
 See [Angular 22 Signal Forms](https://angular.dev/guide/forms/signals/comparison),
 [the WellTaut Angular adapter](../packages/angular/README.md),
@@ -47,10 +47,10 @@ and [the WellTaut React adapter](../packages/react/README.md).
 
 ## JSON Schema
 
-| Tool | What it does |
-| --- | --- |
+| Tool                    | What it does                                                                                                                                             |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `@welltaut/json-schema` | Compiles a closed subset of Draft 2020-12 into Core declarations and a separate instance checker. It rejects unsupported keywords and ships without Ajv. |
-| Ajv | General-purpose JSON Schema validation. Use the Draft 2020-12 entry point to validate schemas from that draft. |
+| Ajv                     | General-purpose JSON Schema validation. Use the Draft 2020-12 entry point to validate schemas from that draft.                                           |
 
 Use WellTaut's compiler when the same supported schema should describe a form and check its
 input and output documents. Use Ajv when the application needs JSON Schema validation beyond
@@ -59,9 +59,9 @@ and [Ajv's draft support](https://ajv.js.org/json-schema.html#draft-2020-12-brea
 
 ## Policy languages
 
-| Tool | When it fits |
-| --- | --- |
-| CEL | Embed typed predicates in a host application. The language defines signed and unsigned 64-bit integers and IEEE-754 doubles. |
+| Tool          | When it fits                                                                                                                                                     |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| CEL           | Embed typed predicates in a host application. The language defines signed and unsigned 64-bit integers and IEEE-754 doubles.                                     |
 | OPA with Rego | Evaluate policy decisions such as authorization or admission checks against input and policy data. The Go evaluator uses big integer and floating-point helpers. |
 
 See the [CEL language definition](https://github.com/cel-expr/cel-spec/blob/master/doc/langdef.md)
@@ -70,13 +70,13 @@ For asynchronous workflows with actors and state machines, see [XState](https://
 
 ## What WellTaut 0.3.0 provides
 
-| Feature | Behavior |
-| --- | --- |
-| Ordered collections | `CommandType.MoveItem` changes presentation order. Row keys and numeric field paths stay fixed. |
-| V2 snapshots | `exportState()` records row keys, presentation order and container presence. Core 0.3 reads V1 and V2. |
-| Structured JSON | `importStructuredData()` and `toStructuredData()` exchange nested domain data. Use a V2 snapshot when you need to preserve row identities and order. |
-| Scoped validation | Query readiness for a field, object, collection or row. A scope limits reporting, and an aggregate can still read all contributing rows. |
-| Focus management | React and Angular adapters can request focus on a registered editable field. Some evaluation and visibility issues include `causePaths` that identify editable inputs. |
+| Feature                        | Behavior                                                                                                                                                                                        |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Ordered collections            | `CommandType.MoveItem` changes presentation order. Row keys and numeric field paths stay fixed.                                                                                                 |
+| V2 snapshots                   | `exportState()` records row keys, presentation order and container presence. Core 0.3 reads V1 and V2.                                                                                          |
+| Structured JSON                | `importStructuredData()` and `toStructuredData()` exchange nested domain data. Use a V2 snapshot when you need to preserve row identities and order.                                            |
+| Scoped validation              | Query readiness for a field, object, collection or row. A scope limits reporting, and an aggregate can still read all contributing rows.                                                        |
+| Focus management               | React and Angular adapters can request focus on a registered editable field. Some evaluation and visibility issues include `causePaths` that identify editable inputs.                          |
 | Preview and decimal arithmetic | `engine.withPreview()` exposes staged values. `validation.withPreview()` adds scoped synchronous validation. Decimal mode uses bounded arithmetic, configurable rounding and canonical strings. |
 
 See the [0.3 migration guide](./MIGRATION-0.3.md) and [API reference](../API.md).

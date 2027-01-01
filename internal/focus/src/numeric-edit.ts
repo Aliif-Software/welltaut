@@ -20,7 +20,9 @@ export function createNumericTransfer() {
       // A browser can insert at the drop point even when the entire field is selected.
       const replace = !paste && input.selectionStart === 0 && input.selectionEnd === input.value.length;
       const limit = input.maxLength;
-      const inserted = replace && limit >= 0 ? text.slice(0, limit) : text;
+      const selected = (input.selectionEnd ?? 0) - (input.selectionStart ?? 0);
+      const capacity = limit - input.value.length + selected;
+      const inserted = limit >= 0 && (paste || replace) ? text.slice(0, Math.max(0, capacity)) : text;
       pending = { type: paste ? 'insertFromPaste' : 'insertFromDrop', text: inserted, replace };
       // The matching input follows the default action in the same browser task.
       expiration = setTimeout(() => {
@@ -66,11 +68,12 @@ export function parseNumericEdit(
 ): { canonical: boolean; parsed: NumericDraftResult } {
   // A replacement starts a localized edit even if it shares digits with the
   // restored value. Without input event data, look for a retained prefix or suffix.
+  const trimmed = raw.trim();
   const canonical =
     !!options?.normalize &&
     raw !== insertedText &&
-    (raw[0] === previous[0] || raw.at(-1) === previous.at(-1)) &&
-    /^[0-9.eE+-]+$/.test(raw.trim()) &&
+    (trimmed[0] === previous.trim()[0] || trimmed.at(-1) === previous.trim().at(-1)) &&
+    /^[0-9.eE+-]+$/.test(trimmed) &&
     (mode ??
       (previous.includes('.') &&
         !canClearNumericEdit(previous, options.normalize) &&

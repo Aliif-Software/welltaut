@@ -67,12 +67,12 @@ and schema restore time, even inside dead branches and empty templates.
 An invalid dynamic pattern or exhausted budget fails with
 `EVAL_INVALID_ARGUMENT` and `patternProblem`. Handle the error explicitly.
 
-| Per invocation | Maximum |
-| --- | --- |
-| Source, nesting, finite repeat bound | 200 UTF-16 units, 16 groups deep, 100 |
-| Expanded nodes, instructions, merged intervals per class | 1,024, 512, 256 |
-| Encoded program, transient typed array workspace | 32 KiB, 128 KiB |
-| Subject and execution | 16,384 UTF-16 units and 1,048,576 work units |
+| Per invocation                                           | Maximum                                      |
+| -------------------------------------------------------- | -------------------------------------------- |
+| Source, nesting, finite repeat bound                     | 200 UTF-16 units, 16 groups deep, 100        |
+| Expanded nodes, instructions, merged intervals per class | 1,024, 512, 256                              |
+| Encoded program, transient typed array workspace         | 32 KiB, 128 KiB                              |
+| Subject and execution                                    | 16,384 UTF-16 units and 1,048,576 work units |
 
 The work and workspace ceilings apply per invocation. A transaction or
 HTTP request can trigger many calls, including on cache hits. Independently

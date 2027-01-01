@@ -56,6 +56,9 @@ function fixtures() {
     presentContainers: ['a', 'items'],
   };
   for (const target of [
+    'computed[0].child',
+    'items[99].qty',
+    'a[0].qty',
     'items[0].net',
     'items',
     'a',
@@ -71,6 +74,7 @@ function fixtures() {
   }
   add(ordered, rename('a', 'doc.nested'), rename('items', 'doc.nested.lines'), insert('address.city', 'İstanbul'));
   add(ordered, rename('items', 'invoice.rows'));
+  add(ordered, rename('items', 'items[0].sub'));
   add(ordered, insert('a.x', false));
   add(ordered, insert('a.location.point', [1, null, 2]));
   add(ordered, rename('items', 'failed'), insert('failed', true));

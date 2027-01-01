@@ -14,18 +14,18 @@ export function immutable<T>(value: T): T {
 
 // Host callbacks receive isolated data. Keep sharing within one snapshot
 // without using the stack-limited structured clone algorithm for arrays.
-export function cloneData<T>(value: T): T {
+export function cloneData<T>(value: T, command = false): T {
   const seen = new Map<object, object>();
   const pending: [object, object][] = [];
   function copy(item: unknown): unknown {
-    if (typeof item === 'symbol' || typeof item === 'function') return structuredClone(item);
+    if (!command && (typeof item === 'symbol' || typeof item === 'function')) return structuredClone(item);
     if (!item || typeof item !== 'object') return item;
     const existing = seen.get(item);
     if (existing) return existing;
     const array = Array.isArray(item);
-    if (!array && Object.getPrototypeOf(item) !== Object.prototype && Object.getPrototypeOf(item) !== null)
+    if (!command && !array && Object.getPrototypeOf(item) !== Object.prototype && Object.getPrototypeOf(item) !== null)
       return structuredClone(item);
-    const clone = array ? [] : {};
+    const clone: object = array ? [] : command ? Object.create(Object.getPrototypeOf(item)) : {};
     seen.set(item, clone);
     pending.push([item, clone]);
     return clone;
@@ -33,6 +33,20 @@ export function cloneData<T>(value: T): T {
   const result = copy(value);
   while (pending.length) {
     const [source, target] = pending.pop()!;
+    // Preserve invalid payloads for deferred command validation.
+    if (command) {
+      for (const key of Reflect.ownKeys(source)) {
+        const descriptor = Object.getOwnPropertyDescriptor(source, key);
+        if (!descriptor) continue;
+        Object.defineProperty(target, key, {
+          value: copy(Reflect.get(source, key)),
+          enumerable: descriptor.enumerable,
+          writable: true,
+          configurable: !(Array.isArray(source) && key === 'length'),
+        });
+      }
+      continue;
+    }
     // Arrays carry indexed data only. Ignore host annotations such as toJSON
     // and retain any non-enumerable entries.
     if (Array.isArray(source)) {

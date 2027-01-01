@@ -321,7 +321,7 @@ export class VisibilityStateStore {
     const onHide = compiled.field.visibility?.onHide;
     if (onHide === HiddenValueBehavior.Omit) {
       this.omitPaths.add(path);
-    } else if (onHide === HiddenValueBehavior.Reset) {
+    } else if (onHide === HiddenValueBehavior.Reset && !compiled.field.rule) {
       this.resetPaths.add(path);
     }
   }

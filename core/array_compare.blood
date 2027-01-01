@@ -35,7 +35,7 @@ priv struct ArrayComparison {
 
 // Memoize both successful and failed pairs across one CONTAINS lookup.
 // All nodes are acyclic. Every pending ancestor depends on a failed child.
-priv fn same_rows(a: ArrayTable, row: u64, b: ArrayTable, mut comparison: ArrayComparison) -> bool {
+priv fn same_rows(a: ArrayTable, row: u64, b: ArrayTable, mut comparison: ArrayComparison) -> bool fails { EvalIssue } {
     let width = b.rows.len()
     let pending: Vec<RowPair> = [RowPair { left: row, right: width - 1 }]
     while !pending.is_empty() {
@@ -64,7 +64,7 @@ priv fn same_rows(a: ArrayTable, row: u64, b: ArrayTable, mut comparison: ArrayC
             .Scalar { value } => {
                 let .Scalar { value: other } = b.rows[pair.right][pair.next] else { break }
                 comparison.compared += 1
-                if !same_value(value, other) { break }
+                if !matches_value(value, other)? { break }
             },
         }
     }
@@ -75,37 +75,37 @@ priv fn same_rows(a: ArrayTable, row: u64, b: ArrayTable, mut comparison: ArrayC
 priv fn equal_table_value(table: ArrayTable, other: Value) -> bool fails { EvalIssue } {
     let comparison = ArrayComparison {}
     if other is Value.Packed { table: right } {
-        return same_rows(table, table.rows.len() - 1, right, mut comparison)
+        return same_rows(table, table.rows.len() - 1, right, mut comparison)?
     }
     if !is_array(other) { fail mismatch() }
     let right = ArrayTable {}
     let _ = append_array(mut right, other)
-    same_rows(table, table.rows.len() - 1, right, mut comparison)
+    same_rows(table, table.rows.len() - 1, right, mut comparison)?
 }
 
-priv fn contains_rows(table: ArrayTable, needle: ArrayTable, mut comparison: ArrayComparison) -> bool {
+priv fn contains_rows(table: ArrayTable, needle: ArrayTable, mut comparison: ArrayComparison) -> bool fails { EvalIssue } {
     for slot in table.rows[table.rows.len() - 1] {
         if slot is ArraySlot.Child { row } {
-            if same_rows(table, row, needle, mut comparison) { return true }
+            if same_rows(table, row, needle, mut comparison)? { return true }
         }
     }
     false
 }
 
-priv fn contains_table_value(table: ArrayTable, needle: Value) -> bool {
+priv fn contains_table_value(table: ArrayTable, needle: Value) -> bool fails { EvalIssue } {
     if !is_array(needle) {
         for slot in table.rows[table.rows.len() - 1] {
             if slot is ArraySlot.Scalar { value } {
-                if same_value(value, needle) { return true }
+                if matches_value(value, needle)? { return true }
             }
         }
         return false
     }
     let comparison = ArrayComparison {}
     if needle is Value.Packed { table: right } {
-        return contains_rows(table, right, mut comparison)
+        return contains_rows(table, right, mut comparison)?
     }
     let right = ArrayTable {}
     let _ = append_array(mut right, needle)
-    contains_rows(table, right, mut comparison)
+    contains_rows(table, right, mut comparison)?
 }

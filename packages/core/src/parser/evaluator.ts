@@ -10,6 +10,7 @@ import {
   type EngineValue,
   type DecimalShape,
   type IFunctionRegistryView,
+  type FunctionDefinition,
   type ValueNode,
 } from '../core/model';
 import type { PatternCache } from '../core/pattern-cache';
@@ -35,6 +36,7 @@ import {
   recordFailureOperands,
 } from './expression-paths';
 import { type EvalContext, type NumericPrecisionContext, ITERATORS, NumericEvaluation } from './numeric-evaluation';
+import { hasOversizedLiteral } from './parser';
 import { ValueEvaluation } from './value-evaluation';
 
 export { takeFailureOperands } from './expression-paths';
@@ -197,7 +199,11 @@ export class Evaluator implements IEvaluator {
 
   evaluate(ast: ASTNode, context: EvalContext): EvaluationResult {
     // The same AST can run under different row scopes, including reentrant evaluation.
+    if (!this.#decimal && hasOversizedLiteral(ast))
+      return failEval(ErrorCode.EvalNumericOverflow, NON_FINITE_NUMBER_MESSAGE);
     const previous = this.#numeric.expressionPrecisions;
+    const branches = this.#numeric.selectedBranches;
+    this.#numeric.selectedBranches = undefined;
     this.#numeric.expressionPrecisions = undefined;
     try {
       const result = this.#evaluateChecked(ast, context);
@@ -209,6 +215,7 @@ export class Evaluator implements IEvaluator {
       if (!(error instanceof DecimalError)) throw error;
       return failDecimal(error);
     } finally {
+      this.#numeric.selectedBranches = branches;
       this.#numeric.expressionPrecisions = previous;
     }
   }
@@ -441,10 +448,19 @@ export class Evaluator implements IEvaluator {
     }
 
     const builtin = isBuiltinEvaluator(node.callee, func.evaluate);
-    if (builtin) {
-      const precisionError = this.#numeric.checkResultPrecision(node, context);
-      if (precisionError) return precisionError;
+    if (builtin && this.#numeric.shouldCheckPrecision()) {
+      const result = this.#evaluateRegisteredCall(node, context, func, builtin);
+      return result.ok ? (this.#numeric.checkResultPrecision(node, context) ?? result) : result;
     }
+    return this.#evaluateRegisteredCall(node, context, func, builtin);
+  }
+
+  #evaluateRegisteredCall(
+    node: CallExpressionNode,
+    context: EvalContext,
+    func: FunctionDefinition,
+    builtin: boolean,
+  ): EvalResult<RuntimeValue> {
     if (this.#decimal && builtin) {
       const result = this.#numeric.evaluateExactCall(node, context, this.#decimal);
       if (result !== null) return result;
@@ -456,7 +472,17 @@ export class Evaluator implements IEvaluator {
       result = func.evaluate(node.args, {
         scope: context,
         runtime: this.#runtime,
-        evaluate: (arg) => this.evaluate(arg, context),
+        evaluate: (arg) => {
+          if (builtin && (node.callee === FunctionName.If || node.callee === FunctionName.Coalesce)) {
+            const result = this.#evaluateChecked(arg, context);
+            if (node.callee === FunctionName.Coalesce) {
+              if (result.ok && result.value !== null) this.#numeric.selectBranch(node, arg);
+              else this.#numeric.selectedBranches?.delete(node);
+            } else if (arg !== node.args[0]) this.#numeric.selectBranch(node, arg);
+            return result as EvalResult<EngineValue>;
+          }
+          return this.evaluate(arg, context);
+        },
         evaluateIn: (arg, scope) => {
           if (bindItem) this.#numeric.bindIteratorPrecision(node, context, scope);
           return this.evaluate(arg, scope);
@@ -526,9 +552,8 @@ export class Evaluator implements IEvaluator {
       return failEval(ErrorCode.EvalTypeMismatch, 'Ternary condition must evaluate to a boolean', [node.test]);
     }
 
-    const precisionError = this.#numeric.checkResultPrecision(node, context);
-    if (precisionError) return precisionError;
     const branch = testResult.value ? node.consequent : node.alternate;
+    this.#numeric.selectBranch(node, branch);
     return this.#evaluateChecked(branch, context);
   }
 }

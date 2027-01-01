@@ -25,59 +25,61 @@ type PreviewCallback<Result> = (
 ) => Result & (Extract<Result, PromiseLike<unknown>> extends never ? unknown : never);
 
 class WtEngine implements IWtEngine {
-  constructor(options?: EngineOptions)
+  constructor(options?: EngineOptions);
 
   registerFunction(
     name: string,
     arity: FunctionArity,
     evaluate: FunctionCallback,
     options?: FunctionRegistrationOptions,
-  ): void
-  compile(schema: WtSchema | AuthoringSchema, options?: CompileOptions & SchemaTransformOptions): void
-  dispatch(command: ActionCommand): ChangeSet
-  batch<Result>(fn: BatchCallback<Result>): ChangeSet
-  execute(commands: ActionCommand[]): ChangeSet
-  preview(commands: ActionCommand[]): ChangeSet
-  withPreview<Result>(commands: ActionCommand[], project: PreviewCallback<Result>): Result
-  subscribe(listener: (cs: ChangeSet) => void): () => void
-  subscribeToCompiles(listener: () => void): () => void
-  registerPlugin(plugin: WtPlugin): void
-  destroy(): void
+  ): void;
+  compile(schema: WtSchema | AuthoringSchema, options?: CompileOptions & SchemaTransformOptions): void;
+  dispatch(command: ActionCommand): ChangeSet;
+  batch<Result>(fn: BatchCallback<Result>): ChangeSet;
+  execute(commands: ActionCommand[]): ChangeSet;
+  preview(commands: ActionCommand[]): ChangeSet;
+  withPreview<Result>(commands: ActionCommand[], project: PreviewCallback<Result>): Result;
+  subscribe(listener: (cs: ChangeSet) => void): () => void;
+  subscribeToCompiles(listener: () => void): () => void;
+  registerPlugin(plugin: WtPlugin): void;
+  destroy(): void;
 
-  getBlackboard(): ReadonlyBlackboard
+  getBlackboard(): ReadonlyBlackboard;
   getCollectionLimits(): {
     readonly maxCollectionRows: number;
     readonly maxTotalCollectionRows: number;
     readonly maxCollectionIndex: number;
-  }
-  getSchema(): WtSchema
-  getCompileRevision(): number // Advanced wrapper support for detached history
-  getSchemaRevision(): number
-  getSchemaVersion(): string | undefined
-  updateRuntimeCallbacks(options?: Pick<EngineOptions, 'clock' | 'idGenerator' | 'onTrace' | 'onQueuedDispatchError' | 'logger'>): void
-  getFunctionRegistry(): IFunctionRegistryView
-  isCompiled(): boolean
-  isInTransaction(): boolean
-  isEmitting(): boolean
-  isComputedField(path: string): boolean
-  isDecimalInput(path: string): boolean
-  isDecimalResult(path: string): boolean
-  getDecimalOptions(): DecimalOptions
-  evaluateVisibility(): Record<string, boolean>
-  isFieldVisible(path: string): boolean
-  getVisibilityError(path: string): Readonly<EvalError> | undefined
-  appendItem(collectionPath: string, overrides?: Record<string, EngineValue>): ChangeSet
-  removeItem(collectionPath: string, index: number): ChangeSet
-  removeItemByKey(collectionPath: string, rowKey: string): ChangeSet
-  moveItemByKey(collectionPath: string, rowKey: string, toPosition: number): ChangeSet
-  getPresentationRows(collectionPath: string): readonly CollectionRowEntry[]
-  getCollectionRows(collectionPath: string): readonly CollectionRowEntry[]
-  getCollectionRowKey(collectionPath: string, index: number): string | undefined
-  resolveCollectionPath(collectionPath: string, rowKey: string, fieldName: string): string
-  explain(path: string): FieldExplanation
-  exportCollectionRows(): Record<string, readonly CollectionRowEntry[]>
-  exportState(): EngineStateV2
-  importState(state: ExportedEngineState, options?: ImportStateOptions): ChangeSet
+  };
+  getSchema(): WtSchema;
+  getCompileRevision(): number; // Advanced wrapper support for detached history
+  getSchemaRevision(): number;
+  getSchemaVersion(): string | undefined;
+  updateRuntimeCallbacks(
+    options?: Pick<EngineOptions, 'clock' | 'idGenerator' | 'onTrace' | 'onQueuedDispatchError' | 'logger'>,
+  ): void;
+  getFunctionRegistry(): IFunctionRegistryView;
+  isCompiled(): boolean;
+  isInTransaction(): boolean;
+  isEmitting(): boolean;
+  isComputedField(path: string): boolean;
+  isDecimalInput(path: string): boolean;
+  isDecimalResult(path: string): boolean;
+  getDecimalOptions(): DecimalOptions;
+  evaluateVisibility(): Record<string, boolean>;
+  isFieldVisible(path: string): boolean;
+  getVisibilityError(path: string): Readonly<EvalError> | undefined;
+  appendItem(collectionPath: string, overrides?: Record<string, EngineValue>): ChangeSet;
+  removeItem(collectionPath: string, index: number): ChangeSet;
+  removeItemByKey(collectionPath: string, rowKey: string): ChangeSet;
+  moveItemByKey(collectionPath: string, rowKey: string, toPosition: number): ChangeSet;
+  getPresentationRows(collectionPath: string): readonly CollectionRowEntry[];
+  getCollectionRows(collectionPath: string): readonly CollectionRowEntry[];
+  getCollectionRowKey(collectionPath: string, index: number): string | undefined;
+  resolveCollectionPath(collectionPath: string, rowKey: string, fieldName: string): string;
+  explain(path: string): FieldExplanation;
+  exportCollectionRows(): Record<string, readonly CollectionRowEntry[]>;
+  exportState(): EngineStateV2;
+  importState(state: ExportedEngineState, options?: ImportStateOptions): ChangeSet;
 }
 
 interface EngineLogger {
@@ -162,13 +164,20 @@ and rules that depend on rank. A move leaves numeric order, `$index`,
 
 ```typescript
 const engine = new WtEngine();
-engine.compile({
-  items: { collection: { itemSchema: {
-    price: {},
-    weighted: { rule: 'price * ($position + 1)' },
-  } } },
-  total: { rule: 'SUM(items[*].weighted)' },
-}, { positionBindings: true });
+engine.compile(
+  {
+    items: {
+      collection: {
+        itemSchema: {
+          price: {},
+          weighted: { rule: 'price * ($position + 1)' },
+        },
+      },
+    },
+    total: { rule: 'SUM(items[*].weighted)' },
+  },
+  { positionBindings: true },
+);
 engine.appendItem('items', { price: 10 });
 engine.appendItem('items', { price: 20 });
 const second = engine.getCollectionRowKey('items', 1);
@@ -234,16 +243,9 @@ interface StructuredImportOptions {
   readonly applyDefaults?: boolean;
 }
 
-declare function toStructuredData(
-  engine: WtEngine,
-  options?: StructuredExportOptions,
-): StructuredData;
+declare function toStructuredData(engine: WtEngine, options?: StructuredExportOptions): StructuredData;
 
-declare function importStructuredData(
-  engine: WtEngine,
-  data: unknown,
-  options: StructuredImportOptions,
-): ChangeSet;
+declare function importStructuredData(engine: WtEngine, data: unknown, options: StructuredImportOptions): ChangeSet;
 ```
 
 #### Export a document
@@ -264,11 +266,7 @@ engine.compile({
   },
 });
 
-importStructuredData(
-  engine,
-  { quote: { lines: [{ amount: '10.50' }] } },
-  { mode: 'replace' },
-);
+importStructuredData(engine, { quote: { lines: [{ amount: '10.50' }] } }, { mode: 'replace' });
 importStructuredData(engine, { quote: { note: null } }, { mode: 'patch' });
 
 const display = toStructuredData(engine);
@@ -297,7 +295,7 @@ metadata travel in the document.
   descendants of a pruned ancestor. A calculation alone cannot create a group.
 - For each visited field, check visibility errors before applying `onHide`.
   Hidden `omit` cuts off the whole projected branch. Hidden `preserve` and
-  `reset` expose stored values, including null after a reset. A group policy
+  `reset` expose stored values, including null after an input reset. Computed fields keep their rule result. A group policy
   leaves the flat visibility of its descendants unchanged.
 - Omit missing values. Keep stored `null`, `false`, zero and empty strings.
   Present containers with no included children stay `{}` or `[]`. An included
@@ -309,14 +307,14 @@ Supply an explicit mode. Core rejects unknown keys and any computed input,
 including null or the current result. Passing `display` from the example
 fails at `/quote/lines/0/double`. Pass `inputs` to write only inputs.
 
-| Payload | `replace` | `patch` |
-| --- | --- | --- |
-| Missing input | Delete the stored node. | Keep it. |
-| Explicit null | Store null at a leaf. Reject null for a container. | Same. |
-| Missing group or collection | Remove its inputs and rows. Clear presence. | Keep the entire subtree. |
-| Empty object | Mark present and clear omitted inputs and containers. | Mark present and keep omitted children. A root `{}` does nothing. |
-| Empty collection | Mark present and remove all rows. | Same. |
-| Nonempty collection | Replace all rows and descendants in payload order. | Same, including omissions within each new row. |
+| Payload                     | `replace`                                             | `patch`                                                           |
+| --------------------------- | ----------------------------------------------------- | ----------------------------------------------------------------- |
+| Missing input               | Delete the stored node.                               | Keep it.                                                          |
+| Explicit null               | Store null at a leaf. Reject null for a container.    | Same.                                                             |
+| Missing group or collection | Remove its inputs and rows. Clear presence.           | Keep the entire subtree.                                          |
+| Empty object                | Mark present and clear omitted inputs and containers. | Mark present and keep omitted children. A root `{}` does nothing. |
+| Empty collection            | Mark present and remove all rows.                     | Same.                                                             |
+| Nonempty collection         | Replace all rows and descendants in payload order.    | Same, including omissions within each new row.                    |
 
 `applyDefaults` defaults to `false`. With `true`, fill omitted inputs with
 declared defaults in a replacement region at its root, in present objects and
@@ -365,7 +363,7 @@ flags fail. Core accepts no raw JSON text. Use a trusted decoder and reject
 duplicate names upstream when needed. A decoder can already have collapsed
 duplicates. JavaScript reflection can run Proxy traps.
 
-- Keys must be nonblank and contain no dots or brackets. `__proto__`,
+- Keys must be nonempty and contain no whitespace, dots or brackets. `__proto__`,
   `prototype` and `constructor` are reserved. Ambiguous flat declarations
   such as both `a` and `a.b`, or numeric paths with no real collection
   owner, fail on structured use.
@@ -388,12 +386,12 @@ available. A pointer uses dense offsets and escapes `~` as `~0` and `/` as
 `~1`. For example, `/quote/lines/0/amount` may refer to
 `quote.lines[8].amount` on export. The root pointer is the empty string.
 
-| `ErrorCode` | `details.reason` |
-| --- | --- |
-| `InvalidCommand` | `mode`, `options`, `json`, `key`, `shape`, `unknownKey`, `number`, `decimal`, `resource` or `targetChanged` |
-| `ReadOnlyComputedField` | `computed` |
-| `CollectionLimitExceeded` | `resource` for a planned row, slot or row key limit |
-| Original evaluation code | `evaluation` with a detached `details.error` |
+| `ErrorCode`               | `details.reason`                                                                                            |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `InvalidCommand`          | `mode`, `options`, `json`, `key`, `shape`, `unknownKey`, `number`, `decimal`, `resource` or `targetChanged` |
+| `ReadOnlyComputedField`   | `computed`                                                                                                  |
+| `CollectionLimitExceeded` | `resource` for a planned row, slot or row key limit                                                         |
+| Original evaluation code  | `evaluation` with a detached `details.error`                                                                |
 
 Resource diagnostics include `actual`, `limit` and `units`. Normal command
 and transaction guards keep their own error contracts.
@@ -428,9 +426,7 @@ const scenario = engine.withPreview(
   (view, changeSet) => ({
     currency: view.getValue('currency'),
     total: view.explain('total').value,
-    costs: view.getCollectionRows('risks').map(({ index }) =>
-      view.getValue(`risks[${index}].cost`),
-    ),
+    costs: view.getCollectionRows('risks').map(({ index }) => view.getValue(`risks[${index}].cost`)),
     errors: changeSet.errors,
   }),
 );
@@ -532,9 +528,9 @@ An optional `NumericPrecisionContext` supplies a `policy` and `getPrecision(path
 With `new PrecisionPolicy(false)`, a Standard expression such as `(a + b)`, `-a` or
 `(flag ? a : b)` combined with a Decimal field produces `EVAL_TYPE_MISMATCH`.
 Arithmetic combines the precisions of its operands. A literal leaves the other operand's
-precision intact. Conditional metadata includes both branches, while only the selected
-branch executes. The same rule applies to `IF`. Strict checks follow the value arguments
-of `COALESCE`, `ABS`, `ROUND`, `FLOOR`, `CEIL`, `MIN`, `MAX`, `SUM`, `AVG`, `MOD`,
+precision intact. Only the selected branch of `?:` or `IF` contributes precision.
+`COALESCE` uses the first non-null result. Strict checks follow the value arguments
+of `ABS`, `ROUND`, `FLOOR`, `CEIL`, `MIN`, `MAX`, `SUM`, `AVG`, `MOD`,
 `POWER` and `SQRT`. Predicates and rounding options do not set result precision.
 Inside iterator predicates and projections, `$item` takes the precision of the innermost
 source. `SUM_IF` uses the source precision or the projection's precision when provided.
@@ -590,31 +586,31 @@ Composed validation runtime attached to any `WtEngine` via `new WtValidation(eng
 class WtValidation {
   readonly engine: WtEngine;
   constructor(engine: WtEngine);
-  registerValidator(name: string, validate: CustomValidatorFn): void
-  registerValidators(entries: readonly (readonly [string, CustomValidatorFn])[]): void
-  hasValidator(name: string): boolean
-  validateField(path: string): ValidationResult
-  validateFieldValue(path: string, value: EngineValue): ValidationResult
-  validateAll(): readonly ValidationResult[]
-  validatePaths(paths: readonly string[]): readonly ValidationResult[]
-  validateSubtree(prefix: string): readonly ValidationResult[]
-  setAsyncValidationSource(source: AsyncValidationSource | null): void
-  clearAsyncValidationSource(source: AsyncValidationSource): void
-  getValidationResults(): readonly ValidationResult[]
-  getValidationStatus(query: ValidationQuery): ValidationStatus
-  getValidationStatus(paths?: readonly string[]): ValidationStatus
-  withPreview<Result>(commands: ActionCommand[], project: ValidationPreviewCallback<Result>): Result
-  subscribeToValidationStatus(listener: () => void): () => void
-  getValidationStatusRevision(): number
-  setDraft(path: string, draft: FieldDraft | undefined): void
-  getDrafts(): ReadonlyMap<string, FieldDraft>
-  getValidationSummary(): Promise<ValidationSummary>
-  withValidationSummary<T>(consume: (summary: ValidationSummary) => T): Promise<T>
-  getValidationState(path: string): ValidationResult | undefined
-  getFieldSlice(path: string): FieldSlice
-  subscribeToValidations(listener: (results: readonly ValidationResult[]) => void): () => void
-  notifyValidationListeners(notifyStatus?: boolean): void
-  destroy(): void
+  registerValidator(name: string, validate: CustomValidatorFn): void;
+  registerValidators(entries: readonly (readonly [string, CustomValidatorFn])[]): void;
+  hasValidator(name: string): boolean;
+  validateField(path: string): ValidationResult;
+  validateFieldValue(path: string, value: EngineValue): ValidationResult;
+  validateAll(): readonly ValidationResult[];
+  validatePaths(paths: readonly string[]): readonly ValidationResult[];
+  validateSubtree(prefix: string): readonly ValidationResult[];
+  setAsyncValidationSource(source: AsyncValidationSource | null): void;
+  clearAsyncValidationSource(source: AsyncValidationSource): void;
+  getValidationResults(): readonly ValidationResult[];
+  getValidationStatus(query: ValidationQuery): ValidationStatus;
+  getValidationStatus(paths?: readonly string[]): ValidationStatus;
+  withPreview<Result>(commands: ActionCommand[], project: ValidationPreviewCallback<Result>): Result;
+  subscribeToValidationStatus(listener: () => void): () => void;
+  getValidationStatusRevision(): number;
+  setDraft(path: string, draft: FieldDraft | undefined): void;
+  getDrafts(): ReadonlyMap<string, FieldDraft>;
+  getValidationSummary(): Promise<ValidationSummary>;
+  withValidationSummary<T>(consume: (summary: ValidationSummary) => T): Promise<T>;
+  getValidationState(path: string): ValidationResult | undefined;
+  getFieldSlice(path: string): FieldSlice;
+  subscribeToValidations(listener: (results: readonly ValidationResult[]) => void): () => void;
+  notifyValidationListeners(notifyStatus?: boolean): void;
+  destroy(): void;
 }
 ```
 
@@ -670,15 +666,15 @@ const section = validation.getValidationStatus({
 });
 ```
 
-| Argument | Selection |
-| --- | --- |
-| No argument or a string array | Existing summary or exact paths in first occurrence order. `['items']` selects only the root. |
-| `{}` | All current declarations, including groups and collection roots. |
-| `{ scopes: [] }` | Empty selection. Ready on a live, compiled owner. |
-| `field` | One declaration, including a declared group or collection. |
-| `object` | A group or dotted prefix, including its own declaration and nested collections. `bill` excludes `billing`. |
-| `collection` | The root and its live descendants in presentation order, including nested collections. |
-| `row` | One live key in the named collection. Excludes the root. An empty row selects no fields. |
+| Argument                      | Selection                                                                                                  |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| No argument or a string array | Existing summary or exact paths in first occurrence order. `['items']` selects only the root.              |
+| `{}`                          | All current declarations, including groups and collection roots.                                           |
+| `{ scopes: [] }`              | Empty selection. Ready on a live, compiled owner.                                                          |
+| `field`                       | One declaration, including a declared group or collection.                                                 |
+| `object`                      | A group or dotted prefix, including its own declaration and nested collections. `bill` excludes `billing`. |
+| `collection`                  | The root and its live descendants in presentation order, including nested collections.                     |
+| `row`                         | One live key in the named collection. Excludes the root. An empty row selects no fields.                   |
 
 The first matching scope determines a field's position. Each declaration
 appears once. Parents precede children. Property names follow UTF-16 order.
@@ -734,19 +730,16 @@ The key stays stable if the user moves the row.
 
 ```typescript
 const qty = validation.engine.resolveCollectionPath('items', selectedKey, 'qty');
-const proposal = validation.withPreview(
-  [{ type: CommandType.SetValue, path: qty, payload: 3 }],
-  (view, changes) => ({
-    total: view.explain('grandTotal').value,
-    changed: changes.changes,
-    status: view.getValidationStatus({
-      scopes: [
-        { kind: 'row', path: 'items', rowKey: selectedKey },
-        { kind: 'field', path: 'grandTotal' },
-      ],
-    }),
+const proposal = validation.withPreview([{ type: CommandType.SetValue, path: qty, payload: 3 }], (view, changes) => ({
+  total: view.explain('grandTotal').value,
+  changed: changes.changes,
+  status: view.getValidationStatus({
+    scopes: [
+      { kind: 'row', path: 'items', rowKey: selectedKey },
+      { kind: 'field', path: 'grandTotal' },
+    ],
   }),
-);
+}));
 ```
 
 Pass dense command arrays and plain objects with own data properties.
@@ -769,12 +762,12 @@ including an equal value, a reset, a deletion, a recompile or removal of
 the row hides that draft for the proposal. A move preserves it. Failed
 visibility expressions block readiness even on a hidden field.
 
-| Staged evidence | `valid` | `ready` |
-| --- | --- | --- |
-| Passing checks or warnings alone | true | true |
-| Visible draft or synchronous error | false | false |
-| Evaluation error with passing checks | true | false |
-| Visible async registration with passing checks | true | false |
+| Staged evidence                                | `valid` | `ready` |
+| ---------------------------------------------- | ------- | ------- |
+| Passing checks or warnings alone               | true    | true    |
+| Visible draft or synchronous error             | false   | false   |
+| Evaluation error with passing checks           | true    | false   |
+| Visible async registration with passing checks | true    | false   |
 
 Preview never starts, cancels or awaits remote work. It ignores committed
 answers, including a recent pass for the same value. `pendingPaths` is empty.
@@ -807,13 +800,13 @@ can still return derived commands. See [migration M5](./docs/MIGRATION-0.3.md#m5
 
 #### Validation rule forms
 
-| Rule | Behavior |
-|------|----------|
-| `required` | Built-in validator that accepts `0` and `false` and rejects `null`, `undefined`, and `''` |
-| `requiredTrue` | Built-in validator that accepts only `true`, for consent checkboxes |
-| `email` | Built-in validator checking email format when non-empty |
+| Rule                   | Behavior                                                                                              |
+| ---------------------- | ----------------------------------------------------------------------------------------------------- |
+| `required`             | Built-in validator that accepts `0` and `false` and rejects `null`, `undefined`, and `''`             |
+| `requiredTrue`         | Built-in validator that accepts only `true`, for consent checkboxes                                   |
+| `email`                | Built-in validator checking email format when non-empty                                               |
 | Custom named validator | Registered via `registerValidator('iban', (value, ctx) => boolean)` where `ctx` is `{ path, engine }` |
-| Expression | Any valid WellTaut expression where `value` aliases the field under validation (e.g. `value > 0`) |
+| Expression             | Any valid WellTaut expression where `value` aliases the field under validation (e.g. `value > 0`)     |
 
 - Rules run independently. An empty string can produce both an `incomplete`
   issue from `required` and an `invalid` issue from a minimum length rule.
@@ -828,6 +821,7 @@ can still return derived commands. See [migration M5](./docs/MIGRATION-0.3.md#m5
 
   Apply `TRIM` only when checking the length. A guard of `TRIM(value) == ''`
   would also skip the length check for spaces, which `required` accepts.
+
 - `validateField()` and `validateAll()` skip hidden paths.
 - Replacing a named validator publishes changed results before status notifications.
   Equivalent results produce no notification. Inside `engine.batch()`, `registerValidator`
@@ -850,7 +844,8 @@ can still return derived commands. See [migration M5](./docs/MIGRATION-0.3.md#m5
 - Synchronous validation outcomes are cached per field and deeply frozen (`ValidationResult`, `ValidationSummary`, `FieldSlice`, and `AsyncValidationService.getResolvedResults()`).
 - Cached entries invalidate incrementally on dependency, visibility, and wildcard edits.
 - Rules calling `pure: false` functions (such as `TODAY()`) or custom validators reading `ctx.engine` bypass the synchronous cache; self-only custom validators stay cached.
-- Expression validation resolves `value` to the validated field unless the schema defines a distinct literal root field named `value`.
+- A failed calculation blocks readiness. Synchronous checks that require its value wait until it recovers. Independent rules still run, and explicit candidate values can still be validated.
+- Expression validation resolves `value` to the validated field unless a distinct sibling or root field named `value` takes precedence.
 - `getValidationResults()` merges synchronous results with resolved async results (the same list returned by React `validations`).
 - `getValidationSummary()` awaits pending async validators and returns `{ valid, ready, results, errorsByPath, evaluationErrors }`, where `ready` is `engine.isCompiled() && valid && Object.keys(evaluationErrors).length === 0`.
 - Use `withValidationSummary(consume)` for submit handlers. It waits for pending validators, then calls
@@ -874,12 +869,17 @@ const { coreSchema, uiSchema, pathMaps } = new SchemaTransform({
 ```
 
 - `WtEngine.compile()` also accepts an `AuthoringSchema` directly and records its `version` for `getSchemaVersion()` and `exportState()`.
+- `ParserOptions.maxDepth` must be an integer of at least 4. Parsing a single literal uses four parser frames.
+- Unknown string escapes are syntax errors. Supply custom escapes through `ParserOptions.stringEscapes`.
 - Parser number literals support decimal and scientific notation (`1e6`, `1E-3`, `2.5e+4`) and reject malformed exponents (`1e`, `1e+`, `1e2.5`).
 - Removing a parent collection row recursively deletes all materialized descendant fields and nested row keys with atomic rollback.
 - `items[*]` returns the stable row keys in numeric index order. `COUNT(items[*])` counts
   every row, including rows with an empty item template. `COUNT(items[*].price)` counts
   non-null prices. Nested wildcards such as `orders[*].items[*]` flatten in parent index
   order, then child index order.
+- Field names may contain Unicode letters, as in `ürün.fiyat` or `数量`. Whitespace
+  anywhere in a segment is invalid. Names are never trimmed. The names `__proto__`,
+  `prototype` and `constructor` are reserved at every level, including before an index.
 - Flat `WtSchema` keys and `PATCH_METADATA` targets may contain dotted fields and concrete
   rows such as `orders[2].items[0].price`. Each index must be a nonnegative safe integer
   written without leading zeros. Empty segments, literal brackets, standalone `items[0]`
@@ -998,31 +998,31 @@ function lintSchema(schema: WtSchema, options?: SchemaLintOptions): SchemaLintRe
 - When `options.registry` is omitted, resolves functions against `FunctionRegistry.createWithBuiltins()` and does not see custom engine functions.
 - `SchemaLintResult.issues` holds `SchemaLintIssue` entries whose `severity` is `SchemaLintSeverity` (`'error' | 'warning' | 'info'`). All 23 canonical codes live in `SchemaLintCode`:
 
-| `SchemaLintCode` | Value | Severity | Condition |
-| --- | --- | --- | --- |
-| `SchemaLintCode.CycleDetected` | `CYCLE_DETECTED` | `error` | Circular dependency across rules or visibility expressions. |
-| `SchemaLintCode.UnusedComputed` | `UNUSED_COMPUTED` | `info` | Top-level computed field is not referenced by other rules. |
-| `SchemaLintCode.EmptyRule` | `EMPTY_RULE` | `error` | Field `rule` expression is blank. |
-| `SchemaLintCode.PatternInvalid` | `PATTERN_INVALID` | `error` | `MATCH` pattern has invalid or unsupported syntax. |
-| `SchemaLintCode.PatternLimit` | `PATTERN_LIMIT` | `error` | `MATCH` pattern exceeds bounded pattern limits. |
-| `SchemaLintCode.InvalidRuleSyntax` | `INVALID_RULE_SYNTAX` | `error` | Field `rule` expression fails to parse. |
-| `SchemaLintCode.UndefinedDependency` | `UNDEFINED_DEPENDENCY` | `error` | Expression references an undefined field or out-of-scope row binding. |
-| `SchemaLintCode.EmptyVisibility` | `EMPTY_VISIBILITY` | `error` | Field `visibility.rule` expression is blank. |
-| `SchemaLintCode.InvalidVisibilitySyntax` | `INVALID_VISIBILITY_SYNTAX` | `error` | Field `visibility.rule` expression fails to parse. |
-| `SchemaLintCode.EmptyValidation` | `EMPTY_VALIDATION` | `error` | Expression validation rule is blank. |
-| `SchemaLintCode.InvalidValidationSyntax` | `INVALID_VALIDATION_SYNTAX` | `error` | Expression validation rule fails to parse. |
-| `SchemaLintCode.ImpureFunctionCall` | `IMPURE_FUNCTION_CALL` | `warning` | Expression calls a function marked `pure: false` (deduplicated per AST). |
-| `SchemaLintCode.NonDecimalRound` | `NON_DECIMAL_ROUND` | `warning` | Built-in `ROUND` runs without `PrecisionMode.Decimal`. |
-| `SchemaLintCode.UnroundedDecimalDivision` | `UNROUNDED_DECIMAL_DIVISION` | `warning` | Exact expression depends on configured division scale without explicit rounding. |
-| `SchemaLintCode.InvalidCollectionField` | `INVALID_COLLECTION_FIELD` | `error` | Collection declaration has invalid or circular `itemSchema`, exceeds limits, or defines `value` or `rule`. |
-| `SchemaLintCode.InvalidGroupField` | `INVALID_GROUP_FIELD` | `error` | Group declaration has an invalid `group` flag or defines `value` or `rule`. |
-| `SchemaLintCode.InvalidFieldMetadata` | `INVALID_FIELD_METADATA` | `error` | Malformed field declaration, validation entry, or invalid position binding. |
-| `SchemaLintCode.InvalidDefaultValue` | `INVALID_DEFAULT_VALUE` | `error` | Invalid default `value`, including non-finite numbers, sparse or circular arrays, or invalid decimal strings. |
-| `SchemaLintCode.InvalidPrecision` | `INVALID_PRECISION` | `error` | Unsupported `precision` mode on a field declaration. |
-| `SchemaLintCode.InvalidVisibilityBehavior` | `INVALID_VISIBILITY_BEHAVIOR` | `error` | Missing or unsupported `visibility.onHide` value. |
-| `SchemaLintCode.InvalidPath` | `INVALID_PATH` | `error` | Malformed or ambiguous field declaration path. |
-| `SchemaLintCode.ForbiddenProtoSegment` | `FORBIDDEN_PROTO_SEGMENT` | `error` | Field path contains a forbidden `__proto__` segment. |
-| `SchemaLintCode.RedundantFieldValue` | `REDUNDANT_FIELD_VALUE` | `warning` | Non-container field defines both `value` and `rule`. |
+| `SchemaLintCode`                           | Value                         | Severity  | Condition                                                                                                     |
+| ------------------------------------------ | ----------------------------- | --------- | ------------------------------------------------------------------------------------------------------------- |
+| `SchemaLintCode.CycleDetected`             | `CYCLE_DETECTED`              | `error`   | Circular dependency across rules or visibility expressions.                                                   |
+| `SchemaLintCode.UnusedComputed`            | `UNUSED_COMPUTED`             | `info`    | Top-level computed field is not referenced by other rules.                                                    |
+| `SchemaLintCode.EmptyRule`                 | `EMPTY_RULE`                  | `error`   | Field `rule` expression is blank.                                                                             |
+| `SchemaLintCode.PatternInvalid`            | `PATTERN_INVALID`             | `error`   | `MATCH` pattern has invalid or unsupported syntax.                                                            |
+| `SchemaLintCode.PatternLimit`              | `PATTERN_LIMIT`               | `error`   | `MATCH` pattern exceeds bounded pattern limits.                                                               |
+| `SchemaLintCode.InvalidRuleSyntax`         | `INVALID_RULE_SYNTAX`         | `error`   | Field `rule` expression fails to parse.                                                                       |
+| `SchemaLintCode.UndefinedDependency`       | `UNDEFINED_DEPENDENCY`        | `error`   | Expression references an undefined field or out-of-scope row binding.                                         |
+| `SchemaLintCode.EmptyVisibility`           | `EMPTY_VISIBILITY`            | `error`   | Field `visibility.rule` expression is blank.                                                                  |
+| `SchemaLintCode.InvalidVisibilitySyntax`   | `INVALID_VISIBILITY_SYNTAX`   | `error`   | Field `visibility.rule` expression fails to parse.                                                            |
+| `SchemaLintCode.EmptyValidation`           | `EMPTY_VALIDATION`            | `error`   | Expression validation rule is blank.                                                                          |
+| `SchemaLintCode.InvalidValidationSyntax`   | `INVALID_VALIDATION_SYNTAX`   | `error`   | Expression validation rule fails to parse.                                                                    |
+| `SchemaLintCode.ImpureFunctionCall`        | `IMPURE_FUNCTION_CALL`        | `warning` | Expression calls a function marked `pure: false` (deduplicated per AST).                                      |
+| `SchemaLintCode.NonDecimalRound`           | `NON_DECIMAL_ROUND`           | `warning` | Built-in `ROUND` runs without `PrecisionMode.Decimal`.                                                        |
+| `SchemaLintCode.UnroundedDecimalDivision`  | `UNROUNDED_DECIMAL_DIVISION`  | `warning` | Exact expression depends on configured division scale without explicit rounding.                              |
+| `SchemaLintCode.InvalidCollectionField`    | `INVALID_COLLECTION_FIELD`    | `error`   | Collection declaration has invalid or circular `itemSchema`, exceeds limits, or defines `value` or `rule`.    |
+| `SchemaLintCode.InvalidGroupField`         | `INVALID_GROUP_FIELD`         | `error`   | Group declaration has an invalid `group` flag or defines `value` or `rule`.                                   |
+| `SchemaLintCode.InvalidFieldMetadata`      | `INVALID_FIELD_METADATA`      | `error`   | Malformed field declaration, validation entry, or invalid position binding.                                   |
+| `SchemaLintCode.InvalidDefaultValue`       | `INVALID_DEFAULT_VALUE`       | `error`   | Invalid default `value`, including non-finite numbers, sparse or circular arrays, or invalid decimal strings. |
+| `SchemaLintCode.InvalidPrecision`          | `INVALID_PRECISION`           | `error`   | Unsupported `precision` mode on a field declaration.                                                          |
+| `SchemaLintCode.InvalidVisibilityBehavior` | `INVALID_VISIBILITY_BEHAVIOR` | `error`   | Missing or unsupported `visibility.onHide` value.                                                             |
+| `SchemaLintCode.InvalidPath`               | `INVALID_PATH`                | `error`   | Malformed or ambiguous field declaration path.                                                                |
+| `SchemaLintCode.ForbiddenProtoSegment`     | `FORBIDDEN_PROTO_SEGMENT`     | `error`   | Field path contains a forbidden `__proto__` segment.                                                          |
+| `SchemaLintCode.RedundantFieldValue`       | `REDUNDANT_FIELD_VALUE`       | `warning` | Non-container field defines both `value` and `rule`.                                                          |
 
 ```typescript
 import { ArityKind, WtEngine, lintSchema } from '@welltaut/core';
@@ -1030,10 +1030,7 @@ import { ArityKind, WtEngine, lintSchema } from '@welltaut/core';
 const engine = new WtEngine();
 engine.registerFunction('NEXT_SEQ', { kind: ArityKind.Exact, count: 0 }, () => 1, { pure: false });
 
-const result = lintSchema(
-  { seq: { rule: 'NEXT_SEQ()' } },
-  { registry: engine.getFunctionRegistry() },
-);
+const result = lintSchema({ seq: { rule: 'NEXT_SEQ()' } }, { registry: engine.getFunctionRegistry() });
 ```
 
 ### `IDependencyGraph`
@@ -1139,13 +1136,7 @@ restored. The next append fails if the sequence is exhausted.
 To restore dynamic fields on a fresh engine, compile the same declarations before importing.
 
 ```typescript
-import {
-  EngineHistory,
-  MigrationPolicyKind,
-  applyMigrations,
-  ensureDefault,
-  renamePath,
-} from '@welltaut/core';
+import { EngineHistory, MigrationPolicyKind, applyMigrations, ensureDefault, renamePath } from '@welltaut/core';
 
 const history = new EngineHistory(engine);
 history.attach();
@@ -1243,25 +1234,25 @@ export. Import it from `@welltaut/json-schema`. The package also exports
 `CompiledJsonSchema` and `JsonSchemaCompilation` as types.
 
 ```ts
-function compileJsonSchema(schema: unknown): JsonSchemaCompilation
+function compileJsonSchema(schema: unknown): JsonSchemaCompilation;
 
 type JsonSchemaCompilation =
   | { readonly ok: true; readonly value: CompiledJsonSchema }
-  | { readonly ok: false; readonly issues: readonly JsonSchemaIssue[] }
+  | { readonly ok: false; readonly issues: readonly JsonSchemaIssue[] };
 
 interface CompiledJsonSchema {
-  readonly coreSchema: WtSchema
-  readonly annotations: Readonly<Record<string, JsonSchemaAnnotations>>
-  check(data: unknown): readonly JsonSchemaIssue[]
+  readonly coreSchema: WtSchema;
+  readonly annotations: Readonly<Record<string, JsonSchemaAnnotations>>;
+  check(data: unknown): readonly JsonSchemaIssue[];
 }
 
 interface JsonSchemaIssue {
-  readonly code: JsonSchemaCode
-  readonly keyword: string
-  readonly schemaPointer: string
-  readonly instancePointer?: string
-  readonly refTrace?: readonly string[]
-  readonly message: string
+  readonly code: JsonSchemaCode;
+  readonly keyword: string;
+  readonly schemaPointer: string;
+  readonly instancePointer?: string;
+  readonly refTrace?: readonly string[];
+  readonly message: string;
 }
 ```
 
@@ -1273,12 +1264,12 @@ conversions. Compilation returns detached frozen data. Keep the source
 schema for editing. A Core declaration alone cannot recover the original
 assertions or references.
 
-| Result | Meaning |
-| --- | --- |
-| `coreSchema` | Groups and dotted descendants for objects. A collection for each object array. One Standard field for a primitive array. Scalars use Standard unless explicitly Decimal. |
-| `annotations` | Metadata at source schema pointers. Optional title, description, JSON default, `readOnly`, `format: 'email'` and UI label, hint or placeholder. No defaults or write protection are applied. |
-| `check(data)` | Complete instance checks. An empty frozen list means success. Formulas, visibility, drafts and Core validators are separate. |
-| `issues` | A single frozen error with a source pointer. The root pointer is `''`. A missing keyword points to its parent. Instance errors include the actual or missing member pointer. `refTrace` lists use-site `$ref` pointers from outermost to innermost. |
+| Result        | Meaning                                                                                                                                                                                                                                             |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `coreSchema`  | Groups and dotted descendants for objects. A collection for each object array. One Standard field for a primitive array. Scalars use Standard unless explicitly Decimal.                                                                            |
+| `annotations` | Metadata at source schema pointers. Optional title, description, JSON default, `readOnly`, `format: 'email'` and UI label, hint or placeholder. No defaults or write protection are applied.                                                        |
+| `check(data)` | Complete instance checks. An empty frozen list means success. Formulas, visibility, drafts and Core validators are separate.                                                                                                                        |
+| `issues`      | A single frozen error with a source pointer. The root pointer is `''`. A missing keyword points to its parent. Instance errors include the actual or missing member pointer. `refTrace` lists use-site `$ref` pointers from outermost to innermost. |
 
 `required` checks own keys at each present parent. A present empty string
 counts. An absent optional object skips its children. Numbers use exact
@@ -1307,20 +1298,20 @@ Use this ESM and CommonJS entry point (also re-exported from `welltaut/adapter`)
 a framework to existing `WtValidation` and `EngineHistory` instances. Import `FieldDraftChange`
 as a type from the same subpath.
 
-| Helper | Contract |
-| --- | --- |
-| `getAdapterSnapshot(engine, validation?)` | Reads the frozen, committed `AdapterSnapshot` for this engine and optional validation instance in constant time. |
-| `subscribeAdapter(engine, listener, validation?)` | Delivers one `AdapterEvent` per publication affecting this selection. Returns an idempotent unsubscribe function. |
-| `captureFunctionRegistryRollback(engine)` | Returns a callback to undo function registrations or `undefined` if the registry lacks rollback support. |
-| `compileWithExtensions(validation, schema, options)` | Compiles a Core schema with the engine owned by `validation`. Accepts `AdapterCompileOptions`, including functions, validator entries and plugins. |
-| `subscribeToDraftChanges(validation, listener)` | Delivers a `FieldDraftChange` for edits and committed resets. Returns an unsubscribe function. |
-| `subscribeToEditReset(validation, path, listener)` | Clears local editor formatting on a committed reset of that path. Returns an unsubscribe function. |
-| `hasValidationRule(validation, path, name)` | Returns a boolean for the live trimmed rule name without running validation. |
-| `lookupAdapterField(engine, path)` | Reads committed declaration flags (`isGroup`, `isCollection`, `isComputed`), effective `visible`, and nested row-ancestor keys (`AdapterFieldLookup`) in `O(depth)` without cloning the schema or scanning unrelated rows. Returns `undefined` when uncompiled, destroyed, missing, or inside any active transaction or preview (including nested batches and preview projections). Never triggers staged evaluation. |
-| `restoreOwnedState(engine, state)` | Restores saved inputs and keys on a `WtEngine` compiled with the exact runtime schema. Skips plugin derivations and preserves sparse declarations. |
-| `attachRestoredPlugins(engine, plugins)` | Initializes plugins on an owned `WtEngine`. If already compiled, only the new plugins receive the current schema through `onCompile`. |
-| `rebindOwnedHistory(history, next, mode)` | Transfers subscriptions to the next `IWtEngine`. Use `'restore'` only after restoring identical runtime declarations and state, including row keys. Use `'replace'` to start fresh. |
-| `migrateHistoryToEngine(history, policy, recompile)` | Applies a `MigrationPolicy` to checkpoints across a synchronous callback that returns the compiled `IWtEngine`. Both history helpers return `void`. |
+| Helper                                               | Contract                                                                                                                                                                                                                                                                                                                                                                                                              |
+| ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `getAdapterSnapshot(engine, validation?)`            | Reads the frozen, committed `AdapterSnapshot` for this engine and optional validation instance in constant time.                                                                                                                                                                                                                                                                                                      |
+| `subscribeAdapter(engine, listener, validation?)`    | Delivers one `AdapterEvent` per publication affecting this selection. Returns an idempotent unsubscribe function.                                                                                                                                                                                                                                                                                                     |
+| `captureFunctionRegistryRollback(engine)`            | Returns a callback to undo function registrations or `undefined` if the registry lacks rollback support.                                                                                                                                                                                                                                                                                                              |
+| `compileWithExtensions(validation, schema, options)` | Compiles a Core schema with the engine owned by `validation`. Accepts `AdapterCompileOptions`, including functions, validator entries and plugins.                                                                                                                                                                                                                                                                    |
+| `subscribeToDraftChanges(validation, listener)`      | Delivers a `FieldDraftChange` for edits and committed resets. Returns an unsubscribe function.                                                                                                                                                                                                                                                                                                                        |
+| `subscribeToEditReset(validation, path, listener)`   | Clears local editor formatting on a committed reset of that path. Returns an unsubscribe function.                                                                                                                                                                                                                                                                                                                    |
+| `hasValidationRule(validation, path, name)`          | Returns a boolean for the live trimmed rule name without running validation.                                                                                                                                                                                                                                                                                                                                          |
+| `lookupAdapterField(engine, path)`                   | Reads committed declaration flags (`isGroup`, `isCollection`, `isComputed`), effective `visible`, and nested row-ancestor keys (`AdapterFieldLookup`) in `O(depth)` without cloning the schema or scanning unrelated rows. Returns `undefined` when uncompiled, destroyed, missing, or inside any active transaction or preview (including nested batches and preview projections). Never triggers staged evaluation. |
+| `restoreOwnedState(engine, state)`                   | Restores saved inputs and keys on a `WtEngine` compiled with the exact runtime schema. Skips plugin derivations and preserves sparse declarations.                                                                                                                                                                                                                                                                    |
+| `attachRestoredPlugins(engine, plugins)`             | Initializes plugins on an owned `WtEngine`. If already compiled, only the new plugins receive the current schema through `onCompile`.                                                                                                                                                                                                                                                                                 |
+| `rebindOwnedHistory(history, next, mode)`            | Transfers subscriptions to the next `IWtEngine`. Use `'restore'` only after restoring identical runtime declarations and state, including row keys. Use `'replace'` to start fresh.                                                                                                                                                                                                                                   |
+| `migrateHistoryToEngine(history, policy, recompile)` | Applies a `MigrationPolicy` to checkpoints across a synchronous callback that returns the compiled `IWtEngine`. Both history helpers return `void`.                                                                                                                                                                                                                                                                   |
 
 ### Committed adapter snapshots
 
@@ -1329,13 +1320,13 @@ subpath. A snapshot contains five readonly numbers. Compare snapshots by
 identity within a single owner. Equal numbers on a replacement engine or
 another validation instance imply no relationship.
 
-| Counter | Advances once when |
-| --- | --- |
-| `version` | Either `state` or `schema` advances, including a commit that changes both. |
-| `state` | Values, errors, visibility, membership, order or presence change, or compilation succeeds. |
-| `schema` | Declarations or bindings change, including compilation and silent metadata edits. |
+| Counter      | Advances once when                                                                                        |
+| ------------ | --------------------------------------------------------------------------------------------------------- |
+| `version`    | Either `state` or `schema` advances, including a commit that changes both.                                |
+| `state`      | Values, errors, visibility, membership, order or presence change, or compilation succeeds.                |
+| `schema`     | Declarations or bindings change, including compilation and silent metadata edits.                         |
 | `validation` | The selected owner's results, dependencies, issue locations, async evidence or readiness are invalidated. |
-| `draft` | The selected owner's draft text changes or an editor resets, including equal writes. |
+| `draft`      | The selected owner's draft text changes or an editor resets, including equal writes.                      |
 
 Engine counters start at zero before compilation. A new validation owner
 starts its own counters at zero. Omitting it always yields zero for the
@@ -1467,13 +1458,13 @@ engine.compile({
 
 ```typescript
 type ActionCommand =
-  | SetValueCommand      // SET_VALUE
-  | DeleteCommand        // DELETE
-  | ResetCommand         // RESET
+  | SetValueCommand // SET_VALUE
+  | DeleteCommand // DELETE
+  | ResetCommand // RESET
   | PatchMetadataCommand // PATCH_METADATA
-  | AppendItemCommand    // APPEND_ITEM
-  | RemoveItemCommand    // REMOVE_ITEM
-  | MoveItemCommand;     // MOVE_ITEM
+  | AppendItemCommand // APPEND_ITEM
+  | RemoveItemCommand // REMOVE_ITEM
+  | MoveItemCommand; // MOVE_ITEM
 
 interface MoveItemCommand extends BaseCommand {
   type: typeof CommandType.MoveItem;
@@ -1656,21 +1647,21 @@ type WtPluginInput = WtPlugin | WtPluginFactory;
 
 ## Built-in Functions
 
-| Function | Arity | Description |
-|----------|-------|-------------|
-| `ABS` | 1 | Absolute value |
-| `MIN` / `MAX` | Variadic (1+) | Minimum or maximum numeric value across arguments or collection wildcards. `null` operands are skipped and an all-null set returns `null` |
-| `ROUND` | 2 or 3 | Round at the requested scale. Decimal rules accept an optional rounding mode |
-| `DECIMAL` / `TO_NUMBER` | 1, 1 | Parse a decimal string with exact arithmetic or explicitly convert a decimal to a JavaScript number |
-| `SUM` / `COUNT` / `AVG` | Variadic (1+) | Sum, count, or average across arguments or collection wildcards. `null` operands are skipped |
-| `IF` | 3 | Lazy conditional branch `IF(condition, whenTrue, whenFalse)`. Both `IF` and ternary `cond ? a : b` require a boolean condition (`EVAL_TYPE_MISMATCH` otherwise) |
-| `COALESCE` / `IS_NULL` | Variadic / 1 | Lazy first non-null value, and null check |
-| `SUM_IF` / `COUNT_IF` / `ANY` / `ALL` | 2 or 3 | Lazy filtered aggregates that bind `$item` from an array |
-| `TEXT` / `UPPER` / `LOWER` | 1 | Converts a finite `number`, `boolean`, or `string` to `string` (`TEXT`, rejecting `null` and arrays with `EVAL_TYPE_MISMATCH`), and uppercases or lowercases a `string` |
-| `LEN` / `TRIM` / `MATCH` | 1, 1, 2 | String length, trimming, and regular expression match. See the pattern limits below. |
-| `DATE_DIFF` / `DATE_ADD` / `TODAY` | 2, 2, 0 | Day difference between UTC ISO dates, adding integer days to a UTC ISO `YYYY-MM-DD` date (`DATE_ADD`), and today as `YYYY-MM-DD` formatted from `EngineOptions.clock` in `EngineOptions.timeZone` (default `TimeZone.Utc`, `UTC`). `TODAY` is marked `pure: false` and reads the configured clock whenever an expression containing it is evaluated without subscribing to wall-clock changes |
-| `SQRT` / `POWER` / `MOD` / `CEIL` / `FLOOR` | 1 or 2 | Standard math operations |
-| `CONCAT` / `CONTAINS` | Variadic / 2 | String concatenation and substring/array membership check |
+| Function                                    | Arity         | Description                                                                                                                                                                                                                                                                                                                                                                                   |
+| ------------------------------------------- | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ABS`                                       | 1             | Absolute value                                                                                                                                                                                                                                                                                                                                                                                |
+| `MIN` / `MAX`                               | Variadic (1+) | Minimum or maximum numeric value across arguments or collection wildcards. `null` operands are skipped and an all-null set returns `null`                                                                                                                                                                                                                                                     |
+| `ROUND`                                     | 2 or 3        | Round at the requested scale. Decimal rules accept an optional rounding mode                                                                                                                                                                                                                                                                                                                  |
+| `DECIMAL` / `TO_NUMBER`                     | 1, 1          | Parse a decimal string with exact arithmetic or explicitly convert a decimal to a JavaScript number                                                                                                                                                                                                                                                                                           |
+| `SUM` / `COUNT` / `AVG`                     | Variadic (1+) | Sum, count, or average across arguments or collection wildcards. `null` operands are skipped                                                                                                                                                                                                                                                                                                  |
+| `IF`                                        | 3             | Lazy conditional branch `IF(condition, whenTrue, whenFalse)`. Both `IF` and ternary `cond ? a : b` require a boolean condition (`EVAL_TYPE_MISMATCH` otherwise)                                                                                                                                                                                                                               |
+| `COALESCE` / `IS_NULL`                      | Variadic / 1  | Lazy first non-null value, and null check                                                                                                                                                                                                                                                                                                                                                     |
+| `SUM_IF` / `COUNT_IF` / `ANY` / `ALL`       | 2 or 3        | Lazy filtered aggregates that bind `$item` from an array                                                                                                                                                                                                                                                                                                                                      |
+| `TEXT` / `UPPER` / `LOWER`                  | 1             | Converts a finite `number`, `boolean`, or `string` to `string` (`TEXT`, rejecting `null` and arrays with `EVAL_TYPE_MISMATCH`), and uppercases or lowercases a `string`                                                                                                                                                                                                                       |
+| `LEN` / `TRIM` / `MATCH`                    | 1, 1, 2       | String length, trimming, and regular expression match. See the pattern limits below.                                                                                                                                                                                                                                                                                                          |
+| `DATE_DIFF` / `DATE_ADD` / `TODAY`          | 2, 2, 0       | Day difference between UTC ISO dates, adding integer days to a UTC ISO `YYYY-MM-DD` date (`DATE_ADD`), and today as `YYYY-MM-DD` formatted from `EngineOptions.clock` in `EngineOptions.timeZone` (default `TimeZone.Utc`, `UTC`). `TODAY` is marked `pure: false` and reads the configured clock whenever an expression containing it is evaluated without subscribing to wall-clock changes |
+| `SQRT` / `POWER` / `MOD` / `CEIL` / `FLOOR` | 1 or 2        | Standard math operations                                                                                                                                                                                                                                                                                                                                                                      |
+| `CONCAT` / `CONTAINS`                       | Variadic / 2  | String concatenation and substring/array membership check                                                                                                                                                                                                                                                                                                                                     |
 
 - Decimal `SUM`, `AVG`, `COUNT`, `MIN` and `MAX` visit nested array leaves and skip
   `null`. `COUNT` includes nonnumeric leaves. The other four require numbers.
@@ -1678,13 +1669,14 @@ type WtPluginInput = WtPlugin | WtPluginFactory;
   `SUM`, `AVG` and `COUNT`. More than `Number.MAX_SAFE_INTEGER` non-null terms
   across all arguments raises `EVAL_NUMERIC_OVERFLOW`. For `x = [[99, 99], [-99]]`,
   Decimal `SUM(x)`, `COUNT(x)` and `AVG(x)` return `"99"`, `"3"` and `"33"`.
-- Standard aggregates inspect one array level. `COUNT` counts each non-null
-  entry, including a nested array as one entry. Standard `SUM`, `AVG`, `MIN`
-  and `MAX` reject a nested array as a nonnumeric operand.
+- Standard `SUM`, `AVG`, `COUNT`, `MIN` and `MAX` also visit nested array leaves and skip
+  `null`. For the same example, Standard returns the numbers `99`, `3` and `33`.
+- Array comparisons with `==` and `!=` compare elements in order, including nested arrays.
 - A wildcard `SUM(items[*].lineTotal)` scans the contributing rows in numeric
   index order. Group writes and read the total after commit to share a scan.
   Blood can sum a numeric column directly. The result and error rules above
   also apply when the general evaluator handles mixed decimal scales.
+- Standard `TO_NUMBER` also accepts the canonical scientific notation emitted by `TEXT`, such as `1e-7` and `1e+21`.
 - Standard numbers use positive zero in defaults, writes, imports and calculations, including
   nested array elements. JSON round trips preserve that sign.
 - Numeric operators and ordered comparisons fail with `EVAL_NULL_OPERAND` on `null`.
@@ -1732,6 +1724,12 @@ type WtPluginInput = WtPlugin | WtPluginFactory;
 
 ### Bounded patterns
 
+A validation rule with `severity: 'warning'` produces a nonblocking warning when
+`MATCH` runs and returns `false`. If a dynamic pattern is invalid, unsupported or
+exceeds a resource limit, the rule cannot run. Validation fails closed with a
+blocking `EVAL_INVALID_ARGUMENT` even for a warning rule. Submission stays blocked
+until the pattern can run.
+
 `MATCH(input, pattern)`, `checkPattern` and
 `testPattern` share one pattern language. The helpers are available from
 `@welltaut/core` and `welltaut`. Both run without a registry or engine.
@@ -1740,18 +1738,26 @@ type WtPluginInput = WtPlugin | WtPluginFactory;
 import { checkPattern, testPattern } from '@welltaut/core';
 
 const sku = '^[A-Z][A-Z0-9]*-[A-Z0-9]+$';
-checkPattern(sku);                 // { ok: true }
-testPattern('HW-01', sku);         // { ok: true, value: true }
-testPattern('hw-01', sku);         // { ok: true, value: false }
-checkPattern('a(?=b)');            // { ok: false, reason: 'unsupported', offset: 1 }
+checkPattern(sku); // { ok: true }
+testPattern('HW-01', sku); // { ok: true, value: true }
+testPattern('hw-01', sku); // { ok: true, value: false }
+checkPattern('a(?=b)'); // { ok: false, reason: 'unsupported', offset: 1 }
 const price = String.raw`^-?(0|[1-9][0-9]*)(\.[0-9]+)?$`;
-testPattern('10.50', price);       // { ok: true, value: true }
+testPattern('10.50', price); // { ok: true, value: true }
 ```
 
 ```ts
 type PatternProblem =
-  | 'syntax' | 'unsupported' | 'length' | 'depth' | 'repeat'
-  | 'expansion' | 'states' | 'input' | 'steps' | 'storage';
+  | 'syntax'
+  | 'unsupported'
+  | 'length'
+  | 'depth'
+  | 'repeat'
+  | 'expansion'
+  | 'states'
+  | 'input'
+  | 'steps'
+  | 'storage';
 
 type PatternCheck =
   | { readonly ok: true }
@@ -1777,37 +1783,37 @@ literal has been decoded. Escape backslashes at each surrounding string
 layer. A slash is a literal. There are no delimiters, flags, captures,
 case folding or normalization.
 
-| Construct | Meaning |
-| --- | --- |
-| Search | Find any matching substring. An empty pattern matches every allowed input. Use `^` and `$` for absolute start and end. |
-| Text | One literal per UTF-16 code unit, including lone surrogates. A surrogate pair takes two units. Dot excludes LF, CR, U+2028 and U+2029. |
-| Grouping | `(...)` and `(?:...)` group expressions. Concatenation binds more tightly than alternation (`\|`). Empty groups and empty branches match the empty string. |
-| Escaped literals | A backslash escapes `^`, `$`, `\`, `.`, `*`, `+`, `?`, `(`, `)`, `[`, `]`, `{`, `}`, `\|` or `/`. Inside a class it also escapes `-`. |
-| Controls | `\n`, `\r`, `\t`, `\f`, `\v`. Use exactly two hex digits in `\xHH` or four in `\uHHHH`. |
-| Shorthands | `\d` matches ASCII digits. `\w` adds ASCII letters and underscore. `\s` matches the whitespace below. `\D`, `\W` and `\S` are their complements. |
-| Classes | A nonempty union such as `[A-Z0-9_]`. Leading `^` negates it. Ranges are inclusive and ascending with single-unit endpoints. Escape literal brackets. Put a literal hyphen first or last, or escape it; avoid unescaped `--` (use `[-\-]`). |
-| Repetition | Apply `?`, `*`, `+`, `{m}`, `{m,}` or `{m,n}` to one atom or group. Use unsigned ASCII digits without leading zeros except `0`. Require `m <= n`. Greedy repetition accepts nullable bodies. |
-| `syntax` | Malformed escapes, empty classes (`[]` and `[^]`), missing or stray delimiters, reversed ranges or bounds, stray braces, quantified anchors and successive quantifiers such as `a**`. |
-| `unsupported` | Lookaround, named groups, inline flags, lazy or possessive modifiers, backreferences, `\0`, octal or identity escapes, word boundaries, Unicode properties, `\u{...}`, nested classes, class operators `&&` and `--`, and shorthand range endpoints. |
+| Construct        | Meaning                                                                                                                                                                                                                                              |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Search           | Find any matching substring. An empty pattern matches every allowed input. Use `^` and `$` for absolute start and end.                                                                                                                               |
+| Text             | One literal per UTF-16 code unit, including lone surrogates. A surrogate pair takes two units. Dot excludes LF, CR, U+2028 and U+2029.                                                                                                               |
+| Grouping         | `(...)` and `(?:...)` group expressions. Concatenation binds more tightly than alternation (`\|`). Empty groups and empty branches match the empty string.                                                                                           |
+| Escaped literals | A backslash escapes `^`, `$`, `\`, `.`, `*`, `+`, `?`, `(`, `)`, `[`, `]`, `{`, `}`, `\|` or `/`. Inside a class it also escapes `-`.                                                                                                                |
+| Controls         | `\n`, `\r`, `\t`, `\f`, `\v`. Use exactly two hex digits in `\xHH` or four in `\uHHHH`.                                                                                                                                                              |
+| Shorthands       | `\d` matches ASCII digits. `\w` adds ASCII letters and underscore. `\s` matches the whitespace below. `\D`, `\W` and `\S` are their complements.                                                                                                     |
+| Classes          | A nonempty union such as `[A-Z0-9_]`. Leading `^` negates it. Ranges are inclusive and ascending with single-unit endpoints. Escape literal brackets. Put a literal hyphen first or last, or escape it; avoid unescaped `--` (use `[-\-]`).          |
+| Repetition       | Apply `?`, `*`, `+`, `{m}`, `{m,}` or `{m,n}` to one atom or group. Use unsigned ASCII digits without leading zeros except `0`. Require `m <= n`. Greedy repetition accepts nullable bodies.                                                         |
+| `syntax`         | Malformed escapes, empty classes (`[]` and `[^]`), missing or stray delimiters, reversed ranges or bounds, stray braces, quantified anchors and successive quantifiers such as `a**`.                                                                |
+| `unsupported`    | Lookaround, named groups, inline flags, lazy or possessive modifiers, backreferences, `\0`, octal or identity escapes, word boundaries, Unicode properties, `\u{...}`, nested classes, class operators `&&` and `--`, and shorthand range endpoints. |
 
 Whitespace comprises U+0009 through U+000D, U+0020, U+00A0, U+1680,
 U+2000 through U+200A, U+2028, U+2029, U+202F, U+205F, U+3000 and U+FEFF.
 
 #### Limits and diagnostics
 
-| Resource | Inclusive maximum | Problem |
-| --- | ---: | --- |
-| Pattern source | 200 UTF-16 units | `length` |
-| Group depth | 16 | `depth` |
-| Each finite repeat bound | 100 | `repeat` |
-| Expanded syntax nodes | 1,024 | `expansion` |
-| Instructions including accept | 512 | `states` |
-| Merged intervals per class | 256 | `storage` |
-| Encoded program including tables | 32 KiB | `storage` |
-| Transient typed array workspace | 128 KiB | `storage` |
-| Input, including an empty-pattern search | 16,384 UTF-16 units | `input` |
-| Execution work | 1,048,576 units | `steps` |
-| Engine FIFO including staged writes | 128 entries and 512 KiB encoded | Evict on commit or skip caching |
+| Resource                                 |               Inclusive maximum | Problem                         |
+| ---------------------------------------- | ------------------------------: | ------------------------------- |
+| Pattern source                           |                200 UTF-16 units | `length`                        |
+| Group depth                              |                              16 | `depth`                         |
+| Each finite repeat bound                 |                             100 | `repeat`                        |
+| Expanded syntax nodes                    |                           1,024 | `expansion`                     |
+| Instructions including accept            |                             512 | `states`                        |
+| Merged intervals per class               |                             256 | `storage`                       |
+| Encoded program including tables         |                          32 KiB | `storage`                       |
+| Transient typed array workspace          |                         128 KiB | `storage`                       |
+| Input, including an empty-pattern search |             16,384 UTF-16 units | `input`                         |
+| Execution work                           |                 1,048,576 units | `steps`                         |
+| Engine FIFO including staged writes      | 128 entries and 512 KiB encoded | Evict on commit or skip caching |
 
 Offsets start at zero in the decoded pattern and count UTF-16 units.
 Syntax and unsupported constructs identify the offending token, or the
@@ -2066,10 +2072,7 @@ function jumpToIssue(
   requestFocus: (path: string) => FocusRequestResult,
   selectStepForPath: (path: string) => void,
 ): FocusRequestResult {
-  const candidates =
-    issue.kind === 'evaluation' && issue.causePaths
-      ? [...issue.causePaths, issue.path]
-      : [issue.path];
+  const candidates = issue.kind === 'evaluation' && issue.causePaths ? [...issue.causePaths, issue.path] : [issue.path];
   for (const candidate of candidates) {
     const outcome = requestFocus(candidate);
     if (outcome === 'focused') return outcome;
@@ -2172,44 +2175,44 @@ Besides the primary hooks and components above, `@welltaut/react` exports these 
 
 Public core throws use `WtProtocolError` carrying a canonical `ErrorCode` from `@welltaut/core`. Evaluation errors are stored on the blackboard and reported in `ChangeSet.errors`.
 
-| Code | Description |
-|------|-------------|
-| `COMPILE_INVALID_SYNTAX` | Expression syntax error during compilation |
-| `COMPILE_CYCLE_DETECTED` | Circular dependency detected in rules |
-| `COMPILE_UNDEFINED_IDENTIFIER` | Rule references an unknown field path |
-| `COMPILE_INVALID_METADATA` | Invalid collection metadata, schema reference, field key, or `PATCH_METADATA` payload |
-| `EVAL_UNDEFINED_RUNTIME_VALUE` | Referenced path has no value at evaluation time |
-| `EVAL_TYPE_MISMATCH` | Operand or argument type mismatch during evaluation |
-| `EVAL_DIVISION_BY_ZERO` | Division or modulo by zero |
-| `EVAL_NULL_ACCESS` | Member or index access attempted on `null` |
-| `EVAL_OUT_OF_BOUNDS` | Array index is outside available array or collection elements |
-| `EVAL_UNKNOWN_FUNCTION` | Function name not found in registry |
-| `EVAL_INVALID_ARGUMENTS` | Invalid argument count passed to a function |
-| `EVAL_INVALID_ARGUMENT` | Built-in received a domain-invalid value |
-| `EVAL_NULL_OPERAND` | Numeric operator or ordered comparison received `null` |
-| `EVAL_NUMERIC_OVERFLOW` | A node produced `NaN` or `Infinity` |
-| `PARSE_MAX_DEPTH_EXCEEDED` | Expression nesting exceeds `MAX_EXPRESSION_DEPTH` |
-| `MAX_DERIVATION_PASSES_EXCEEDED` | Plugin `deriveCommands` exceeded 10 passes |
-| `MAX_HIDDEN_RESET_PASSES_EXCEEDED` | `HiddenValueBehavior.Reset` cascade failed to converge within `maxHiddenResetPasses` (default 10) |
-| `REENTRANT_TRANSACTION` | `batch()`, `execute()`, `preview()`, `withPreview()`, `compile()`, `importState()`, `importStructuredData()`, `removeItemByKey()`, `moveItemByKey()`, `undo()`, or `redo()` was called during `emit()`, or re-entrant `dispatch()` exceeded `maxReentrantQueueDepth` |
-| `HISTORY_SCHEMA_VERSION_MISMATCH` | Migration after recompilation, undo or redo encountered a checkpoint with a different schema version |
-| `WT_UNDO_INSIDE_BATCH` | `EngineHistory.undo()` was called while a `batch()` transaction was open |
-| `WT_REDO_INSIDE_BATCH` | `EngineHistory.redo()` was called while a `batch()` transaction was open |
-| `WT_RECOMPILE_INSIDE_BATCH` | `WtEngine.compile()` was called while a `batch()` transaction was open |
-| `WT_ENGINE_NOT_COMPILED` | Engine or history operation was called before `compile()` |
-| `WT_UNSUPPORTED_STATE_VERSION` | `importState()` received an unsupported snapshot version |
-| `WT_SCHEMA_VERSION_MISMATCH` | `importState()` received a snapshot whose defined `schemaVersion` differs from the compiled schema without `{ allowSchemaVersionMismatch: true }` |
-| `WT_TRANSACTION_ALREADY_ACTIVE` | `TransactionCoordinator.begin()`, `TransactionCoordinator.beginPreview()`, `toStructuredData()`, a committed validation query, an uncached adapter committed-state read or a preview method was called while a transaction was active |
-| `WT_NO_ACTIVE_TRANSACTION` | A transaction operation has no active transaction, a batch dispatcher was used outside its frame, or an engine preview view expired |
-| `WT_READONLY_BLACKBOARD` | Attempted direct `set()` or `delete()` on the read-only public blackboard view |
-| `WT_REGISTRY_FROZEN` | Attempted to register a function after `compile()` froze the registry |
-| `WT_DUPLICATE_FUNCTION` | Attempted to register a function name that already exists |
-| `WT_INVALID_VALIDATOR_NAME` | Attempted to register a custom validator with an empty name |
-| `WT_MIGRATION_ERROR` | State migration has invalid version steps, an invalid target declaration or an invalid Decimal input |
-| `WT_INVALID_SCHEMA_VERSION` | `SchemaTransform.transform()` received an authoring schema with a missing or blank `version` |
-| `WT_INVALID_TIME_ZONE` | `WtEngine` receives a blank or invalid IANA `timeZone` option |
-| `WT_INVALID_COMMAND` | A command has an unknown type, missing or blank path, invalid origin or malformed payload, `EngineHistory` received an invalid `maxDepth`, a batch or preview callback returned a thenable, a preview attempted a persistent write, an expired validation view or a blocked committed reader was used, or a structured document violated its contract |
-| `WT_PREVIEW_VALIDATOR` | A staged custom validator threw, returned a thenable or requested the live engine. Reported on a validation error. |
-| `WT_READONLY_COMPUTED_FIELD` | A direct write, delete, path reset or structured import targeted a computed field |
-| `WT_COLLECTION_LIMIT_EXCEEDED` | Collection rows exceeded `maxCollectionRows` or `maxTotalCollectionRows`, a concrete index exceeded `[0, maxCollectionIndex]` or a structured import would exhaust the safe key range |
-| `WT_MAX_DERIVED_COMMANDS_EXCEEDED` | Cumulative plugin `deriveCommands()` emissions exceeded `maxDerivedCommands` in one transaction or either preview method |
+| Code                               | Description                                                                                                                                                                                                                                                                                                                                           |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `COMPILE_INVALID_SYNTAX`           | Expression syntax error during compilation                                                                                                                                                                                                                                                                                                            |
+| `COMPILE_CYCLE_DETECTED`           | Circular dependency detected in rules                                                                                                                                                                                                                                                                                                                 |
+| `COMPILE_UNDEFINED_IDENTIFIER`     | Rule references an unknown field path                                                                                                                                                                                                                                                                                                                 |
+| `COMPILE_INVALID_METADATA`         | Invalid collection metadata, schema reference, field key, or `PATCH_METADATA` payload                                                                                                                                                                                                                                                                 |
+| `EVAL_UNDEFINED_RUNTIME_VALUE`     | Referenced path has no value at evaluation time                                                                                                                                                                                                                                                                                                       |
+| `EVAL_TYPE_MISMATCH`               | Operand or argument type mismatch during evaluation                                                                                                                                                                                                                                                                                                   |
+| `EVAL_DIVISION_BY_ZERO`            | Division or modulo by zero                                                                                                                                                                                                                                                                                                                            |
+| `EVAL_NULL_ACCESS`                 | Member or index access attempted on `null`                                                                                                                                                                                                                                                                                                            |
+| `EVAL_OUT_OF_BOUNDS`               | Array index is outside available array or collection elements                                                                                                                                                                                                                                                                                         |
+| `EVAL_UNKNOWN_FUNCTION`            | Function name not found in registry                                                                                                                                                                                                                                                                                                                   |
+| `EVAL_INVALID_ARGUMENTS`           | Invalid argument count passed to a function                                                                                                                                                                                                                                                                                                           |
+| `EVAL_INVALID_ARGUMENT`            | Built-in received a domain-invalid value                                                                                                                                                                                                                                                                                                              |
+| `EVAL_NULL_OPERAND`                | Numeric operator or ordered comparison received `null`                                                                                                                                                                                                                                                                                                |
+| `EVAL_NUMERIC_OVERFLOW`            | A node produced `NaN` or `Infinity`                                                                                                                                                                                                                                                                                                                   |
+| `PARSE_MAX_DEPTH_EXCEEDED`         | Expression nesting exceeds `MAX_EXPRESSION_DEPTH`                                                                                                                                                                                                                                                                                                     |
+| `MAX_DERIVATION_PASSES_EXCEEDED`   | Plugin `deriveCommands` exceeded 10 passes                                                                                                                                                                                                                                                                                                            |
+| `MAX_HIDDEN_RESET_PASSES_EXCEEDED` | `HiddenValueBehavior.Reset` cascade failed to converge within `maxHiddenResetPasses` (default 10)                                                                                                                                                                                                                                                     |
+| `REENTRANT_TRANSACTION`            | `batch()`, `execute()`, `preview()`, `withPreview()`, `compile()`, `importState()`, `importStructuredData()`, `removeItemByKey()`, `moveItemByKey()`, `undo()`, or `redo()` was called during `emit()`, or re-entrant `dispatch()` exceeded `maxReentrantQueueDepth`                                                                                  |
+| `HISTORY_SCHEMA_VERSION_MISMATCH`  | Migration after recompilation, undo or redo encountered a checkpoint with a different schema version                                                                                                                                                                                                                                                  |
+| `WT_UNDO_INSIDE_BATCH`             | `EngineHistory.undo()` was called while a `batch()` transaction was open                                                                                                                                                                                                                                                                              |
+| `WT_REDO_INSIDE_BATCH`             | `EngineHistory.redo()` was called while a `batch()` transaction was open                                                                                                                                                                                                                                                                              |
+| `WT_RECOMPILE_INSIDE_BATCH`        | `WtEngine.compile()` was called while a `batch()` transaction was open                                                                                                                                                                                                                                                                                |
+| `WT_ENGINE_NOT_COMPILED`           | Engine or history operation was called before `compile()`                                                                                                                                                                                                                                                                                             |
+| `WT_UNSUPPORTED_STATE_VERSION`     | `importState()` received an unsupported snapshot version                                                                                                                                                                                                                                                                                              |
+| `WT_SCHEMA_VERSION_MISMATCH`       | `importState()` received a snapshot whose defined `schemaVersion` differs from the compiled schema without `{ allowSchemaVersionMismatch: true }`                                                                                                                                                                                                     |
+| `WT_TRANSACTION_ALREADY_ACTIVE`    | `TransactionCoordinator.begin()`, `TransactionCoordinator.beginPreview()`, `toStructuredData()`, a committed validation query, an uncached adapter committed-state read or a preview method was called while a transaction was active                                                                                                                 |
+| `WT_NO_ACTIVE_TRANSACTION`         | A transaction operation has no active transaction, a batch dispatcher was used outside its frame, or an engine preview view expired                                                                                                                                                                                                                   |
+| `WT_READONLY_BLACKBOARD`           | Attempted direct `set()` or `delete()` on the read-only public blackboard view                                                                                                                                                                                                                                                                        |
+| `WT_REGISTRY_FROZEN`               | Attempted to register a function after `compile()` froze the registry                                                                                                                                                                                                                                                                                 |
+| `WT_DUPLICATE_FUNCTION`            | Attempted to register a function name that already exists                                                                                                                                                                                                                                                                                             |
+| `WT_INVALID_VALIDATOR_NAME`        | Attempted to register a custom validator with an empty name                                                                                                                                                                                                                                                                                           |
+| `WT_MIGRATION_ERROR`               | State migration has invalid version steps, an invalid target declaration or an invalid Decimal input                                                                                                                                                                                                                                                  |
+| `WT_INVALID_SCHEMA_VERSION`        | `SchemaTransform.transform()` received an authoring schema with a missing or blank `version`                                                                                                                                                                                                                                                          |
+| `WT_INVALID_TIME_ZONE`             | `WtEngine` receives a blank or invalid IANA `timeZone` option                                                                                                                                                                                                                                                                                         |
+| `WT_INVALID_COMMAND`               | A command has an unknown type, missing or blank path, invalid origin or malformed payload, `EngineHistory` received an invalid `maxDepth`, a batch or preview callback returned a thenable, a preview attempted a persistent write, an expired validation view or a blocked committed reader was used, or a structured document violated its contract |
+| `WT_PREVIEW_VALIDATOR`             | A staged custom validator threw, returned a thenable or requested the live engine. Reported on a validation error.                                                                                                                                                                                                                                    |
+| `WT_READONLY_COMPUTED_FIELD`       | A direct write, delete, path reset or structured import targeted a computed field                                                                                                                                                                                                                                                                     |
+| `WT_COLLECTION_LIMIT_EXCEEDED`     | Collection rows exceeded `maxCollectionRows` or `maxTotalCollectionRows`, a concrete index exceeded `[0, maxCollectionIndex]` or a structured import would exhaust the safe key range                                                                                                                                                                 |
+| `WT_MAX_DERIVED_COMMANDS_EXCEEDED` | Cumulative plugin `deriveCommands()` emissions exceeded `maxDerivedCommands` in one transaction or either preview method                                                                                                                                                                                                                              |

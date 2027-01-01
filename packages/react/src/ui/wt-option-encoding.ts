@@ -11,9 +11,18 @@ interface Option {
 /** Detect whether any two options collide as DOM values or require typed encoding (e.g. `1` vs `'1'`, arrays). */
 export function hasOptionStringCollision(options: readonly Option[] | undefined): boolean {
   if (!options || options.length === 0) return false;
+  let zero = false;
+  for (const { value } of options) {
+    if (value === undefined) throw new TypeError('An option must have a defined value.');
+    if (value === 0) {
+      if (zero)
+        throw new TypeError('Options cannot contain duplicate zero values. The engine stores both signs as zero.');
+      zero = true;
+    }
+  }
   const seen = new Set<string>();
   for (const option of options) {
-    if (Array.isArray(option.value)) return true;
+    if (option.value === null || Array.isArray(option.value)) return true;
     const key = formatDisplayValue(option.value);
     if (seen.has(key)) return true;
     seen.add(key);
@@ -22,7 +31,8 @@ export function hasOptionStringCollision(options: readonly Option[] | undefined)
 }
 
 export function encodeOptionValue(value: EngineValue | undefined, useTypedEncoding: boolean): string {
-  if (value === null || value === undefined) return '';
+  if (value === undefined) return '';
+  if (value === null) return useTypedEncoding ? 'null:' : '';
   if (Array.isArray(value)) return serializeOptionArray(value);
   const text = formatDisplayValue(value);
   return useTypedEncoding ? `${typeof value}:${text}` : text;

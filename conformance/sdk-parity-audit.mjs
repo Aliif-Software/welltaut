@@ -295,7 +295,7 @@ function validation(m, inspect, compile = true) {
 check('Validation', 'Missing field slice agrees with validateField', (m) =>
   validation(m, (v) => [v.validateField('absent').valid, v.getFieldSlice('absent').isValid]),
 );
-check('Validation', 'Field slice reads committed value during batch', (m) =>
+check('Validation', 'Field slice reads staged value during batch', (m) =>
   validation(m, (v, e) => {
     let value;
     e.batch((send) => {

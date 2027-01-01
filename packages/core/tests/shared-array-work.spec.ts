@@ -349,9 +349,9 @@ describe('shared array work bounds', () => {
       mixed: { rule: 'COUNT(repeated, null, false, "text")' },
       mean: { rule: 'AVG(x)' },
       ratio: { rule: 'SUM(x) / COUNT(x)' },
-      shallow: { rule: 'COUNT(x)', precision: PrecisionMode.Standard },
+      standard: { rule: 'COUNT(x)', precision: PrecisionMode.Standard },
     });
-    expect(engine.exportState().values).toMatchObject({ count: '3', mixed: '6', mean: '33', ratio: '33', shallow: 2 });
+    expect(engine.exportState().values).toMatchObject({ count: '3', mixed: '6', mean: '33', ratio: '33', standard: 3 });
     engine.destroy();
   });
 

@@ -46,9 +46,18 @@ export interface TypedOptionLike {
 
 export function hasOptionValueCollision(options: readonly TypedOptionLike[] | undefined): boolean {
   if (!options || options.length === 0) return false;
+  let zero = false;
+  for (const { value } of options) {
+    if (value === undefined) throw new TypeError('An option must have a defined value.');
+    if (value === 0) {
+      if (zero)
+        throw new TypeError('Options cannot contain duplicate zero values. The engine stores both signs as zero.');
+      zero = true;
+    }
+  }
   const seen = new Set<string>();
   for (const opt of options) {
-    if (Array.isArray(opt.value)) return true;
+    if (opt.value === null || Array.isArray(opt.value)) return true;
     const key = formatDisplayValue(opt.value);
     if (seen.has(key)) return true;
     seen.add(key);
@@ -57,7 +66,8 @@ export function hasOptionValueCollision(options: readonly TypedOptionLike[] | un
 }
 
 export function encodeOptionDomValueWithMode(value: unknown, useTyped: boolean): string {
-  if (value === null || value === undefined) return '';
+  if (value === undefined) return '';
+  if (value === null) return useTyped ? 'null:' : '';
   if (Array.isArray(value)) return serializeOptionArray(value);
   const text = formatDisplayValue(value);
   return useTyped ? `${typeof value}:${text}` : text;

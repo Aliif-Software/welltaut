@@ -1,129 +1,133 @@
 {
-	"name": "@welltaut/angular",
-	"version": "0.3.1",
-	"description": "Angular Signal Forms adapter and field registry for @welltaut/core",
-	"sideEffects": [
-		"*.css"
-	],
-	"main": "./dist/index.js",
-	"module": "./dist/index.mjs",
-	"types": "./dist/index.d.ts",
-	"exports": {
-		".": {
-			"import": {
-				"types": "./dist/index.d.mts",
-				"default": "./dist/index.mjs"
-			},
-			"require": {
-				"types": "./dist/index.d.ts",
-				"default": "./dist/index.js"
-			}
-		},
-		"./runtime": {
-			"import": {
-				"types": "./dist/runtime.d.mts",
-				"default": "./dist/runtime.mjs"
-			},
-			"require": {
-				"types": "./dist/runtime.d.ts",
-				"default": "./dist/runtime.js"
-			}
-		},
-		"./schema-transform": {
-			"import": {
-				"types": "./dist/schema-transform.d.mts",
-				"default": "./dist/schema-transform.mjs"
-			},
-			"require": {
-				"types": "./dist/schema-transform.d.ts",
-				"default": "./dist/schema-transform.js"
-			}
-		},
-		"./styles.css": {
-			"types": "./styles.css.d.ts",
-			"default": "./styles.css"
-		},
-		"./package.json": "./package.json"
-	},
-	"typesVersions": {
-		"*": {
-			"runtime": ["dist/runtime.d.ts"],
-			"schema-transform": ["dist/schema-transform.d.ts"]
-		}
-	},
-	"files": [
-		"dist",
-		"styles.css",
-		"styles.css.d.ts",
-		"README.md",
-		"CHANGELOG.md",
-		"LICENSE"
-	],
-	"scripts": {
-		"build": "node -e \"const fs=require('node:fs');fs.rmSync('dist',{recursive:true,force:true});fs.rmSync('.ngc-out',{recursive:true,force:true})\" && ngc -p tsconfig.build.json && node ../../scripts/emit-esm-types.mjs index runtime schema-transform && rolldown -c rolldown.config.cjs && node -e \"const fs=require('node:fs');fs.rmSync('.ngc-out',{recursive:true,force:true})\" && node ../../scripts/prepare-package-docs.mjs",
-		"build:types": "node -e \"require('node:fs').rmSync('.ngc-out',{recursive:true,force:true})\" && ngc -p tsconfig.build.json && node ../../scripts/emit-esm-types.mjs index runtime schema-transform && node -e \"require('node:fs').rmSync('.ngc-out',{recursive:true,force:true})\"",
-		"test": "vitest run --config vitest.config.mts",
-		"test:watch": "vitest --config vitest.config.mts",
-		"typecheck": "tsc -p tsconfig.json --noEmit",
-		"lint": "oxlint src tests --import-plugin --node-plugin",
-		"lint:fix": "oxlint src tests --import-plugin --node-plugin --fix",
-		"format": "oxfmt --write src tests",
-		"format:check": "oxfmt --check src tests",
-		"check": "pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm run test && pnpm run build",
-		"prepack": "node ../../scripts/prepare-package-docs.mjs"
-	},
-	"keywords": [
-		"welltaut",
-		"angular",
-		"signals",
-		"signal-forms",
-		"forms",
-		"form-logic",
-		"calculation-engine",
-		"schema-transform",
-		"adapter"
-	],
-	"author": "Aliif Software (Waanfeetan LLC)",
-	"license": "MIT",
-	"repository": {
-		"type": "git",
-		"url": "https://github.com/Aliif-Software/welltaut",
-		"directory": "packages/angular"
-	},
-	"bugs": {
-		"url": "https://github.com/Aliif-Software/welltaut/issues"
-	},
-	"homepage": "https://github.com/Aliif-Software/welltaut#readme",
-	"engines": {
-		"node": "^22.22.3 || ^24.15.0 || ^26.0.0"
-	},
-	"dependencies": {
-		"@welltaut/core": "workspace:^"
-	},
-	"peerDependencies": {
-		"@angular/common": "^22.0.0",
-		"@angular/core": "^22.0.0",
-		"@angular/forms": "^22.0.0",
-		"rxjs": "^7.8.0"
-	},
-	"devDependencies": {
-		"@angular/common": "^22.3.0",
-		"@angular/compiler": "^22.3.0",
-		"@angular/compiler-cli": "^22.3.0",
-		"@angular/core": "^22.3.0",
-		"@angular/forms": "^22.3.0",
-		"@angular/platform-browser": "^22.3.0",
-		"@types/node": "^26.6.11",
-		"@welltaut/internal-focus": "workspace:*",
-		"oxfmt": "^0.80.0",
-		"oxlint": "^1.95.0",
-		"rolldown": "^1.3.4",
-		"rxjs": "^7.8.2",
-		"typescript": "~6.0.3",
-		"vitest": "^5.1.2"
-	},
-	"publishConfig": {
-		"access": "public",
-		"tag": "latest"
-	}
+  "name": "@welltaut/angular",
+  "version": "0.3.1",
+  "description": "Angular Signal Forms adapter and field registry for @welltaut/core",
+  "keywords": [
+    "adapter",
+    "angular",
+    "calculation-engine",
+    "form-logic",
+    "forms",
+    "schema-transform",
+    "signal-forms",
+    "signals",
+    "welltaut"
+  ],
+  "homepage": "https://github.com/Aliif-Software/welltaut#readme",
+  "bugs": {
+    "url": "https://github.com/Aliif-Software/welltaut/issues"
+  },
+  "license": "MIT",
+  "author": "Aliif Software (Waanfeetan LLC)",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Aliif-Software/welltaut",
+    "directory": "packages/angular"
+  },
+  "files": [
+    "dist",
+    "styles.css",
+    "styles.css.d.ts",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "sideEffects": [
+    "*.css"
+  ],
+  "main": "./dist/index.js",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.ts",
+  "typesVersions": {
+    "*": {
+      "runtime": [
+        "dist/runtime.d.ts"
+      ],
+      "schema-transform": [
+        "dist/schema-transform.d.ts"
+      ]
+    }
+  },
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.mts",
+        "default": "./dist/index.mjs"
+      },
+      "require": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      }
+    },
+    "./runtime": {
+      "import": {
+        "types": "./dist/runtime.d.mts",
+        "default": "./dist/runtime.mjs"
+      },
+      "require": {
+        "types": "./dist/runtime.d.ts",
+        "default": "./dist/runtime.js"
+      }
+    },
+    "./schema-transform": {
+      "import": {
+        "types": "./dist/schema-transform.d.mts",
+        "default": "./dist/schema-transform.mjs"
+      },
+      "require": {
+        "types": "./dist/schema-transform.d.ts",
+        "default": "./dist/schema-transform.js"
+      }
+    },
+    "./styles.css": {
+      "types": "./styles.css.d.ts",
+      "default": "./styles.css"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public",
+    "tag": "latest"
+  },
+  "scripts": {
+    "build": "node -e \"const fs=require('node:fs');fs.rmSync('dist',{recursive:true,force:true});fs.rmSync('.ngc-out',{recursive:true,force:true})\" && ngc -p tsconfig.build.json && node ../../scripts/emit-esm-types.mjs index runtime schema-transform && rolldown -c rolldown.config.cjs && node -e \"const fs=require('node:fs');fs.rmSync('.ngc-out',{recursive:true,force:true})\" && node ../../scripts/prepare-package-docs.mjs",
+    "build:types": "node -e \"require('node:fs').rmSync('.ngc-out',{recursive:true,force:true})\" && ngc -p tsconfig.build.json && node ../../scripts/emit-esm-types.mjs index runtime schema-transform && node -e \"require('node:fs').rmSync('.ngc-out',{recursive:true,force:true})\"",
+    "test": "vitest run --config vitest.config.mts",
+    "test:watch": "vitest --config vitest.config.mts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "oxlint src tests --import-plugin --node-plugin",
+    "lint:fix": "oxlint src tests --import-plugin --node-plugin --fix",
+    "format": "oxfmt --write src tests",
+    "format:check": "oxfmt --check src tests",
+    "check": "pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm run test && pnpm run build",
+    "prepack": "node ../../scripts/prepare-package-docs.mjs"
+  },
+  "dependencies": {
+    "@welltaut/core": "workspace:^"
+  },
+  "devDependencies": {
+    "@angular/common": "^22.3.0",
+    "@angular/compiler": "^22.3.0",
+    "@angular/compiler-cli": "^22.3.0",
+    "@angular/core": "^22.3.0",
+    "@angular/forms": "^22.3.0",
+    "@angular/platform-browser": "^22.3.0",
+    "@types/node": "^26.6.11",
+    "@welltaut/internal-focus": "workspace:*",
+    "oxfmt": "^0.80.0",
+    "oxlint": "^1.95.0",
+    "rolldown": "^1.3.4",
+    "rxjs": "^7.8.2",
+    "typescript": "~6.0.3",
+    "vitest": "^5.1.2"
+  },
+  "peerDependencies": {
+    "@angular/common": "^22.0.0",
+    "@angular/core": "^22.0.0",
+    "@angular/forms": "^22.0.0",
+    "rxjs": "^7.8.0"
+  },
+  "engines": {
+    "node": "^22.22.3 || ^24.15.0 || ^26.0.0"
+  }
 }

@@ -63,7 +63,9 @@ export function mergeOperatorTables(
 
   for (const [operator, config] of Object.entries(overrides) as [BinaryOperator, BinaryOperatorConfig | undefined][]) {
     if (config !== undefined) {
-      merged[operator] = config;
+      if (!Number.isFinite(config.precedence) || Math.abs(config.precedence) > Number.MAX_SAFE_INTEGER)
+        throw new RangeError('Invalid operator precedence');
+      merged[operator] = { ...config };
     } else {
       delete merged[operator];
     }

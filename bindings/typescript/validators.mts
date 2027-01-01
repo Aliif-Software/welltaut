@@ -20,7 +20,8 @@ export class Validators {
   snapshot() {
     const before = new Validators(this.#engine);
     for (const [key, fn] of this.#callbacks) before.#callbacks.set(key, fn);
-    for (const [key, value] of this.#cache) before.#cache.set(key, value);
+    // A batch may change the values before the old and new callbacks are compared.
+    if (!this.#engine.isInTransaction()) for (const [key, value] of this.#cache) before.#cache.set(key, value);
     return before;
   }
 
@@ -104,7 +105,12 @@ export class Validators {
     const stored = candidate === undefined;
     let accessed = false;
     if (!stored || engine.isFieldVisible(path)) {
-      const value = stored ? engine.explain(path).value : candidate;
+      const field = stored ? engine.explain(path) : undefined;
+      if (field?.error) {
+        for (const name of names) entries[name] = true;
+        return entries;
+      }
+      const value = stored ? field?.value : candidate;
       for (const name of names) {
         const fn = this.#callbacks.get(name)!;
         try {

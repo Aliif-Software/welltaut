@@ -2,7 +2,14 @@ namespace welltaut
 
 // Structural candidates retain the original defaults separately from current
 // input presence. Rules and graph edges are rebuilt from declarations only.
+priv struct PriorRule {
+    path: str
+    field: Declaration
+    input: Option<Value>
+}
+
 priv struct Draft {
+    prior_rule: Option<PriorRule> = .None
     layout: Layout
     inputs: Map<str, Value>
     recheck: Set<str> = Set.new()

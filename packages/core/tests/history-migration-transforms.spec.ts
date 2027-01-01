@@ -184,6 +184,23 @@ describe('applyMigrations', () => {
     engine.destroy();
   });
 
+  it('checks duplicate steps even at the target version and never repeats a cyclic step', () => {
+    const snapshot = { version: 1 as const, schemaVersion: 'a', values: {}, errors: {} };
+    const calls: string[] = [];
+    const step = (from: string, to: string) => ({
+      from,
+      to,
+      migrate: () => {
+        calls.push(from);
+        return snapshot;
+      },
+    });
+    expect(() => applyMigrations(snapshot, {}, 'a', [step('a', 'b'), step('a', 'c')])).toThrow(/Duplicate migration/);
+    expect(calls).toEqual([]);
+    expect(() => applyMigrations(snapshot, {}, 'c', [step('a', 'b'), step('b', 'a')])).toThrow();
+    expect(calls).toEqual(['a', 'b']);
+  });
+
   it('preserves and deep-clones rowKeys on same-version applyMigrations()', () => {
     const originalEntries = [
       { key: 'items#0', index: 0 },

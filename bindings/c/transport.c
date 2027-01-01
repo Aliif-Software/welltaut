@@ -172,6 +172,7 @@ static json_object *decode_scalar_reply(const char *path, const uint8_t *buf, si
         if (i + nlen > len) goto fail;
         const char *name = path;
         if (nlen) {
+            if (memchr(buf + i, 0, nlen)) goto fail;
             memcpy(name_buf, buf + i, nlen);
             name_buf[nlen] = '\0';
             name = name_buf;
@@ -242,7 +243,7 @@ json_object *wt_send_scalar(wt_engine *engine, const char *path, json_object *va
     }
     uint8_t out[4096];
     int32_t n = wt_session_edit_v2(engine->handle, (const uint8_t *)path, plen, num, mode, out, sizeof(out));
-    if (blood_last_trap_code()) {
+    if (blood_last_trap_code() || n < -134217728) {
         *declined = false;
         wt_session_dispose_v1(engine->handle);
         engine->handle = 0;

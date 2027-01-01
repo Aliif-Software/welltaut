@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking changes
+
+- Rename field segments containing whitespace or named `constructor`, `prototype` or
+  `__proto__` and update references and saved paths. Expressions now support Unicode
+  names. Declare a separate input instead of patching a value or rule onto an implicit parent.
+- Standard aggregates visit nested leaves and skip nulls. Array equality compares
+  elements in order. Use explicit counts if you need the number of outer entries.
+- Strict precision follows the selected conditional result. Standard numeric literals
+  must fit the finite range even in skipped branches. Escape literal backslashes
+  and set parser depth limits to at least four.
+- Hidden computed fields keep their calculated values. Apply reset policies to inputs.
+  Use a single zero option in a control because signed zeros share a stored value.
+
+### Fixed
+
+- The Blood package now resolves the `module` condition under `require` to the
+  CommonJS browser build. The import branch still selects ESM.
+
 ### Performance
 
 - Blood checks plain input declarations directly and avoids a second graph

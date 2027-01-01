@@ -5,6 +5,8 @@ export interface LiteralNode {
   value: number | string | boolean | null;
   /** Source lexeme for numeric literals. */
   raw?: string;
+  /** Only the raw lexeme is representable. Decimal evaluation can parse it directly. */
+  numericOverflow?: true;
 }
 
 export interface IdentifierNode {

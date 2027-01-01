@@ -31,12 +31,16 @@ function collectNumbers(args: readonly EngineValue[], operation: string): Number
     values.push(value);
     return null;
   };
-  for (const arg of args) {
+  // Duplicate references cannot affect an extremum. Keep deep and shared
+  // wildcard arrays bounded by their stored size.
+  const pending = [...args].reverse();
+  const seen = new Set<EngineValue>();
+  while (pending.length) {
+    const arg = pending.pop()!;
     if (Array.isArray(arg)) {
-      for (const item of arg) {
-        const error = add(item);
-        if (error !== null) return { kind: 'error', error };
-      }
+      if (seen.has(arg)) continue;
+      seen.add(arg);
+      for (let i = arg.length - 1; i >= 0; i--) pending.push(arg[i]!);
       continue;
     }
     const error = add(arg);
@@ -52,6 +56,10 @@ export const toNumberDefinition: FunctionDefinition = {
   evaluate: (args) => {
     const value = valueAt(args, 0);
     if (typeof value === 'number') return numericResult(value);
+    if (typeof value === 'string' && value.includes('e') && value.length <= 25) {
+      const number = Number(value);
+      if (Number.isFinite(number) && String(number) === value) return numericResult(number);
+    }
     if (typeof value !== 'string' || value === '-0' || !/^-?(?:0|[1-9]\d*)(?:\.\d*[1-9])?$/.test(value)) {
       return typeMismatch(FunctionName.ToNumber, value, 'canonical decimal string or number');
     }
@@ -147,105 +155,69 @@ export const roundDefinition: FunctionDefinition = {
   },
 };
 
-export const sumDefinition: FunctionDefinition = {
-  name: FunctionName.Sum,
-  mode: FunctionMode.Eager,
-  arity: { kind: ArityKind.Variadic, min: 1 },
-  evaluate: (args) => {
-    let total = 0;
-    for (const arg of args) {
-      if (arg === null) continue;
-      if (typeof arg === 'number') {
-        total += arg;
+// Each array contributes its subtotal and leaf count once per reference.
+// Cache completed subtrees and reject back edges without recursive calls.
+function aggregateNumbers(args: readonly unknown[], operation: string): EvalResult<EngineValue> {
+  type Frame = { items: readonly unknown[]; next: number; total: number; count: number };
+  const stack: Frame[] = [{ items: args, next: 0, total: 0, count: 0 }];
+  const memo = new Map<readonly unknown[], Frame>();
+  while (stack.length) {
+    const frame = stack[stack.length - 1]!;
+    if (frame.next === frame.items.length) {
+      stack.pop();
+      if (!stack.length) {
+        if (operation === FunctionName.Count) return numericResult(frame.count);
+        if (operation === FunctionName.Avg && !frame.count) return { ok: true, value: null };
+        return numericResult(operation === FunctionName.Avg ? frame.total / frame.count : frame.total);
+      }
+      continue;
+    }
+    const value = frame.items[frame.next];
+    if (Array.isArray(value)) {
+      const child = memo.get(value);
+      if (!child) {
+        const created = { items: value, next: 0, total: 0, count: 0 };
+        memo.set(value, created);
+        stack.push(created);
         continue;
       }
-      if (!Array.isArray(arg)) {
-        return {
-          ok: false,
-          error: {
-            code: ErrorCode.EvalTypeMismatch,
-            message: `SUM expected numbers, got ${typeof arg}`,
-          },
-        };
-      }
-      for (const item of arg) {
-        if (item === null) continue;
-        if (typeof item !== 'number') {
-          return {
-            ok: false,
-            error: {
-              code: ErrorCode.EvalTypeMismatch,
-              message: `SUM expected numbers, got ${typeof item} in array`,
-            },
-          };
-        }
-        total += item;
+      if (child.next < child.items.length) return typeMismatch(operation, value, 'acyclic array');
+      frame.count += child.count;
+      frame.total += child.total;
+    } else if (value !== null) {
+      frame.count++;
+      if (operation !== FunctionName.Count) {
+        if (typeof value !== 'number') return typeMismatch(operation, value as EngineValue, 'numbers');
+        frame.total += value;
       }
     }
-    return numericResult(total);
-  },
-};
-
-/** Standard COUNT visits one level. Decimal aggregates traverse nested arrays. */
-export function countValues(args: readonly unknown[]): number {
-  let count = 0;
-  for (const arg of args) {
-    if (Array.isArray(arg)) {
-      for (const item of arg) if (item !== null) count++;
-    } else if (arg !== null) count++;
+    if (!Number.isSafeInteger(frame.count))
+      return {
+        ok: false,
+        error: { code: ErrorCode.EvalNumericOverflow, message: 'Aggregate count exceeds the safe integer range' },
+      };
+    frame.next++;
   }
-  return count;
+  return numericResult(0);
 }
 
-export const countDefinition: FunctionDefinition = {
-  name: FunctionName.Count,
-  mode: FunctionMode.Eager,
-  arity: { kind: ArityKind.Variadic, min: 1 },
-  evaluate: (args) => numericResult(countValues(args)),
-};
+export function countValues(args: readonly unknown[]): number {
+  const result = aggregateNumbers(args, FunctionName.Count);
+  if (!result.ok) throw new RangeError(result.error.message);
+  return result.value as number;
+}
 
-export const avgDefinition: FunctionDefinition = {
-  name: FunctionName.Avg,
-  mode: FunctionMode.Eager,
-  arity: { kind: ArityKind.Variadic, min: 1 },
-  evaluate: (args) => {
-    let total = 0;
-    let count = 0;
-    for (const arg of args) {
-      if (arg === null) continue;
-      if (typeof arg === 'number') {
-        total += arg;
-        count++;
-        continue;
-      }
-      if (!Array.isArray(arg)) {
-        return {
-          ok: false,
-          error: {
-            code: ErrorCode.EvalTypeMismatch,
-            message: `AVG expected numbers, got ${typeof arg}`,
-          },
-        };
-      }
-      for (const item of arg) {
-        if (item === null) continue;
-        if (typeof item !== 'number') {
-          return {
-            ok: false,
-            error: {
-              code: ErrorCode.EvalTypeMismatch,
-              message: `AVG expected numbers, got ${typeof item} in array`,
-            },
-          };
-        }
-        total += item;
-        count++;
-      }
-    }
-    if (count === 0) return { ok: true, value: null };
-    return numericResult(total / count);
-  },
-};
+function aggregateDefinition(name: string): FunctionDefinition {
+  return {
+    name,
+    mode: FunctionMode.Eager,
+    arity: { kind: ArityKind.Variadic, min: 1 },
+    evaluate: (args) => aggregateNumbers(args, name),
+  };
+}
+export const sumDefinition = aggregateDefinition(FunctionName.Sum);
+export const avgDefinition = aggregateDefinition(FunctionName.Avg);
+export const countDefinition = aggregateDefinition(FunctionName.Count);
 
 export const sqrtDefinition: FunctionDefinition = {
   name: FunctionName.Sqrt,
@@ -280,6 +252,16 @@ export const powerDefinition: FunctionDefinition = {
         error: { code: ErrorCode.EvalTypeMismatch, message: 'POWER expected two numbers' },
       };
     }
+    if (base === 0 && exp < 0)
+      return { ok: false, error: { code: ErrorCode.EvalDivisionByZero, message: 'Division by zero' } };
+    if (base < 0 && !Number.isInteger(exp))
+      return {
+        ok: false,
+        error: {
+          code: ErrorCode.EvalInvalidArgument,
+          message: 'POWER requires an integer exponent for a negative base',
+        },
+      };
     return numericResult(Math.pow(base, exp));
   },
 };

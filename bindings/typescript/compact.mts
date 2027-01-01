@@ -41,10 +41,11 @@ export function getCompact(session: Session): CompactOps | undefined {
 }
 
 function isFlatAsciiName(name: string): boolean {
-  if (!name.length || name.length > 65535 || name === '__proto__') return false;
+  if (!name.length || name.length > 65535 || name === '__proto__' || name === 'constructor' || name === 'prototype')
+    return false;
   for (let i = 0; i < name.length; i++) {
     const c = name.charCodeAt(i);
-    if (c >= 128 || c === 46 || c === 91 || c === 93) return false;
+    if (c === 32 || (c >= 9 && c <= 13) || c >= 128 || c === 46 || c === 91 || c === 93) return false;
   }
   return name.trim().length > 0;
 }

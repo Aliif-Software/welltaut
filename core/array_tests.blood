@@ -19,11 +19,11 @@ test "one lookup compares a repeated 64-element decimal row exactly once" {
     }
     haystack.rows.push(move wrappers)
     let miss = ArrayComparison {}
-    assert !contains_rows(haystack, needle, mut miss)
+    assert !contains_rows(haystack, needle, mut miss)?
     assert miss.compared == 64
     needle.rows[0][63] = ArraySlot.Scalar { value: Value.Exact { value: from_count(1) } }
     let hit = ArrayComparison {}
-    assert contains_rows(haystack, needle, mut hit)
+    assert contains_rows(haystack, needle, mut hit)?
     assert hit.compared == 64
 }
 

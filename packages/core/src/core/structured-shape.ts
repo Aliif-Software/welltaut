@@ -17,7 +17,12 @@ export interface Shape {
 
 export function validKey(name: string): boolean {
   return (
-    name !== 'constructor' && name !== 'prototype' && name !== '__proto__' && name.trim() !== '' && !/[.[\]]/.test(name)
+    name !== 'constructor' &&
+    name !== 'prototype' &&
+    name !== '__proto__' &&
+    name !== '' &&
+    !/\s/.test(name) &&
+    !/[.[\]]/.test(name)
   );
 }
 

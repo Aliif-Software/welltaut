@@ -1,8 +1,151 @@
 import { describe, expect, it } from 'vitest';
 
-import { ErrorCode, Parser, Evaluator, FunctionRegistry, TimeZone, WtEngine } from '../src';
+import {
+  ErrorCode,
+  Parser,
+  Evaluator,
+  FunctionRegistry,
+  TimeZone,
+  WtEngine,
+  WtValidation,
+  CommandType,
+  HiddenValueBehavior,
+  lintSchema,
+} from '../src';
 
 describe('expression semantics', () => {
+  it.each([
+    'a ',
+    'a b',
+    'items [0].price',
+    ' __proto__ ',
+    'a. __proto__ .b',
+    ' __proto__[0].x',
+    'constructor',
+    'a.prototype',
+    'x.constructor[0].a',
+  ])('rejects invalid declaration %s', (path) => {
+    const schema = { [path]: { value: 1 } };
+    expect(() => new WtEngine().compile(schema)).toThrow();
+    expect(lintSchema(schema).ok).toBe(false);
+  });
+  it('reads Unicode fields and keeps hidden calculations live', () => {
+    const e = new WtEngine();
+    e.compile({
+      数量: { value: 3 },
+      'ürün.fiyat': { value: 2 },
+      show: { value: true },
+      total: { rule: '数量 * ürün.fiyat', visibility: { rule: 'show', onHide: HiddenValueBehavior.Reset } },
+    });
+    e.dispatch({ type: CommandType.SetValue, path: 'show', payload: false });
+    expect(e.getBlackboard().get('total')).toMatchObject({ value: 6 });
+    e.dispatch({ type: CommandType.SetValue, path: '数量', payload: 4 });
+    expect(e.getBlackboard().get('total')).toMatchObject({ value: 8 });
+    expect(() => e.dispatch({ type: CommandType.PatchMetadata, path: 'ürün', payload: { value: 42 } })).toThrow();
+  });
+  it('counts repeated nested arrays by occurrence and skips null leaves', () => {
+    const e = new WtEngine();
+    const pair = [1, 2];
+    e.compile({
+      items: { value: [pair, pair, [null, 6]] },
+      total: { rule: 'SUM(items)' },
+      mean: { rule: 'AVG(items)' },
+      count: { rule: 'COUNT(items)' },
+    });
+    expect(e.exportState().values).toMatchObject({ total: 12, mean: 2.4, count: 5 });
+  });
+  it('rejects oversized Standard literals even inside a skipped branch', () => {
+    const rule = 'IF(false,1e309,1)';
+    const e = new WtEngine();
+    e.compile({ x: { rule } });
+    expect(e.getBlackboard().get('x')).toMatchObject({ error: { code: ErrorCode.EvalNumericOverflow } });
+    expect(lintSchema({ x: { rule } }).ok).toBe(false);
+    expect(new Parser().parse('1e309')).toMatchObject({
+      ok: true,
+      node: { value: null, raw: '1e309', numericOverflow: true },
+    });
+  });
+  it('blocks a malformed dynamic pattern even for warning checks', () => {
+    const e = new WtEngine();
+    e.compile({
+      pat: { value: '(' },
+      x: { value: 'abc', validations: [{ rule: 'MATCH(value,pat)', message: 'warn', severity: 'warning' }] },
+    });
+    const v = new WtValidation(e);
+    expect(v.validateField('x')).toMatchObject({
+      valid: false,
+      errors: [{ code: ErrorCode.EvalInvalidArgument }],
+      warnings: [],
+    });
+    e.dispatch({ type: CommandType.SetValue, path: 'pat', payload: '^z' });
+    expect(v.validateField('x')).toMatchObject({ valid: true, errors: [], warnings: [{ message: 'warn' }] });
+  });
+  it('keeps independent validation errors while a computed value is unavailable', () => {
+    const e = new WtEngine();
+    const v = new WtValidation(e);
+    const validations = ['required', 'requiredTrue', 'email', 'value > 0', 'total > 0', 'false'].map((rule) => ({
+      rule,
+      message: rule,
+    }));
+    e.compile({ total: { rule: '1 / 0', validations } });
+    expect(v.validateField('total').errors.map((error) => error.rule)).toEqual(['false']);
+    expect(v.getValidationStatus().ready).toBe(false);
+    expect(v.validateFieldValue('total', -1).errors.map((error) => error.rule)).toContain('value > 0');
+  });
+  it('round-trips scientific TEXT output without accepting noncanonical exponents', () => {
+    const e = new WtEngine();
+    e.compile({
+      tiny: { rule: 'TO_NUMBER(TEXT(-1e-7))' },
+      big: { rule: 'TO_NUMBER(TEXT(1e21))' },
+      bad: { rule: 'TO_NUMBER("1e+0")' },
+    });
+    expect(e.exportState().values).toMatchObject({ tiny: -1e-7, big: 1e21 });
+    expect(e.getBlackboard().get('bad')?.kind).toBe('error');
+    expect(new Parser().parse(String.raw`"a\q"`).ok).toBe(false);
+  });
+  it('compares nested arrays by value and rejects out-of-scope item members', () => {
+    const engine = new WtEngine();
+    engine.compile({
+      a: { value: [[1, 2]] },
+      b: { value: [[1, 2]] },
+      same: { rule: 'a == b' },
+      different: { rule: 'a != b' },
+    });
+    expect(engine.exportState().values).toMatchObject({ same: true, different: false });
+    expect(() => engine.compile({ x: { rule: '$item.foo' } })).toThrow(
+      expect.objectContaining({ code: ErrorCode.CompileUndefinedIdentifier }),
+    );
+  });
+  it('requires enough parser depth to parse a literal', () => {
+    for (const maxDepth of [1, 2, 3]) expect(() => new Parser({ maxDepth })).toThrow();
+    expect(new Parser({ maxDepth: 4 }).parse('1').ok).toBe(true);
+  });
+  it.each(['rows', 'rows[0]', 'rows[0][1]', 'meta'])('rejects container read %s', (rule) => {
+    const engine = new WtEngine();
+    expect(() =>
+      engine.compile({
+        rows: { collection: { itemSchema: { x: { value: 1 } } } },
+        meta: { group: true },
+        bad: { rule },
+      }),
+    ).toThrow(expect.objectContaining({ code: ErrorCode.CompileUndefinedIdentifier }));
+  });
+  it('binds indexed iterator items only inside the predicate and projection', () => {
+    const engine = new WtEngine();
+    engine.compile({
+      matrix: {
+        value: [
+          [1, 2],
+          [3, 4],
+        ],
+      },
+      total: { rule: 'SUM_IF(matrix, $item[0] > 1, $item[1])' },
+    });
+    expect(engine.exportState().values.total).toBe(4);
+    expect(() => engine.compile({ x: { rule: '$item + 1' } })).toThrow(
+      expect.objectContaining({ code: ErrorCode.CompileUndefinedIdentifier }),
+    );
+  });
   it('allows explicitly parenthesized comparisons on the left while rejecting unparenthesized chaining', () => {
     const parser = new Parser();
     expect(parser.parse('(a == b) == true').ok).toBe(true);

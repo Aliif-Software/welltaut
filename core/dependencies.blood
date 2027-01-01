@@ -44,8 +44,13 @@ priv fn reference_roots(expr: Expression) -> Vec<u64> {
 
 pub fn Expression.dependencies(expr: Expression) -> Vec<str> {
     let ordered = Map.new<str, bool>()
+    let iterator = Set.new<u64>()
     for i in reference_roots(expr) {
         let .Some(path) = reference_path(expr, i) else { continue }
+        if path == "$$item" || path.starts_with("$$item[") || path.starts_with("$$item.") {
+            if iterator.is_empty() { iterator = iterator_nodes(expr) }
+            if iterator.contains(i) { continue }
+        }
         // Terminal numeric access indexes a wildcard's result, so sparse
         // membership changes must invalidate the whole column.
         let id = i

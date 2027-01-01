@@ -185,6 +185,16 @@ def npm_packages(version: str) -> dict[str, str]:
 
 def check_npm(data: bytes, name: str, version: str) -> None:
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as package:
+        names = set()
+        for entry in package:
+            parts = entry.name.split("/")
+            if (not entry.isfile() or parts[0] != "package" or len(parts) < 2
+                    or any(part in ("", ".", "..") or "\\" in part for part in parts)
+                    or entry.name in names):
+                raise ValueError("Invalid npm archive entry")
+            names.add(entry.name)
+        if "package/package.json" not in names:
+            raise ValueError("Missing npm package manifest")
         manifest = json.load(package.extractfile("package/package.json"))
     if (
         manifest["name"] != name

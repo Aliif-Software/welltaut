@@ -18,11 +18,7 @@
             "browser": "src/main.ts",
             "polyfills": [],
             "tsConfig": "tsconfig.app.json",
-            "assets": [
-              "src/favicon.svg",
-              "src/og-image.png",
-              "src/robots.txt"
-            ],
+            "assets": ["src/favicon.svg", "src/og-image.png", "src/robots.txt"],
             "styles": ["src/styles.css"],
             "scripts": []
           },
@@ -37,11 +33,7 @@
               "outputHashing": "all"
             },
             "development": {
-              "assets": [
-                "src/favicon.svg",
-                "src/og-image.png",
-                "src/robots.txt"
-              ],
+              "assets": ["src/favicon.svg", "src/og-image.png", "src/robots.txt"],
               "optimization": false,
               "extractLicenses": false,
               "sourceMap": true

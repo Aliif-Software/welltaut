@@ -164,6 +164,21 @@ export class ValidationRules {
       return createValidResult(path);
     }
     const node = this.host.getRawBlackboardNode(path);
+    if (node?.kind === 'error') {
+      // A failed calculation has no value to check. Keep independent
+      // constraints, including predicates on other fields.
+      const schema = this.host.getReadonlySchema();
+      const scope = rowScopeForPath(path);
+      const alias = bindsValidationValue(path, schema);
+      rules = rules.filter((rule) => {
+        if (validators.has(rule.rule.trim())) return false;
+        const deps = rule.rawDependencies ?? [];
+        if (alias && deps.some((dep) => dep === 'value' || indexedArrayBase(dep) === 'value')) return false;
+        return !bindExpression(path, deps, schema, scope).paths.some(
+          (dep) => dep === path || indexedArrayBase(dep) === path,
+        );
+      });
+    }
     const value = node?.kind === 'value' ? node.value : undefined;
     return this.evaluateRules(path, value, rules, validators);
   }

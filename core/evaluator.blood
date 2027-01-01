@@ -7,7 +7,7 @@ pub fn Expression.evaluate(expr: Expression, cells: Map<str, Cell>) -> Value fai
 pub struct Runtime {
     decimal: bool
     priv policy: DecimalPolicy = DecimalPolicy {}
-    priv conflicts: Set<u64> = Set.new()
+    priv promotion: Option<Promotion> = .None
     today: Option<str>
     candidate_path: str = ""
     candidate: Option<Value> = .None
@@ -57,11 +57,26 @@ priv fn parse_numeric(raw: str) -> Value fails { EvalIssue } {
 }
 
 priv fn evaluate_node(expr: Expression, cells: Map<str, Cell>, omitted: Set<str>, runtime: Runtime, mut frame: CallFrame, binding: [Value], id: u64) -> Value fails { EvalIssue } {
-    if runtime.conflicts.contains(id) {
-        fail EvalIssue { code: "EVAL_TYPE_MISMATCH", message: "Cannot mix precision modes in this expression" }
+    if expr.oversized && !runtime.decimal && id == expr.root { fail EvalIssue { code: "EVAL_NUMERIC_OVERFLOW", message: "Numeric literal exceeds Standard range" } }
+    let result = evaluate_operand(expr, cells, omitted, runtime, mut frame, binding, id)?
+    if runtime.promotion is .Some(policy) {
+        let mode = evaluated_mode(expr, id, policy, frame)
+        if mode is .Conflict { fail EvalIssue { code: "EVAL_TYPE_MISMATCH", message: "Cannot mix precision modes in this expression" } }
+        frame.modes.insert(id, mode)
     }
+    result
+}
+
+priv fn evaluate_operand(expr: Expression, cells: Map<str, Cell>, omitted: Set<str>, runtime: Runtime, mut frame: CallFrame, binding: [Value], id: u64) -> Value fails { EvalIssue } {
     match expr.nodes[id] {
-        Node.NumericKeyword { value } => numeric(value)?,
+        Node.NumericKeyword { value } => {
+            if runtime.decimal {
+                let text = ""
+                std.text.push_f64_shortest(mut text, value)
+                return Value.Exact { value: parse_input_decimal(text, runtime.policy)? }
+            }
+            numeric(value)?
+        },
         Node.Number { raw } => {
             if runtime.decimal { return Value.Exact { value: parse_input_decimal(raw, runtime.policy)? } }
             parse_numeric(raw)?
@@ -119,6 +134,11 @@ priv fn evaluate_node(expr: Expression, cells: Map<str, Cell>, omitted: Set<str>
                 return Value.Boolean { value: as_boolean(b)? }
             }
             let b = evaluate_node(expr, cells, omitted, runtime, mut frame, binding, right)?
+            if runtime.promotion is .Some(policy) && (a is Value.Number { .. } || a is Value.Exact { .. }) &&
+                (b is Value.Number { .. } || b is Value.Exact { .. }) &&
+                combine_modes(policy, frame.modes.lookup(left) ?? OperandMode.Neutral, frame.modes.lookup(right) ?? OperandMode.Neutral) is .Conflict {
+                fail EvalIssue { code: "EVAL_TYPE_MISMATCH", message: "Cannot mix precision modes in this expression" }
+            }
             try { apply_binary(op, a, b, runtime)? } catch {
                 problem => fail binary_failure(problem, expr, op, left, right, a, b),
             }
@@ -128,12 +148,15 @@ priv fn evaluate_node(expr: Expression, cells: Map<str, Cell>, omitted: Set<str>
             let Value.Boolean { value } = condition else {
                 fail EvalIssue { code: "EVAL_TYPE_MISMATCH", message: "Ternary condition must evaluate to a boolean" }
             }
-            evaluate_node(expr, cells, omitted, runtime, mut frame, binding, if value { yes } else { no })?
+            let selected = if value { yes } else { no }
+            let result = evaluate_node(expr, cells, omitted, runtime, mut frame, binding, selected)?
+            if runtime.promotion.is_some() { select_mode(mut frame, id, selected) }
+            result
         },
-        Node.Call { name, args } => evaluate_call(expr, cells, omitted, runtime, mut frame, binding, name, args)?,
+        Node.Call { name, args } => evaluate_call(expr, cells, omitted, runtime, mut frame, binding, name, args, id)?,
         Node.Index { base, index } => {
             if reference_path(expr, id) is .Some(path) {
-                if cells.contains(path) { return read_operand(cells, omitted, path, runtime)? }
+                if (binding.is_empty() || !path.starts_with("$$item[")) && cells.contains(path) { return read_operand(cells, omitted, path, runtime)? }
             }
             let parent = evaluate_node(expr, cells, omitted, runtime, mut frame, binding, base)?
             if !is_array(parent) {
@@ -159,7 +182,7 @@ priv fn evaluate_node(expr: Expression, cells: Map<str, Cell>, omitted: Set<str>
     }
 }
 
-priv fn evaluate_call(expr: Expression, cells: Map<str, Cell>, omitted: Set<str>, runtime: Runtime, mut frame: CallFrame, binding: [Value], name: str, args: [u64]) -> Value fails { EvalIssue } {
+priv fn evaluate_call(expr: Expression, cells: Map<str, Cell>, omitted: Set<str>, runtime: Runtime, mut frame: CallFrame, binding: [Value], name: str, args: [u64], parent: u64) -> Value fails { EvalIssue } {
     if frame.definitions.lookup(name) is .Some(arity) {
         if args.len() < arity.minimum || args.len() > arity.maximum {
             fail EvalIssue {
@@ -177,7 +200,7 @@ priv fn evaluate_call(expr: Expression, cells: Map<str, Cell>, omitted: Set<str>
         return host_call(mut frame, name, arguments)?
     }
     check_arity(name, args.len())?
-    if name == "SUM" && args.len() == 1 && !runtime.conflicts.contains(args[0]) {
+    if name == "SUM" && args.len() == 1 && runtime.promotion.is_none() {
         if expr.nodes[args[0]] is Node.Bound { path, .. } {
             if path.contains("[*]") && runtime.candidate_path.is_empty() {
                 if cells.get_view(path) is .Some(Cell.Column { paths }) {
@@ -200,30 +223,42 @@ priv fn evaluate_call(expr: Expression, cells: Map<str, Cell>, omitted: Set<str>
         if !is_array(source) {
             fail EvalIssue { code: "EVAL_TYPE_MISMATCH", message: "$name expected array" }
         }
+        let outer = frame.item_mode
+        if runtime.promotion.is_some() { frame.item_mode = frame.modes.lookup(args[0]) ?? OperandMode.Neutral }
+        defer frame.item_mode = outer
         return filtered(expr, cells, omitted, runtime, mut frame, name, args, source)?
     }
     if name == "IF" {
         if args.len() != 3 { fail EvalIssue { code: "EVAL_INVALID_ARGUMENTS" } }
         let condition = evaluate_node(expr, cells, omitted, runtime, mut frame, binding, args[0])?
-        return evaluate_node(expr, cells, omitted, runtime, mut frame, binding, if as_boolean(condition)? { args[1] } else { args[2] })?
+        let selected = if as_boolean(condition)? { args[1] } else { args[2] }
+        let result = evaluate_node(expr, cells, omitted, runtime, mut frame, binding, selected)?
+        if runtime.promotion.is_some() { select_mode(mut frame, parent, selected) }
+        return result
     }
     if name == "COALESCE" {
+        if runtime.promotion.is_some() { frame.modes.insert(parent, OperandMode.Neutral) }
         if args.is_empty() { fail EvalIssue { code: "EVAL_INVALID_ARGUMENTS" } }
         for id in args {
             let v = evaluate_node(expr, cells, omitted, runtime, mut frame, binding, id)?
             if v is Value.Null { continue }
+            if runtime.promotion.is_some() { select_mode(mut frame, parent, id) }
             return v
         }
         return Value.Null
     }
     // ROUND(SQRT(x), n) rounds the exact root once, including negative n.
     // A host override of either function must still see its ordinary inputs.
-    if runtime.decimal && name == "ROUND" && !frame.definitions.contains("SQRT") {
+    if runtime.decimal && (name == "ROUND" || name == "FLOOR" || name == "CEIL") && !frame.definitions.contains("SQRT") {
         if expr.nodes[args[0]] is Node.Call { name: inner, args: source } {
             if inner == "SQRT" && source.len() == 1 {
                 let x = evaluate_node(expr, cells, omitted, runtime, mut frame, binding, source[0])?
                 let radicand = exact_number(x, runtime.policy)?
                 if radicand.numerator.is_neg() { fail invalid_argument() }
+                if name != "ROUND" {
+                    let direction = if name == "FLOOR" { Rounding.Floor } else { Rounding.Ceil }
+                    return Value.Exact { value: exact_sqrt(radicand, 0, direction, runtime.policy)? }
+                }
                 let n = evaluate_node(expr, cells, omitted, runtime, mut frame, binding, args[1])?
                 let places = as_integer(exact_number(n, runtime.policy)?)?
                 let mode = if args.len() == 3 {

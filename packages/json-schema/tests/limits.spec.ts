@@ -224,3 +224,10 @@ describe('complete instance budgets', () => {
     issue(check({ ...rows, p0010: [{}] }), 'limit', 'items', '/properties/p0010/items', '/p0010');
   });
 });
+
+it('does not charge private analysis prefixes to detached definition paths', () => {
+  const key = 'x'.repeat(Limit.name);
+  const source = nest(16, ref('Part'), key);
+  const part = nest(15, record({ ['a'.repeat(96)]: extended({ rule: '"ok"' }) }), key);
+  compile({ ...record({}), $defs: { Unused: source, Part: part } });
+});

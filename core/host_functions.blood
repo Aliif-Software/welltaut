@@ -39,6 +39,8 @@ priv enum HostAnswer {
 }
 
 priv struct CallFrame {
+    modes: Map<u64, OperandMode> = Map.new()
+    item_mode: OperandMode = .Neutral
     patterns: PatternCache = PatternCache {}
     owner: str = ""
     scope: str = ""

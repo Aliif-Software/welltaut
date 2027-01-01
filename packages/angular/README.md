@@ -17,12 +17,12 @@ Upgrading from 0.2? See the [0.3 migration guide](https://github.com/Aliif-Softw
 
 ## Entrypoints
 
-| Import | Description |
-|--------|-------------|
-| `@welltaut/angular` | `SchemaTransform` and `NgWtSchema` types (zero `@angular/*` runtime imports) |
-| `@welltaut/angular/schema-transform` | Standalone `SchemaTransform` and authoring schema types entrypoint (zero `@angular/*` runtime imports) |
-| `@welltaut/angular/runtime` | Partial Ivy AOT Signal Form services, DI providers (`provideWtForm`, `provideWtEngine`, `provideWtEngineOptions`, `provideWtHistory`, `provideWtFunctions`, `provideWtValidators`, `provideWtPlugins`, `provideWtTextResolver`, `provideWtFieldRenderers`), components, typed controls, and directives |
-| `@welltaut/angular/styles.css` | Optional global styles with a TypeScript declaration for side-effect imports |
+| Import                               | Description                                                                                                                                                                                                                                                                                            |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `@welltaut/angular`                  | `SchemaTransform` and `NgWtSchema` types (zero `@angular/*` runtime imports)                                                                                                                                                                                                                           |
+| `@welltaut/angular/schema-transform` | Standalone `SchemaTransform` and authoring schema types entrypoint (zero `@angular/*` runtime imports)                                                                                                                                                                                                 |
+| `@welltaut/angular/runtime`          | Partial Ivy AOT Signal Form services, DI providers (`provideWtForm`, `provideWtEngine`, `provideWtEngineOptions`, `provideWtHistory`, `provideWtFunctions`, `provideWtValidators`, `provideWtPlugins`, `provideWtTextResolver`, `provideWtFieldRenderers`), components, typed controls, and directives |
+| `@welltaut/angular/styles.css`       | Optional global styles with a TypeScript declaration for side-effect imports                                                                                                                                                                                                                           |
 
 ## Automatic and Custom Layout Rendering
 
@@ -238,16 +238,18 @@ listeners run.
     <table>
       <tbody>
         @for (row of rows; track row.key; let pos = $index) {
-          <tr>
-            <td>{{ row.position + 1 }}</td>
-            <td><wt-field [fieldName]="resolveFieldPath(row.key, 'description')" [hideLabel]="true" /></td>
-            <td><wt-field [fieldName]="resolveFieldPath(row.key, 'unitPrice')" [hideLabel]="true" /></td>
-            <td>
-              <button type="button" [disabled]="disabled || pos === 0" (click)="moveByKey(row.key, pos - 1)">Up</button>
-              <button type="button" [disabled]="disabled || pos === count - 1" (click)="moveByKey(row.key, pos + 1)">Down</button>
-              <button type="button" [disabled]="disabled" (click)="removeByKey(row.key)">Remove</button>
-            </td>
-          </tr>
+        <tr>
+          <td>{{ row.position + 1 }}</td>
+          <td><wt-field [fieldName]="resolveFieldPath(row.key, 'description')" [hideLabel]="true" /></td>
+          <td><wt-field [fieldName]="resolveFieldPath(row.key, 'unitPrice')" [hideLabel]="true" /></td>
+          <td>
+            <button type="button" [disabled]="disabled || pos === 0" (click)="moveByKey(row.key, pos - 1)">Up</button>
+            <button type="button" [disabled]="disabled || pos === count - 1" (click)="moveByKey(row.key, pos + 1)">
+              Down
+            </button>
+            <button type="button" [disabled]="disabled" (click)="removeByKey(row.key)">Remove</button>
+          </td>
+        </tr>
         }
       </tbody>
     </table>

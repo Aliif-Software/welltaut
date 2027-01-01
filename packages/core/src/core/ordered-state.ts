@@ -168,7 +168,7 @@ export function validateOrderedState(
     const declared = Object.hasOwn(schema, path);
     let anchored = declared || implicit?.has(path);
     for (const { collectionPath, index, end } of owners.reverse()) {
-      if (partial.size && partial.has(path.slice(0, end + 1)) && !declared) return false;
+      if (partial.size && partial.has(path.slice(0, end + 1)) && !anchored) return false;
       if (
         !slots.get(collectionPath)?.has(index) &&
         (!anchored || resolveSnapshotField(schema, collectionPath)?.collection)

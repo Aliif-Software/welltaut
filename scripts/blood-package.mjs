@@ -56,7 +56,7 @@ for (const [mode, ext] of [
     types: entry.types,
     'welltaut-external': external,
     browser: portable,
-    module: './' + pkg.module,
+    module: portable,
     node: entry.default,
     default: portable,
   };
@@ -163,8 +163,37 @@ const workerModule = {
     if (id === '\0worker-wasm') return "import wasm from './welltaut.wasm'; export function loadModule(){return wasm}";
   },
 };
+// History shares snapshot readers in engine-state-io. Exclude the compiler,
+// evaluator, transaction machinery and pattern implementation.
+// The public TransactionCoordinator and snapshot helpers are shared SDK exports.
+// Check rendered symbols so an engine import through these modules still fails.
+const sharedTransactionExports = new Map([
+  ['transaction.ts', new Set(['TransactionCoordinator'])],
+  ['transaction-frame.ts', new Set(['mergeUndoMap', 'ABSENT_ENTRY', 'mergeUndoSet'])],
+  [
+    'transaction-values.ts',
+    new Set([
+      'setOwnProperty',
+      'cloneValue',
+      'ownArrayIndices',
+      'isLargeSparseArray',
+      'markPairSeen',
+      'nodeEquals',
+      'cloneNode',
+      'valuesEqual',
+      'EMPTY_RECORD',
+      'snapshotValue',
+      'evalErrorsEqual',
+      'observeThenable',
+      'freezeDetachedError',
+      'emptyChangeSet',
+      'EMPTY_PATHS',
+      'cloneEvalError',
+    ]),
+  ],
+]);
 const forbidden =
-  /^packages\/core\/src\/(?:graph\/|parser\/|evaluator\/|core\/(?:engine|builtins|compiler|pattern-engine)\.ts)/;
+  /^packages\/core\/src\/(?:graph\/|parser\/|core\/(?:engine(?:-commands|-compiler|-evaluation|-precision|-schema|-transactions)?|hidden-resets|visibility-runtime|collection-runtime|transaction(?:-frame|-session|-values)?|builtins|numeric-builtins|pattern-engine|pattern-machine|pattern-parser)\.ts)/;
 async function emit(name, format) {
   const worker = name === 'worker';
   const node = name === 'index';
@@ -222,7 +251,12 @@ async function emit(name, format) {
       for (const [id, module] of Object.entries(item.modules)) {
         if (!module.renderedLength) continue;
         const path = relative(root, id).replaceAll('\\', '/');
-        if (forbidden.test(path)) throw new Error('Reference code entered the Blood package through ' + path);
+        if (forbidden.test(path)) {
+          const allowed = sharedTransactionExports.get(path.split('/').pop());
+          if (!allowed || !module.renderedExports.length || module.renderedExports.some((key) => !allowed.has(key))) {
+            throw new Error('Reference code entered the Blood package through ' + path);
+          }
+        }
         if (path === 'bindings/typescript/engine.mts') engine = true;
       }
     }

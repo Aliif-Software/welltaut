@@ -123,14 +123,16 @@ priv fn materialize_patch(mut draft: Draft, path: str) fails { SessionIssue } {
 }
 
 priv fn input_from_cell(value: Value, path: str) -> Value fails { SessionIssue } {
-    if value is Value.Exact { value: x } {
-        let text = try { x.canonical()? } catch { EvalIssue { .. } => fail bad_request(path) }
-        return Value.Text { value: move text }
-    }
-    value.clone()
+    try { public_operand(value.clone())? } catch { EvalIssue { .. } => fail bad_request(path) }
 }
 
 priv fn patch_metadata(mut draft: Draft, path: str, updates: Map<str, std.json.Value>, unset: [str], source: Session) fails { SessionIssue } {
+    if !draft.layout.fields.contains(path) && (updates.contains("rule") || updates.contains("value")) {
+        let prefix = "${path}."
+        for name in draft.layout.fields.keys_view() {
+            if name.starts_with(prefix) { fail bad_request(path) }
+        }
+    }
     restore_declaration_order(mut draft)
     materialize_patch(mut draft, path)?
     let field = draft.layout.fields.lookup(path) ?? Declaration {}
@@ -139,6 +141,11 @@ priv fn patch_metadata(mut draft: Draft, path: str, updates: Map<str, std.json.V
             let normalized = normalize_input(path, initial.clone(), true, draft.layout.decimal, "WT_INVALID_COMMAND")?
             field.initial = .Some(input_from_cell(normalized, path)?)
         }
+    }
+    // Preserve the input or formula displaced by the latest rule edit.
+    // A later removal can break a cycle introduced by that edit.
+    if updates.contains("rule") {
+        draft.prior_rule = .Some(PriorRule { path: path.clone(), field: field.clone(), input: draft.inputs.lookup(path) })
     }
     let calculated = field.rule.is_some()
     let removed = Set.new<str>()
@@ -159,9 +166,26 @@ priv fn patch_metadata(mut draft: Draft, path: str, updates: Map<str, std.json.V
         if updates.contains("value") { value = field.initial.clone() }
         else if calculated {
             // A removed formula leaves its most recent result as an editable input.
-            let previous = compile_draft(draft.clone(), source)?
+            let previous = try {
+                let staged = compile_draft(draft.clone(), source)?
+                staged.cells.lookup(path)
+            } catch {
+                issue => {
+                    // A rule removal can itself break a transient batch cycle.
+                    // The final draft still has to compile before publication.
+                    if issue.code != "COMPILE_CYCLE_DETECTED" { fail issue.clone() }
+                    if draft.prior_rule is .Some(prior) {
+                        let before = draft.clone()
+                        before.layout.fields.insert(prior.path.clone(), prior.field.clone())
+                        if prior.input is .Some(input) { before.inputs.insert(prior.path.clone(), input.clone()) }
+                        else { let _ = before.inputs.remove(prior.path) }
+                        let recovered = compile_draft(move before, source)?
+                        recovered.cells.lookup(path)
+                    } else { source.cells.lookup(path) }
+                },
+            }
             value = field.initial.clone()
-            if previous.cells.get_view(path) is .Some(cell) {
+            if previous is .Some(cell) {
                 if cell is Cell.Ready { value: current } { value = .Some(current.clone()) }
             }
         }

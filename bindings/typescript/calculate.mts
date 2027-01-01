@@ -218,6 +218,10 @@ function transportSession(
       return disposed || !!retired?.();
     },
     onRevision(listener) {
+      if (!disposed && retired?.()) {
+        dispose();
+        throw new Error('Session is disposed because the runtime was retired');
+      }
       if (disposed) throw new Error('Session is disposed');
       observers.add(listener);
       return () => {
@@ -225,6 +229,10 @@ function transportSession(
       };
     },
     execute<C extends Command | FunctionCommand>(command: C): SessionResult<C> {
+      if (!disposed && retired?.()) {
+        dispose();
+        throw new Error('Session is disposed because the runtime was retired');
+      }
       if (disposed) throw new Error('Session is disposed');
       let response: SessionResult<C> | undefined;
       try {

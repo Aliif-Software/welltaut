@@ -35,14 +35,24 @@ priv fn materialize(move value: Value, policy: DecimalPolicy) -> Value fails { E
     value
 }
 
+// Standard rules and editable inputs observe the same strings as exported state.
+// Packed tables only contain decoded JSON scalars and child indices.
+priv fn public_operand(move value: Value) -> Value fails { EvalIssue } {
+    if value is Value.Exact { value: x } { return Value.Text { value: x.canonical()? } }
+    if value is Value.Array { items } {
+        let result = Vec.with_capacity<Value>(items.len())
+        for item in items { result.push(public_operand(item.clone())?) }
+        return Value.Array { items: move result }
+    }
+    value
+}
+
 priv fn read_operand(cells: Map<str, Cell>, omitted: Set<str>, path: str, runtime: Runtime) -> Value fails { EvalIssue } {
     if runtime.candidate_path == path {
         if runtime.candidate is .Some(value) { return value.clone() }
     }
     if omitted.contains(path) && !absent(cells, path) { return Value.Null }
     let value = read_cell(cells, path)?
-    if !runtime.decimal {
-        if value is Value.Exact { value: x } { return Value.Text { value: x.canonical()? } }
-    }
+    if !runtime.decimal { return public_operand(move value)? }
     value
 }

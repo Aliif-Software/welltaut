@@ -140,7 +140,7 @@ export class Engine {
       this.#events.lifecycle,
       this.#rowIndex,
       () => this.#events.logger,
-      (commit, imported) => this.#publish(this.#events.start(), commit(), { imported }),
+      (operation) => this.#ensureTransactions().restoreHistory(operation),
     );
   }
   #canStartScalar(): boolean {
@@ -255,11 +255,12 @@ export class Engine {
   }
   [restoreOwned](state: Snapshot) {
     this.assertWritable();
-    const identity = this.#events.start();
-    const result = request(this.#ensureFull(), {
-      restore: { state: snapshotData(state), options: { applyDefaults: false }, schema: this.getSchema() },
-    });
-    this.#publish(identity, result, { silent: true, imported: true });
+    this.#ensureTransactions().restoreHistory(
+      {
+        restore: { state: snapshotData(state), options: { applyDefaults: false }, schema: this.getSchema() },
+      },
+      true,
+    );
   }
   compile(schema: Schema, options: Calculation['options'] = {}): void {
     this[compileExtensions](schema, options);
@@ -497,8 +498,8 @@ export class Engine {
     return request(this.readSession, { visibility: null }).visibility;
   }
   getVisibilityError(path: string) {
-    if (!this.#compiled) return undefined;
-    const response = this.session.execute({ visibility: [path] });
+    if (!this.isCompiled() || this.#scalar) return undefined;
+    const response = this.readSession.execute({ visibility: [path] });
     if (!response.ok) {
       if (response.code === 'WT_INVALID_COMMAND') return undefined;
       throw new WtProtocolError(response.code, path);
@@ -535,7 +536,7 @@ export class Engine {
     return this.#ensureTransactions().importState(state, options);
   }
   getCollectionRows(path: string): Row[] {
-    if (!this.#compiled) return [];
+    if (!this.isCompiled()) return [];
     return (this.#transactions?.frame?.rows ?? this.#rows).read(this.readSession, path, 'numeric');
   }
   getPresentationRows(path: string): Row[] {
@@ -543,7 +544,7 @@ export class Engine {
     return (this.#transactions?.frame?.rows ?? this.#rows).read(this.readSession, path, 'presentation');
   }
   exportCollectionRows() {
-    if (!this.#compiled) return {};
+    if (!this.isCompiled()) return {};
     const rows = this.exportState().rowKeys;
     return Object.fromEntries(Object.entries(rows).filter(([, entries]) => entries.length));
   }
@@ -620,7 +621,7 @@ export class Engine {
     const change = this.#events.change(identity, result);
     this.#rows.publish(result);
     if (result.membershipChangedPaths?.length || result.removedFields?.length || imported) this.#rowIndex.clear();
-    if (!frame) this.#syncBlackboard(result, false);
+    if (!frame && !options.boardStaged) this.#syncBlackboard(result, false);
     const schemaChanged = !!(
       result.metadataChangedPaths?.length ||
       result.removedFields?.length ||
@@ -728,9 +729,10 @@ export class Engine {
       this.assertCompiled();
       const action = captureAction(commands[0]!);
       if (action.type === 'SET_VALUE' && (typeof action.payload === 'number' || typeof action.payload === 'boolean')) {
-        const fast = this.#scalar.edit(action.path, action.payload, true);
+        const fast = this.#scalar?.edit(action.path, action.payload, true);
         if (fast) return this.#events.scalarChange(this.#events.start(true), fast.result);
       }
+      return this.#ensureTransactions().preview([action]);
     }
     return this.#ensureTransactions().preview(commands);
   }

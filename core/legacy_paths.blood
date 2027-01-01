@@ -24,7 +24,7 @@ priv fn validate_destination(path: str) fails { MigrationConflict } {
     }
     for part in parts {
         if part is Segment.Field { name } {
-            if name == "__proto__" { fail MigrationConflict { path: path.clone() } }
+            if reserved_key(name) { fail MigrationConflict { path: path.clone() } }
         }
     }
 }

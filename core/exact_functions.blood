@@ -48,8 +48,8 @@ priv fn multiply_power(a: Decimal, b: Decimal, keep_fraction: bool, policy: Deci
 
 priv fn exact_sqrt(x: Decimal, scale: i64, mode: Rounding, policy: DecimalPolicy) -> Decimal fails { EvalIssue } {
     if x.numerator.is_neg() { fail invalid_argument() }
-    if x.numerator.is_zero() { return from_count(0) }
     let places = checked_places(scale, policy)?
+    if x.numerator.is_zero() { return from_count(0) }
     let numerator = if places > 0 { x.numerator.mul(ten_power(2 * places.to_u64())) } else { x.numerator.clone() }
     let denominator = if places < 0 { x.denominator.mul(ten_power(2 * (-places).to_u64())) } else { x.denominator.clone() }
     let two = std.bigint.BigInt.from_u64(2)

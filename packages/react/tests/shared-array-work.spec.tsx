@@ -393,3 +393,13 @@ it('observes Date changes alongside cyclic metadata without recompiling equal ti
   expect(result.current.engine.getCompileRevision()).toBe(2);
   expect(result.current.uiSchema?.metadata?.stamp).toEqual(new Date(2000));
 });
+
+it('rejects indistinguishable signed zero options even after a typed option', () => {
+  expect(() =>
+    hasOptionStringCollision([
+      { label: 'text', value: '0' },
+      { label: 'zero', value: 0 },
+      { label: 'negative', value: -0 },
+    ]),
+  ).toThrow(/duplicate zero/);
+});

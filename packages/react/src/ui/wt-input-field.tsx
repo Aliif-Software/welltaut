@@ -79,7 +79,8 @@ export function WtInputField({
   const numeric = type === 'number';
   const [canonical, setCanonical] = useState(false);
   const mode = draft || rawDraft !== null ? canonical : undefined;
-  const parsed = numeric && draft ? parseNumericDraft(draft.text, mode ? undefined : draftOptions) : null;
+  const { normalize: _normalize, ...canonicalOptions } = draftOptions ?? {};
+  const parsed = numeric && draft ? parseNumericDraft(draft.text, mode ? canonicalOptions : draftOptions) : null;
   const hideIncomplete =
     numeric &&
     draft &&

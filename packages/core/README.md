@@ -36,14 +36,7 @@ Zero runtime dependencies. Runs in browsers, Node.js, and edge runtimes such as 
 ## Quick Start
 
 ```typescript
-import {
-  ArityKind,
-  CommandOrigin,
-  CommandType,
-  WtEngine,
-  EngineHistory,
-  TimeZone,
-} from '@welltaut/core';
+import { ArityKind, CommandOrigin, CommandType, WtEngine, EngineHistory, TimeZone } from '@welltaut/core';
 
 const engine = new WtEngine({
   clock: () => Date.UTC(2026, 2, 15, 12, 0, 0),

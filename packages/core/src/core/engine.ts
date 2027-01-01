@@ -183,10 +183,12 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
         return this.evaluation.evaluateFieldExpression(path, ast, rawDependencies, valueOverride);
       },
       positionBindingsEnabled: () => this.model.positionBindings,
-      getRawBlackboardNode: (path) =>
-        this[ENGINE_INTERNAL_HOST].isProjectingValidation()
-          ? this.evaluation.readRawNode(path)
-          : this.blackboard.get(path),
+      getRawBlackboardNode: (path) => {
+        if (this[ENGINE_INTERNAL_HOST].isProjectingValidation()) return this.evaluation.readRawNode(path);
+        if (!this.isInTransaction()) return this.blackboard.get(path);
+        this.evaluation.flushDirty(path);
+        return this.evaluation.readRawNode(path);
+      },
       getVisibilityError: (path) =>
         this[ENGINE_INTERNAL_HOST].isProjectingValidation()
           ? this.evaluation.resolveFieldVisibilityLive(path).error

@@ -47,6 +47,6 @@ priv fn export_state(s: Session) -> Snapshot fails { SessionIssue } {
         state.order.insert(path.clone(), move keys)
     }
     state.containers = s.layout.present.items_view().to_vec()
-    if state.containers.len() > 1 { state.containers.sort() }
+    if state.containers.len() > 1 { sort_by_name(mut state.containers) }
     state
 }

@@ -1,97 +1,97 @@
 {
-	"name": "@welltaut/react",
-	"version": "0.3.1",
-	"description": "React hooks, form context, and headless field primitives for @welltaut/core",
-	"sideEffects": [
-		"*.css"
-	],
-	"main": "./dist/index.js",
-	"module": "./dist/index.mjs",
-	"types": "./dist/index.d.ts",
-	"exports": {
-		".": {
-			"import": {
-				"types": "./dist/index.d.mts",
-				"default": "./dist/index.mjs"
-			},
-			"require": {
-				"types": "./dist/index.d.ts",
-				"default": "./dist/index.js"
-			}
-		},
-		"./styles.css": {
-			"types": "./styles.css.d.ts",
-			"default": "./styles.css"
-		},
-		"./package.json": "./package.json"
-	},
-	"files": [
-		"dist",
-		"styles.css",
-		"styles.css.d.ts",
-		"README.md",
-		"CHANGELOG.md",
-		"LICENSE"
-	],
-	"scripts": {
-		"build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && rolldown -c rolldown.config.cjs -m && pnpm run build:types && node ../../scripts/prepare-package-docs.mjs",
-		"build:types": "tsc --emitDeclarationOnly -p tsconfig.build.json && node ../../scripts/emit-esm-types.mjs index",
-		"test": "vitest run --config vitest.config.mts",
-		"benchmark": "vitest run --config vitest.config.mts --dir benchmarks",
-		"typecheck": "tsc -p tsconfig.json --noEmit",
-		"lint": "oxlint src tests benchmarks --import-plugin --node-plugin",
-		"lint:fix": "oxlint src tests benchmarks --import-plugin --node-plugin --fix",
-		"format": "oxfmt --write src tests benchmarks",
-		"format:check": "oxfmt --check src tests benchmarks",
-		"check": "pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm run test && pnpm run build",
-		"prepack": "node ../../scripts/prepare-package-docs.mjs"
-	},
-	"keywords": [
-		"welltaut",
-		"react",
-		"hooks",
-		"forms",
-		"form-logic",
-		"calculation-engine",
-		"rules-engine"
-	],
-	"author": "Aliif Software (Waanfeetan LLC)",
-	"license": "MIT",
-	"dependencies": {
-		"@welltaut/core": "workspace:^"
-	},
-	"peerDependencies": {
-		"react": "^18.0.0 || ^19.0.0"
-	},
-	"devDependencies": {
-		"@testing-library/react": "^16.3.3",
-		"@types/node": "^26.6.11",
-		"@types/react": "^19.3.3",
-		"@types/react-dom": "^19.3.0",
-		"@welltaut/internal-focus": "workspace:*",
-		"jsdom": "^31.0.1",
-		"oxfmt": "^0.80.0",
-		"oxlint": "^1.95.0",
-		"react": "^19.3.1",
-		"react-dom": "^19.3.1",
-		"rolldown": "^1.3.4",
-		"typescript": "~6.0.3",
-		"vitest": "^5.1.2"
-	},
-	"engines": {
-		"node": "^22.12.0 || ^24.15.0 || ^26.0.0"
-	},
-	"repository": {
-		"type": "git",
-		"url": "https://github.com/Aliif-Software/welltaut",
-		"directory": "packages/react"
-	},
-	"bugs": {
-		"url": "https://github.com/Aliif-Software/welltaut/issues"
-	},
-	"homepage": "https://github.com/Aliif-Software/welltaut#readme",
-	"publishConfig": {
-		"access": "public",
-		"tag": "latest"
-	}
+  "name": "@welltaut/react",
+  "version": "0.3.1",
+  "description": "React hooks, form context, and headless field primitives for @welltaut/core",
+  "keywords": [
+    "calculation-engine",
+    "form-logic",
+    "forms",
+    "hooks",
+    "react",
+    "rules-engine",
+    "welltaut"
+  ],
+  "homepage": "https://github.com/Aliif-Software/welltaut#readme",
+  "bugs": {
+    "url": "https://github.com/Aliif-Software/welltaut/issues"
+  },
+  "license": "MIT",
+  "author": "Aliif Software (Waanfeetan LLC)",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Aliif-Software/welltaut",
+    "directory": "packages/react"
+  },
+  "files": [
+    "dist",
+    "styles.css",
+    "styles.css.d.ts",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "sideEffects": [
+    "*.css"
+  ],
+  "main": "./dist/index.js",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.mts",
+        "default": "./dist/index.mjs"
+      },
+      "require": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      }
+    },
+    "./styles.css": {
+      "types": "./styles.css.d.ts",
+      "default": "./styles.css"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public",
+    "tag": "latest"
+  },
+  "scripts": {
+    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && rolldown -c rolldown.config.cjs -m && pnpm run build:types && node ../../scripts/prepare-package-docs.mjs",
+    "build:types": "tsc --emitDeclarationOnly -p tsconfig.build.json && node ../../scripts/emit-esm-types.mjs index",
+    "test": "vitest run --config vitest.config.mts",
+    "benchmark": "vitest run --config vitest.config.mts --dir benchmarks",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "oxlint src tests benchmarks --import-plugin --node-plugin",
+    "lint:fix": "oxlint src tests benchmarks --import-plugin --node-plugin --fix",
+    "format": "oxfmt --write src tests benchmarks",
+    "format:check": "oxfmt --check src tests benchmarks",
+    "check": "pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm run test && pnpm run build",
+    "prepack": "node ../../scripts/prepare-package-docs.mjs"
+  },
+  "dependencies": {
+    "@welltaut/core": "workspace:^"
+  },
+  "devDependencies": {
+    "@testing-library/react": "^16.3.3",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@welltaut/internal-focus": "workspace:*",
+    "jsdom": "^31.0.1",
+    "oxfmt": "^0.80.0",
+    "oxlint": "^1.95.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "rolldown": "^1.3.4",
+    "typescript": "~6.0.3",
+    "vitest": "^5.1.2"
+  },
+  "peerDependencies": {
+    "react": "^18.0.0 || ^19.0.0"
+  },
+  "engines": {
+    "node": "^22.12.0 || ^24.15.0 || ^26.0.0"
+  }
 }

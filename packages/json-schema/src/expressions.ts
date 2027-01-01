@@ -176,13 +176,14 @@ function predicate(
     case AstNodeType.Literal:
       return typeof ast.value === 'boolean';
     case AstNodeType.UnaryExpression:
-      return ast.operator === '!';
+      return ast.operator === '!' && test(ast.argument);
     case AstNodeType.BinaryExpression:
+      if (ast.operator === '&&' || ast.operator === '||') return test(ast.left) && test(ast.right);
       return !['+', '-', '*', '/'].includes(ast.operator);
     case AstNodeType.ConditionalExpression:
-      return test(ast.consequent) && test(ast.alternate);
+      return test(ast.test) && test(ast.consequent) && test(ast.alternate);
     case AstNodeType.CallExpression:
-      if (ast.callee === FunctionName.If) return ast.args.slice(1).every(test);
+      if (ast.callee === FunctionName.If) return ast.args.every(test);
       if (ast.callee === FunctionName.Coalesce) return ast.args.every(test);
       return predicates.has(ast.callee);
     default: {

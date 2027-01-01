@@ -74,17 +74,17 @@ it('rejects getter, cyclic and sparse arrays on import without accessing user co
   }
 });
 
-it('separates null multiplicity from the exact term budget and uses shallow Standard counts', () => {
+it('separates null multiplicity from the exact term budget and uses the same leaf count in Standard mode', () => {
   const engine = new WtEngine({ defaultPrecision: PrecisionMode.Decimal });
   try {
     engine.compile({
       x: { value: [repeated(null, 512), 2] },
       total: { rule: 'SUM(x)' },
       n: { rule: 'COUNT(x)' },
-      shallow: { precision: PrecisionMode.Standard, rule: 'COUNT(x)' },
+      standardCount: { precision: PrecisionMode.Standard, rule: 'COUNT(x)' },
     });
-    const { total, n, shallow } = engine.exportState().values;
-    expect([total, n, shallow]).toEqual(['2', '1', 2]);
+    const { total, n, standardCount } = engine.exportState().values;
+    expect([total, n, standardCount]).toEqual(['2', '1', 1]);
   } finally {
     engine.destroy();
   }

@@ -22,6 +22,7 @@ pub enum Node {
 }
 
 pub struct Expression {
+    oversized: bool = false
     nodes: Vec<Node>
     root: u64
 }
@@ -33,6 +34,7 @@ pub struct ParseIssue {
 }
 
 priv struct Parser {
+    oversized: bool = false
     options: ParserOptions
     source: str
     pos: u64
@@ -61,15 +63,16 @@ pub fn ParserOptions.new() -> ParserOptions {
 }
 
 pub fn parse_with_options(source: str, move options: ParserOptions) -> Expression fails { ParseIssue } {
-    let p = Parser { source: trim_space(source), pos: 0, nodes: [], options: move options }
-    if p.options.max_depth == 0 {
+    let p = Parser { source: source.clone(), pos: 0, nodes: [], options: move options }
+    if p.options.max_depth < 4 {
         fail ParseIssue { offset: 0, code: "COMPILE_INVALID_METADATA", message: "Invalid parser maxDepth" }
     }
-    if p.source.is_empty() { fail issue(p, "Empty expression") }
+    skip_space(mut p)
+    if p.pos == p.source.len() { p.pos = 0; fail issue(p, "Empty expression") }
     let root = conditional(mut p, 2)?
     skip_space(mut p)
     if p.pos < p.source.len() { fail issue(p, "Unexpected token at position ${position(p)}") }
-    Expression { nodes: move p.nodes, root }
+    Expression { nodes: move p.nodes, root, oversized: p.oversized }
 }
 
 // The TypeScript API reports UTF-16 offsets, while the lexer advances in bytes.

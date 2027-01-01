@@ -47,21 +47,21 @@ pub fn parse_decimal(text: str) -> Decimal fails { EvalIssue } {
 }
 
 priv fn parse_decimal_limited(text: str, max_digits: u64, max_scale: u64, max_exponent: i64) -> Decimal fails { EvalIssue } {
-    if text.len() > 4000 { fail overflow() }
     let negative = text.starts_with("-")
     let i: u64 = if negative || text.starts_with("+") { 1 } else { 0 }
     let whole = i
     while i < text.len() && digit(text.byte(i)) { i += 1 }
-    let digits_text = text[whole..i].clone()
+    let whole_end = i
+    let fraction = i
     let scale: i64 = 0
     if i < text.len() && text.byte(i) == '.' {
         i += 1
-        let start = i
+        fraction = i
         while i < text.len() && digit(text.byte(i)) { i += 1 }
-        digits_text.push(text[start..i])
-        scale = (i - start).to_i64()
+        scale = (i - fraction).to_i64()
     }
-    if digits_text.is_empty() { fail mismatch() }
+    let fraction_end = i
+    if whole == whole_end && fraction == fraction_end { fail mismatch() }
     if i < text.len() && (text.byte(i) == 'e' || text.byte(i) == 'E') {
         i += 1
         let minus = i < text.len() && text.byte(i) == '-'
@@ -77,6 +77,10 @@ priv fn parse_decimal_limited(text: str, max_digits: u64, max_scale: u64, max_ex
         scale += if minus { exponent } else { -exponent }
     }
     if i != text.len() { fail mismatch() }
+    // Check syntax before the size limit, without allocating digit strings.
+    if text.len() > 4000 { fail overflow() }
+    let digits_text = text[whole..whole_end].clone()
+    if fraction_end > fraction { digits_text.push(text[fraction..fraction_end]) }
     let first: u64 = 0
     let end = digits_text.len()
     while first < end && digits_text.byte(first) == '0' { first += 1 }

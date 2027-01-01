@@ -86,7 +86,7 @@ export class AsyncValidationService {
     // The append-only list length is the registration generation. A request
     // for the previous list can no longer certify the field.
     if (this.pendingValidations.has(path) || this.resolvedResults.has(path)) this.cancelPendingValidation(path);
-    else if (existing.length === 1) this.validation[NOTIFY_VALIDATION_STATUS]();
+    else if (existing.length === 1) this.validation[NOTIFY_VALIDATION_STATUS]([path]);
   }
 
   /** Monotonic per-path epoch used to discard superseded or stale async completions (I4). */
@@ -487,7 +487,7 @@ export class AsyncValidationService {
     }
     if (!notifyStatus) return;
     if (hadResolved) this.validation[NOTIFY_VALIDATION_STATUS](paths, true);
-    else if (pendingEntries.length > 0) this.validation[NOTIFY_VALIDATION_STATUS]();
+    else if (pendingEntries.length > 0) this.validation[NOTIFY_VALIDATION_STATUS](paths);
   }
 
   private bumpEpoch(path: string): number {

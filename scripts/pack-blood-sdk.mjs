@@ -95,7 +95,8 @@ const native = join(managed, 'native');
 const matrix = process.env.WT_NATIVE_MATRIX;
 const inputs = matrix ? [matrix, '--matrix'] : [out];
 run('python3', ['-B', 'scripts/blood-native.py', ...inputs, '--collect', native, '--nuget', join(sdk, 'nuget')]);
-const { rid, cpu, source } = JSON.parse(await readFile(join(out, 'native.json'), 'utf8'));
+const { rid } = JSON.parse(await readFile(join(out, 'native.json'), 'utf8'));
+const { cpu, source } = JSON.parse(await readFile(join(matrix ? join(matrix, rid) : out, 'native.json'), 'utf8'));
 await copy(matrix ? join(matrix, rid) : out, 'welltaut.h');
 const runtimes = (await readdir(native)).sort();
 for (const target of runtimes) {

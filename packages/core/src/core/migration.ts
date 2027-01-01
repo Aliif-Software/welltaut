@@ -122,12 +122,6 @@ export function applyMigrations(
     );
   }
 
-  if (fromVersion === toVersion) {
-    const cloned = cloneState(state);
-    cloned.schemaVersion = toVersion;
-    return { from: fromVersion, to: toVersion, steps: [], state: cloned };
-  }
-
   const byFrom = new Map<string, SchemaMigration>();
   for (const m of migrations) {
     if (byFrom.has(m.from)) {
@@ -136,13 +130,20 @@ export function applyMigrations(
     byFrom.set(m.from, m);
   }
 
+  if (fromVersion === toVersion) {
+    const cloned = cloneState(state);
+    cloned.schemaVersion = toVersion;
+    return { from: fromVersion, to: toVersion, steps: [], state: cloned };
+  }
+
   let current = fromVersion;
   let currentState = cloneState(state);
   const workingSchema = cloneMigrationSchema(schema);
   const steps: string[] = [];
-  const guard = migrations.length + 2;
+  const visited = new Set<string>();
 
-  for (let i = 0; i < guard && current !== toVersion; i++) {
+  while (current !== toVersion && !visited.has(current)) {
+    visited.add(current);
     const step = byFrom.get(current);
     if (!step) {
       throw new WtProtocolError(
@@ -202,6 +203,7 @@ export function renamePath(state: ExportedEngineState, fromPath: string, toPath:
       for (const path of keys) {
         const target = rename(path);
         if (target !== path) {
+          checkRowOwners(next, target);
           eachParent(target, (parent) => {
             if (hasAncestorConflict(next, parent)) conflict(parent);
             paths.add(parent);
@@ -222,6 +224,18 @@ export function renamePath(state: ExportedEngineState, fromPath: string, toPath:
     if (error.dependencyChain !== undefined) error.dependencyChain = error.dependencyChain.map(rename);
   }
   return next;
+}
+
+function checkRowOwners(state: Extract<ExportedEngineState, { version: typeof StateVersion.Ordered }>, path: string) {
+  for (const { collectionPath, index } of rowSegments(path)) {
+    if (
+      Object.hasOwn(state.values, collectionPath) ||
+      Object.hasOwn(state.errors, collectionPath) ||
+      !Object.hasOwn(state.rowKeys, collectionPath) ||
+      !state.rowKeys[collectionPath]?.some((row) => row.index === index)
+    )
+      conflict(collectionPath);
+  }
 }
 
 function hasAncestorConflict(
@@ -317,6 +331,7 @@ export function ensureDefault(state: ExportedEngineState, path: string, value: E
     }
     setOwnProperty(next.values, path, cloneValue(value));
     if (next.version === StateVersion.Ordered && state.version === StateVersion.Ordered) {
+      checkRowOwners(next, path);
       const present = new Set(next.presentContainers);
       eachParent(path, (parent) => {
         if (hasAncestorConflict(next, parent)) conflict(parent);

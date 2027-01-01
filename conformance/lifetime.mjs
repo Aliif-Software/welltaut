@@ -111,6 +111,7 @@ function checkTrap(module) {
   const sibling = runtime.createSession();
   assert.throws(() => session.execute({ read: null }), WebAssembly.RuntimeError);
   assert.throws(() => sibling.execute({ read: null }), /retired/);
+  assert.throws(() => sibling.onRevision(() => {}), /disposed/);
   assert.throws(() => runtime.createSession(), /retired/);
   sibling.dispose();
   assert.equal(retirements, 1);

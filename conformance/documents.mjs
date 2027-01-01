@@ -19,6 +19,19 @@ export async function checkDocuments({ runtime, nativeFile, example, directory }
   const stage = (step, code) => send({ stage: step }, code);
   const invalid = 'WT_INVALID_COMMAND';
   try {
+    const decimal = (source, options = {}) => send({ evaluate: { source, decimal: {}, ...options } }).result;
+    assert.equal(decimal('DATE_ADD("2025-01-01", 1)').value, '2025-01-02');
+    assert.equal(decimal('DATE_ADD("2025-01-01", 1.5)').error.code, 'EVAL_INVALID_ARGUMENT');
+    assert.equal(decimal('CONTAINS(arr, 1)', { values: { arr: [1, 2] } }).value, true);
+    assert.equal(
+      decimal('a == b', { values: { a: null, b: 1 }, precision: { paths: { a: 'DECIMAL', b: 'STANDARD' } } }).value,
+      false,
+    );
+    assert.equal(decimal('BIG + 1', { syntax: { keywordLiterals: { BIG: 1e20 } } }).value, '100000000000000000001');
+    assert.equal(decimal('FLOOR(SQRT(3.99))', { decimal: { divisionScale: 0 } }).value, '1');
+    assert.equal(decimal('CEIL(SQRT(4.01))', { decimal: { divisionScale: 0 } }).value, '3');
+    assert.equal(send({ parse: { source: '   1 + @' } }).error.position, 7);
+    assert.equal(send({ evaluate: { source: 'POWER(0,-1)' } }).result.error.code, 'EVAL_DIVISION_BY_ZERO');
     const syntax = send({ parse: { source: 'IF(flag, cost * 1.2300, 0)' } });
     assert.deepEqual(syntax.dependencies, ['flag', 'cost']);
     assert.equal(syntax.nodes[2].raw, '1.2300');
@@ -100,6 +113,11 @@ export async function checkDocuments({ runtime, nativeFile, example, directory }
     assert.deepEqual(send({ export: null }).state, replaced);
     stage({ begin: true });
     stage({ structuredBegin: { mode: 'patch', data: { left: [{ cost: '1' }] } } });
+    stage({ begin: null });
+    assert.equal(stage({ apply: { path: 'left[0].cost', value: '3' } }, invalid).details.reason, 'targetChanged');
+    stage({ discard: null });
+    stage({ begin: null });
+    stage({ commit: null });
     assert.deepEqual(stage({ structuredNext: null }).action, { type: 'REMOVE_ITEM', path: 'left', index: 3 });
     assert.equal(stage({ apply: { path: 'left[0].cost', value: '3' } }, invalid).details.reason, 'targetChanged');
     stage({ seal: null }, invalid);

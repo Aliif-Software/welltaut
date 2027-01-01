@@ -16,7 +16,7 @@ priv fn preserves_ratio(name: str) -> bool {
     }
 }
 
-priv fn implicit_rounding(expr: Expression, custom: Set<str>) -> bool {
+priv fn implicit_rounding(expr: Expression, custom: Set<str>, policy: DecimalPolicy) -> bool {
     let stack: Vec<NumericContext> = [NumericContext { id: expr.root }]
     while stack.try_pop() is .Some(item) {
         let exact = item.exact
@@ -41,6 +41,19 @@ priv fn implicit_rounding(expr: Expression, custom: Set<str>) -> bool {
                     if args.len() < 2 { return true }
                     let .Number { raw } = expr.nodes[args[1]] else { return true }
                     if raw.starts_with("-") { return true }
+                    let base_id = args[0]
+                    while expr.nodes[base_id] is Node.Unary { op, argument } {
+                        if op != "-" && op != "+" { break }
+                        base_id = argument
+                    }
+                    if expr.nodes[base_id] is Node.Number { raw: base } {
+                        let rounds = try {
+                            let x = parse_input_decimal(base, policy)?
+                            let n = as_integer(parse_input_decimal(raw, policy)?)?
+                            n > 0 && x.scale > policy.scale.to_i64() / n
+                        } catch { EvalIssue { .. } => false }
+                        if rounds { return true }
+                    }
                 }
                 let rounding = builtin && (name == "ROUND" || name == "FLOOR" || name == "CEIL")
                 let retain = builtin && (name == "CONTAINS" || name == "IS_NULL" || (exact && preserves_ratio(name)))
@@ -111,7 +124,11 @@ priv fn lint_precision(mut report: LintReport, layout: Layout) {
             exact = (promotes && !report.standard.contains(path) && calls_decimal(rule.expr)) ||
                 uses_decimal(lint_sources(layout, columns, rule.dependencies), report.exact)
         }
-        if exact && implicit_rounding(rule.expr, report.custom) {
+        if !exact && rule.expr.oversized {
+            lint_error(mut report, path, "EVAL_NUMERIC_OVERFLOW", "Numeric literal exceeds Standard range")
+            continue
+        }
+        if exact && implicit_rounding(rule.expr, report.custom, layout.decimal) {
             report.issues.push(LintIssue {
                 severity: "warning", code: "UNROUNDED_DECIMAL_DIVISION", path: path.clone()
                 message: "${rule.site.label} at \"$path\" uses a decimal operation that rounds at the configured division scale"

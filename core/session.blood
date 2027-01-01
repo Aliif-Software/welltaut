@@ -116,9 +116,8 @@ priv fn recompute(mut session: Session, plan: [str], dirty_only: bool) fails { S
             let omitted = session.visibility.omitted.contains(path)
             refresh_node(mut session, path, mut calls)
             let changed = omitted != session.visibility.omitted.contains(path)
-            if !omitted {
-                if session.cells.get_view(path) is .Some(current) { changed = changed || !same_cell(prior, current) }
-            }
+            // Visibility consumers read raw values, including omitted cells.
+            if session.cells.get_view(path) is .Some(current) { changed = changed || !same_cell(prior, current) }
             if changed {
                 for child in session.graph.consumers(path) { let _ = session.conditional.remove(child) }
             }

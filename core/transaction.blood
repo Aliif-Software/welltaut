@@ -250,9 +250,9 @@ pub fn Session.batch(mut s: Session, edits: [Edit], preview: bool) -> Delta fail
         }
         s.commit()?
     } catch {
-        SessionIssue { code, path, calls } => {
+        problem => {
             s.rollback()?
-            fail SessionIssue { code: code.clone(), path: path.clone(), calls: calls.clone() }
+            fail problem
         },
     }
 }

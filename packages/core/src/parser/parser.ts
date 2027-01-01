@@ -21,7 +21,13 @@ export {
   type Associativity,
 } from './parser-options';
 
+const oversized = new WeakSet<ASTNode>();
+export function hasOversizedLiteral(ast: ASTNode): boolean {
+  return oversized.has(ast);
+}
+
 export class Parser {
+  private oversizedLiteral = false;
   private input: string = '';
   private position: number = 0;
   private readonly binaryOperators: Readonly<Record<BinaryOperator, BinaryOperatorConfig>>;
@@ -47,10 +53,10 @@ export class Parser {
     this.keywordLiterals = { ...DEFAULT_KEYWORD_LITERALS, ...options.keywordLiterals };
     this.stringEscapes = { ...DEFAULT_STRING_ESCAPES, ...options.stringEscapes };
     const maxDepth = options.maxDepth ?? MAX_EXPRESSION_DEPTH;
-    if (!Number.isInteger(maxDepth) || maxDepth < 1) {
+    if (!Number.isInteger(maxDepth) || maxDepth < 4) {
       throw new WtProtocolError(
         ErrorCode.CompileInvalidMetadata,
-        `Invalid parser maxDepth: expected a positive integer, got ${String(maxDepth)}`,
+        `Invalid parser maxDepth: expected an integer of at least 4, got ${String(maxDepth)}`,
       );
     }
     this.maxDepth = maxDepth;
@@ -59,12 +65,13 @@ export class Parser {
   private parenthesizedNodes = new WeakSet<ASTNode>();
 
   parse(input: string): ParseResult {
-    this.input = input.trim();
+    this.input = input;
+    this.oversizedLiteral = false;
     this.position = 0;
     this.depth = 0;
     this.parenthesizedNodes = new WeakSet<ASTNode>();
 
-    if (this.input === '') {
+    if (this.input.trim() === '') {
       return {
         ok: false,
         error: { message: 'Empty expression', position: 0 },
@@ -85,6 +92,7 @@ export class Parser {
         };
       }
 
+      if (this.oversizedLiteral) oversized.add(node);
       return { ok: true, node };
     } catch (error) {
       if (error instanceof ParseErrorException) {
@@ -125,7 +133,7 @@ export class Parser {
 
   private parseConditional(): ASTNode {
     return this.withDepth(() => {
-      const test = this.parseBinaryExpression(0);
+      const test = this.parseBinaryExpression(-Infinity);
 
       this.skipWhitespace();
       if (this.match('?')) {
@@ -144,7 +152,7 @@ export class Parser {
 
   // Precedence-climbing parser for binary operators.
   // See https://eli.thegreenplace.net/2012/08/02/parsing-expressions-by-precedence-climbing
-  private parseBinaryExpression(minimumPrecedence: number): ASTNode {
+  private parseBinaryExpression(minimumPrecedence: number, inclusive = true): ASTNode {
     return this.withDepth(() => {
       let left = this.parseUnary();
       let chainDepth = 0;
@@ -158,7 +166,10 @@ export class Parser {
         }
 
         const operatorConfig = this.binaryOperators[operator];
-        if (operatorConfig.precedence < minimumPrecedence) {
+        if (
+          operatorConfig.precedence < minimumPrecedence ||
+          (!inclusive && operatorConfig.precedence === minimumPrecedence)
+        ) {
           // Rollback: the operator belongs to an outer level.
           this.position -= operator.length;
           return left;
@@ -172,7 +183,7 @@ export class Parser {
         ) {
           const leftNode = left as BinaryExpressionNode;
           const leftConfig = this.binaryOperators[leftNode.operator];
-          if (leftConfig !== undefined && leftConfig.associativity === 'none') {
+          if (leftConfig?.precedence === operatorConfig.precedence && leftConfig.associativity === 'none') {
             this.error('Comparison operators cannot be chained');
           }
         }
@@ -182,10 +193,7 @@ export class Parser {
           this.error('Expression nesting exceeds maximum depth', ErrorCode.ParseMaxDepthExceeded);
         }
 
-        const nextMinimumPrecedence =
-          operatorConfig.associativity === 'right' ? operatorConfig.precedence : operatorConfig.precedence + 1;
-
-        const right = this.parseBinaryExpression(nextMinimumPrecedence);
+        const right = this.parseBinaryExpression(operatorConfig.precedence, operatorConfig.associativity === 'right');
         left = this.createBinaryExpression(operator, left, right);
       }
     });
@@ -447,6 +455,10 @@ export class Parser {
       this.error('Invalid number literal');
     }
 
+    if (!Number.isFinite(value)) {
+      this.oversizedLiteral = true;
+      return { type: AstNodeType.Literal, value: null, raw: numStr, numericOverflow: true };
+    }
     return { type: AstNodeType.Literal, value, raw: numStr };
   }
 
@@ -476,7 +488,10 @@ export class Parser {
 
       if (char === '\\') {
         this.position++;
-        value += this.stringEscapes[this.peek()] ?? this.peek();
+        if (this.position === this.input.length) break;
+        const escaped = this.stringEscapes[this.peek()];
+        if (escaped === undefined) this.error('Unknown string escape');
+        value += escaped;
         this.position++;
         continue;
       }
@@ -542,7 +557,7 @@ export class Parser {
   }
 
   private isIdentifierStart(char: string): boolean {
-    return /[a-zA-Z_$]/.test(char);
+    return /[a-zA-Z_$]/.test(char) || (char.charCodeAt(0) >= 128 && !/\s/.test(char));
   }
 
   private isDigit(char: string): boolean {

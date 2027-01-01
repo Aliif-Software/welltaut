@@ -71,6 +71,15 @@ priv fn occupied(state: Snapshot, path: str) -> bool {
 }
 
 priv fn add_parents(state: Snapshot, mut present: Set<str>, path: str) fails { SessionIssue } {
+    let scope = row_scope(path)
+    for i in 0..scope.starts.len() {
+        let root = path[..scope.starts[i]].clone()
+        if state.values.contains(root) || state.errors.contains(root) { fail migration_error(root) }
+        let .Some(rows) = state.row_keys.get_view(root) else { fail migration_error(root) }
+        for row in rows {
+            if row.index == scope.indices[i] { break }
+        } else { fail migration_error(root) }
+    }
     for i in 1..path.len() {
         if path.byte(i) != '.' || path.byte(i - 1) == ']' { continue }
         let parent = path[..i].clone()
@@ -102,7 +111,7 @@ priv fn rename_state(mut state: Snapshot, source: str, destination: str) fails {
         for path in state.containers { include_parents(mut present, renamed(path, source, destination)) }
         for path in moves.values_view() { add_parents(state, mut present, path)? }
         state.containers = present.items_view().to_vec()
-        state.containers.sort()
+        sort_by_name(mut state.containers)
     }
     for name in state.errors.keys() {
         let .Some(error) = state.errors.get_view(name) else { continue }
@@ -125,7 +134,7 @@ priv fn default_state(mut state: Snapshot, path: str, value: std.json.Value) fai
         if present.contains(path) { fail migration_error(path) }
         add_parents(state, mut present, path)?
         state.containers = present.items_view().to_vec()
-        state.containers.sort()
+        sort_by_name(mut state.containers)
     }
     state.values.insert(path.clone(), value.clone())
 }
