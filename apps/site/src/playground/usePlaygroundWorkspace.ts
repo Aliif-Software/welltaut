@@ -118,7 +118,7 @@ export function usePlaygroundWorkspace({ initialPresetId, initialHash }: Playgro
         const next = loadSharedPayload(payload, wt.engine, wt.compile);
         loads.reset();
         setSchemaFormat(next.compiled.schemaFormat);
-        if (payload.preset) setPresetId(payload.preset);
+        setPresetId(getPresetsByFormat(next.compiled.schemaFormat).find((p) => p.id === payload.preset)?.id ?? '');
         setSchemaText(next.schemaText);
         setSchemaParseError(null);
         setCompileIssues([]);
@@ -297,7 +297,7 @@ export function usePlaygroundWorkspace({ initialPresetId, initialHash }: Playgro
         v: SHARE_PAYLOAD_VERSION,
         mode: ShareMode.State,
         schemaFormat: compiledState.schemaFormat,
-        preset: presetId,
+        ...(presetId ? { preset: presetId } : {}),
         schema,
         state: wt.exportState(),
       };
@@ -307,7 +307,7 @@ export function usePlaygroundWorkspace({ initialPresetId, initialHash }: Playgro
       v: SHARE_PAYLOAD_VERSION,
       mode: ShareMode.Inputs,
       schemaFormat: compiledState.schemaFormat,
-      preset: presetId,
+      ...(presetId ? { preset: presetId } : {}),
       schema,
       data: domainData as Record<string, unknown>,
     };
@@ -354,7 +354,7 @@ export function usePlaygroundWorkspace({ initialPresetId, initialHash }: Playgro
     try {
       const payload = buildSharePayload();
       if (!payload) return;
-      triggerJsonDownload(`welltaut-playground-${presetId}-${shareMode}.json`, payload);
+      triggerJsonDownload(`welltaut-playground-${presetId || 'custom'}-${shareMode}.json`, payload);
       setShareStatus({ kind: 'ok', message: `Downloaded ${shareMode} JSON payload.` });
     } catch (error) {
       setShareStatus({ kind: 'error', message: error instanceof Error ? error.message : 'Unable to download JSON.' });
@@ -409,8 +409,9 @@ export function usePlaygroundWorkspace({ initialPresetId, initialHash }: Playgro
   );
 
   const handleRunStressTest = () => {
+    if (!presetId) return;
     const preset = getPresetById(presetId);
-    if (!preset.stressTest) return;
+    if (!preset.stressTest || !Object.hasOwn(wt.engine.getSchema(), preset.stressTest.fieldPath)) return;
     wt.dispatch({
       type: CommandType.SetValue,
       path: preset.stressTest.fieldPath,
@@ -449,7 +450,7 @@ export function usePlaygroundWorkspace({ initialPresetId, initialHash }: Playgro
     [wt, requestFocus, cancelFocusRequest, registerFocusTarget, registerFieldMount],
   );
 
-  const activePreset = getPresetById(presetId);
+  const activePreset = presetId ? getPresetById(presetId) : undefined;
   const fieldPaths = compiledState ? collectSchemaFieldPaths(compiledState.schemaObject) : [];
   const objectScopes = compiledState ? collectObjectScopes(compiledState.schemaObject) : [];
 

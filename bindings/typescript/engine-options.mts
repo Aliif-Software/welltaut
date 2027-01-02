@@ -80,6 +80,7 @@ export type ValueNode = { kind: 'value'; value: Input; decimal?: true } | { kind
 // Public commands use the 0.3.0 discriminants and concrete row indices.
 export type Action = Exclude<Mutation, Edit | { type: 'REMOVE_ITEM'; rowKey: string }> & { origin?: string };
 export interface Commit {
+  pendingEffects?: boolean;
   fields: Updates | null;
   imported?: boolean;
   effective?: boolean;

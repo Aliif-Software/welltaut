@@ -31,6 +31,8 @@ it('loads the initial URL share under StrictMode', async () => {
     wrapper: StrictMode,
   });
   await waitFor(() => expect(result.current.wt.getValue('note')).toBe(inputs.data.note));
+  expect(result.current.presetId).toBe('');
+  expect(result.current.activePreset).toBeUndefined();
   expect(result.current.shareStatus?.kind).toBe('ok');
 });
 

@@ -122,6 +122,7 @@ export function overrideDecimalShape(
   interface Frame {
     readonly value: readonly EngineValue[];
     readonly previous: Previous;
+    readonly textColumn: boolean;
     readonly shape: Shape;
     index: number;
     result?: (DecimalShape | null)[];
@@ -144,7 +145,12 @@ export function overrideDecimalShape(
       if (stack.includes(cached)) throw new DecimalError(ErrorCode.EvalTypeMismatch, 'Cyclic array');
       return cached.result;
     }
-    const frame: Frame = { value: items, previous: priorItems, shape, index: 0 };
+    const textColumn =
+      !!priorItems?.length &&
+      items.length > priorItems.length &&
+      !shape &&
+      priorItems.every((v) => typeof v === 'string');
+    const frame: Frame = { value: items, previous: priorItems, shape, textColumn, index: 0 };
     byShape.set(shape, frame);
     stack.push(frame);
     return undefined;
@@ -177,7 +183,7 @@ export function overrideDecimalShape(
     if (Array.isArray(entry)) {
       // Cached shapes are ready now. A new child fills this slot when its frame completes.
       assign(frame, visit(entry, prior, shape));
-    } else if (typeof entry === 'string') {
+    } else if (typeof entry === 'string' && !frame.textColumn) {
       assign(frame, overrideDecimalShape(entry, prior, shape, inferDecimal));
     }
   }

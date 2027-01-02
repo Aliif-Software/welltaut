@@ -221,7 +221,7 @@ priv fn evaluate_field_request(live: LiveSession, request: std.json.Value) -> st
     if request.get_view("value") is .Some(raw) {
         let value = decode_input(raw, path)?
         runtime.candidate_path = path.clone()
-        runtime.candidate = .Some(if exact { computed_candidate(value, runtime.policy) } else { move value })
+        runtime.candidate = .Some(if exact { field_candidate(s, path, value) } else { move value })
     }
     expression_result(live, path, expr, s.cells, s.visibility.omitted, runtime)?
 }

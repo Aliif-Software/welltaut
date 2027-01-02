@@ -31,7 +31,7 @@ export function usesCalendar(schema: Schema): boolean {
       (Array.isArray(field?.validations) && field.validations.some((v) => readsToday(v?.rule)))
     )
       return true;
-    if (field?.collection?.itemSchema && usesCalendar(field.collection.itemSchema)) return true;
+    if (field?.collection?.itemSchema && prepareSchema(field.collection.itemSchema).calendar) return true;
   }
   return false;
 }

@@ -153,13 +153,34 @@ async function hostScheduling(session, execute) {
   );
   service.destroy();
   const timers = new AsyncValidationService(session, { debounceMs: 0, timeoutMs: 10 });
+  let removedCalls = 0;
   let blocked;
   timers.registerAsyncValidator('x', ({ signal }) => {
     blocked = signal;
+    const removed = () => {
+      removedCalls++;
+    };
+    signal.addEventListener('abort', removed);
+    signal.removeEventListener('abort', removed);
+    signal.addEventListener('abort', () => {
+      throw new Error('throwing abort listener');
+    });
+    signal.onabort = () => {
+      throw new Error('throwing abort property');
+    };
     return new Promise(() => {});
   });
-  assert.equal((await timers.validateAsync('x', 3)).errors[0].message, 'Async validation timed out');
+  const logged = [];
+  const originalError = console.error;
+  try {
+    console.error = (message, error) => logged.push([message, error.message]);
+    assert.equal((await timers.validateAsync('x', 3)).errors[0].message, 'Async validation timed out');
+  } finally {
+    console.error = originalError;
+  }
+  assert.deepEqual(logged.map(([, detail]) => detail).sort(), ['throwing abort listener', 'throwing abort property']);
   assert.equal(blocked.aborted, true);
+  assert.equal(removedCalls, 0);
   timers.destroy();
 }
 

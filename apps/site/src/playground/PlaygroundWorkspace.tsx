@@ -107,7 +107,7 @@ export function PlaygroundWorkspace(props: PlaygroundWorkspaceProps) {
             <SelectMenu
               ariaLabel="Select preset"
               testId="preset-selector"
-              value={presetId}
+              value={presetId || 'Custom schema'}
               options={getPresetsByFormat(schemaFormat).map((preset) => ({
                 value: preset.id,
                 label: preset.name,
@@ -180,6 +180,7 @@ export function PlaygroundWorkspace(props: PlaygroundWorkspaceProps) {
             <button
               type="button"
               data-testid="reset-preset-btn"
+              disabled={!activePreset}
               onClick={() => handleSelectPreset(presetId)}
               className="cursor-pointer rounded border border-line bg-surface px-2.5 py-1.5 text-xs font-medium text-foreground hover:border-line-hover hover:bg-surface-hover transition-colors"
             >
@@ -189,7 +190,7 @@ export function PlaygroundWorkspace(props: PlaygroundWorkspaceProps) {
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
-          <p>{activePreset.description}</p>
+          <p>{activePreset?.description ?? 'Custom schema'}</p>
           <p data-testid="playground-version-note">{PLAYGROUND_VERSION_NOTE}</p>
         </div>
 
@@ -475,8 +476,8 @@ export function PlaygroundWorkspace(props: PlaygroundWorkspaceProps) {
                 objectScopes={objectScopes}
                 stagedCommands={stagedCommands}
                 onChangeStagedCommands={setStagedCommands}
-                {...(activePreset.samplePreviewCommands ? { sampleCommands: activePreset.samplePreviewCommands } : {})}
-                {...(activePreset.stressTest ? { stressTest: activePreset.stressTest } : {})}
+                {...(activePreset?.samplePreviewCommands ? { sampleCommands: activePreset.samplePreviewCommands } : {})}
+                {...(activePreset?.stressTest ? { stressTest: activePreset.stressTest } : {})}
                 onRunStressTest={handleRunStressTest}
                 onFocusIssue={handleFocusIssue}
                 onCommitted={() => setDataDirtyFromForm(true)}

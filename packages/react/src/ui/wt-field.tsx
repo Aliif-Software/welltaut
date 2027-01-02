@@ -35,8 +35,6 @@ import { WtRadioField } from './wt-radio-field';
 import { WtSelectField } from './wt-select-field';
 import { WtTextareaField } from './wt-textarea-field';
 
-const canonicalDrafts = new WeakSet<FieldDraft>();
-
 export type { WtFieldProps, WtFieldType, WtSelectOption } from './wt-field.types';
 
 interface WtCustomFieldBridgeProps extends Omit<WtCustomFieldRendererProps, 'engine'> {
@@ -169,14 +167,7 @@ export function WtField({
     (draft: FieldDraft | undefined) => {
       const canonical = pendingCanonicalRef.current;
       pendingCanonicalRef.current = false;
-      validation?.setDraft(path, draft);
-      if (draft) {
-        const stored = validation?.getFieldSlice(path).draft;
-        if (stored) {
-          if (canonical) canonicalDrafts.add(stored);
-          else canonicalDrafts.delete(stored);
-        }
-      }
+      validation?.setDraft(path, draft && { ...draft, canonical });
     },
     [validation, path],
   );
@@ -456,7 +447,7 @@ export function WtField({
       }}
       rawDraft={rawDraft}
       draft={field.draft}
-      draftCanonical={field.draft ? canonicalDrafts.has(field.draft) : false}
+      draftCanonical={field.draft?.canonical}
       onRawDraftChange={setRawDraft}
       onDraftChange={onDraftChange}
       onDraftCanonicalChange={onDraftCanonicalChange}

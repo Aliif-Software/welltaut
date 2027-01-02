@@ -41,6 +41,11 @@ json_object *wt_validation_context(wt_engine *engine, json_object *selection) {
             wt_callback *entry = wt_find(engine->validators, name);
             wt_verdict result = entry ? entry->call.validator(entry->user, &engine->view, path, wt_get(field, "value"))
                                       : WT_VALIDATOR_ERROR;
+            if (!engine->handle) {
+                json_object_put(outcomes);
+                json_object_put(reply);
+                return NULL;
+            }
             bool errored = result != WT_VALID && result != WT_INVALID;
             if (errored) wt_report(engine, "WT_VALIDATOR_ERROR", path);
             json_object_object_add(values, name,

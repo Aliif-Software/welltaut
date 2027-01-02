@@ -177,6 +177,18 @@ priv fn needs_cycle_check(report: LintReport, layout: Layout) -> bool {
     false
 }
 
+// A template cycle is redundant only within one reported component.
+priv fn reported_cycle(components: Map<str, u64>, cycle: [str]) -> bool {
+    let component: Option<u64> = .None
+    for member in cycle {
+        let id = components.lookup(member)
+        if id.is_none() { id = components.lookup(wildcard_column(member)) }
+        if id.is_none() || (component.is_some() && component != id) { return false }
+        component = id
+    }
+    component.is_some()
+}
+
 priv fn lint_declarations(mut report: LintReport, request: std.json.Value) fails { SessionIssue } {
     let layout = empty_layout()
     let .Some(raw) = request.get_view("schema") else { fail invalid_field("") }
@@ -248,12 +260,12 @@ priv fn lint_declarations(mut report: LintReport, request: std.json.Value) fails
     let graph = Graph.new()
     for i in 0..edges.len() { graph.register_fresh(edges.keys_view()[i], edges.values_view()[i]) }
     let groups = graph.cycles()
-    let seen_nodes = Set.new<str>()
-    for group in groups {
+    let components = Map.new<str, u64>()
+    for i in 0..groups.len() {
+        let group = groups[i]
         lint_error(mut report, group[0], "CYCLE_DETECTED", "Cycles detected: ${std.text.join(group, " -> ")}")
         for member in group {
-            let _ = seen_nodes.insert(member.clone())
-            let _ = seen_nodes.insert(wildcard_column(member))
+            components.insert(member.clone(), i)
         }
     }
     // Clear invalid expressions and validations on a copy so unrelated syntax
@@ -291,10 +303,7 @@ priv fn lint_declarations(mut report: LintReport, request: std.json.Value) fails
                 if cycle.is_empty() { lint_error(mut report, path, "CYCLE_DETECTED", "Dependency cycle detected") }
                 else {
                     let message = "Cycles detected: ${std.text.join(cycle, " -> ")}"
-                    let seen = for member in cycle {
-                        if seen_nodes.contains(member) || seen_nodes.contains(wildcard_column(member)) { break true }
-                    } else { false }
-                    if !seen { lint_error(mut report, cycle[0], "CYCLE_DETECTED", message) }
+                    if !reported_cycle(components, cycle) { lint_error(mut report, cycle[0], "CYCLE_DETECTED", message) }
                 }
             }
         },

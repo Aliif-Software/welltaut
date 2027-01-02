@@ -623,7 +623,7 @@ Use `validation.getValidationStatus(paths?)` to read live readiness without wait
 validation. Pass the input and output paths for the calculation or omit them for the whole form.
 Missing requested paths are reported as unavailable. The returned issues carry field paths and
 collection row keys where available. Use `validation.setDraft(path, draft)` to report rejected edit
-text with its issue. `FieldDraft` contains readonly `text`, fallback `message`, and optional `code`.
+text with its issue. `FieldDraft` contains readonly `text`, fallback `message`, and optional `code`. Set `canonical: true` for numeric drafts that already use the engine's decimal separator.
 Read it from `validation.getFieldSlice(path).draft`. The blocking validation issue derives from the
 same record and includes the optional code. Pass `undefined` to clear a draft. Use `getDrafts()`
 to snapshot rejected edits by path. See

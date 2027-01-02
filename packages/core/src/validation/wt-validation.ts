@@ -463,6 +463,7 @@ export class WtValidation {
       draft &&
       Object.freeze({
         text: draft.text,
+        ...(draft.canonical ? { canonical: true } : {}),
         message: draft.message,
         ...(draft.code === undefined ? {} : { code: draft.code }),
       });
@@ -478,7 +479,7 @@ export class WtValidation {
   #applyDraft(path: string, draft: FieldDraft | undefined): boolean | undefined {
     const previous = this.inputs.drafts.get(path);
     const status = previous?.message !== draft?.message || previous?.code !== draft?.code;
-    if (!status && previous?.text === draft?.text) return;
+    if (!status && previous?.text === draft?.text && previous?.canonical === draft?.canonical) return;
     if (draft) this.inputs.drafts.set(path, draft);
     else this.inputs.drafts.delete(path);
     return status;

@@ -268,7 +268,14 @@ export class EngineEvents {
             this.#updates.size &&
             (effective || schemaChanged || imported || actions.length || result.writtenPaths?.length)
           ) {
-            this.#update({ fields: result, imported, schemaChanged, effective: !!effective && !silent, actions });
+            this.#update({
+              fields: result,
+              imported,
+              schemaChanged,
+              effective: !!effective && !silent,
+              actions,
+              pendingEffects: !!frame?.effects.length,
+            });
           }
           if (frame) for (const effect of frame.effects) this.deliver(effect.commit);
           this.lifecycle.notify((o) => o.onAfterCommitEffects?.());

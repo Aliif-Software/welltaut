@@ -134,8 +134,8 @@ priv fn evaluate_operand(expr: Expression, cells: Map<str, Cell>, omitted: Set<s
                 return Value.Boolean { value: as_boolean(b)? }
             }
             let b = evaluate_node(expr, cells, omitted, runtime, mut frame, binding, right)?
-            if runtime.promotion is .Some(policy) && (a is Value.Number { .. } || a is Value.Exact { .. }) &&
-                (b is Value.Number { .. } || b is Value.Exact { .. }) &&
+            if runtime.promotion is .Some(policy) &&
+                ((numeric_operand(a) && numeric_operand(b)) || ((op == "==" || op == "!=") && is_array(a) && is_array(b))) &&
                 combine_modes(policy, frame.modes.lookup(left) ?? OperandMode.Neutral, frame.modes.lookup(right) ?? OperandMode.Neutral) is .Conflict {
                 fail EvalIssue { code: "EVAL_TYPE_MISMATCH", message: "Cannot mix precision modes in this expression" }
             }
@@ -275,7 +275,7 @@ priv fn evaluate_call(expr: Expression, cells: Map<str, Cell>, omitted: Set<str>
     try {
         if runtime.decimal { precise_builtin(name, values, runtime.policy)? }
         else { eager_builtin(name, values, runtime.policy)? }
-    } catch { problem => fail call_failure(problem, expr, name, args) }
+    } catch { problem => fail call_failure(problem, expr, name, args, values) }
 }
 
 priv fn is_iterator(name: str) -> bool {

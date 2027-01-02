@@ -93,17 +93,17 @@ static json_object *receive(uint64_t handle, int32_t size) {
     json_object *reply = NULL;
     if (!blood_last_trap_code() && count == size) {
         data[size] = 0;
-        json_tokener *parser = json_tokener_new_ex(256);
-        if (parser) {
-            reply = json_tokener_parse_ex(parser, (const char *)data, size + 1);
-            json_tokener_free(parser);
-        }
+        if (!memchr(data, 0, (size_t)size)) wt_json_parse((const char *)data, &reply);
     }
     free(data);
     return reply;
 }
 
 json_object *wt_send(wt_engine *engine, json_object *command) {
+    if (!engine->handle) {
+        json_object_put(command);
+        return NULL;
+    }
     size_t length = 0;
     const char *input = json_object_to_json_string_length(command, JSON_C_TO_STRING_PLAIN, &length);
     if (!input || length > 134217728) {

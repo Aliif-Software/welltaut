@@ -62,6 +62,11 @@ export function DocsSearchDialog({ openSignal, onClose }: DocsSearchDialogProps)
     if (inFlightBaseRef.current === targetBase) return;
     const seq = ++loadSeqRef.current;
     inFlightBaseRef.current = targetBase;
+    loadedBaseRef.current = '';
+    setRecords(null);
+    setSelectedIndex(0);
+    setEditionLabel('');
+    pendingSubmitRef.current = false;
     setStatus('Loading search...');
     void loadDocsSearchIndex(targetBase)
       .then((loaded) => {

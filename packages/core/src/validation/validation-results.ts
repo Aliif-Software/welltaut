@@ -9,6 +9,8 @@ export type CustomValidatorFn = (
 ) => boolean;
 
 export interface FieldDraft {
+  /** Numeric text already uses the engine's decimal separator. */
+  readonly canonical?: boolean;
   readonly text: string;
   readonly message: string;
   readonly code?: string;

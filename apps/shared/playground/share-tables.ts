@@ -250,7 +250,16 @@ export function compactTables(root: unknown): unknown {
   return memo.get(root);
 }
 
+export function assertExpandedSize(root: unknown): void {
+  // Bound shared references before stringifying, then count escapes and UTF-8 bytes.
+  assertBoundedTree(root);
+  if (new TextEncoder().encode(JSON.stringify(root)).length > SHARE_MAX_DECOMPRESSED_BYTES)
+    throw new ShareTransformError('oversized', 'Expanded data exceeds the share link size limit.');
+}
+
 export function expandTables(root: unknown): unknown {
+  let columnBytes = 0;
+  const encoder = new TextEncoder();
   const holder: { value: unknown } = { value: undefined };
   let nodes = 0;
   const stack: Array<{ readonly value: unknown; readonly depth: number; readonly assign: (next: unknown) => void }> = [
@@ -301,6 +310,10 @@ export function expandTables(root: unknown): unknown {
         if (cols.length === 0 || new Set(cols).size !== cols.length) {
           throw new ShareTransformError('invalid', 'Compact table columns must be non-empty and unique.');
         }
+        // Each table repeats its column names in every output row.
+        columnBytes += rows.length * cols.reduce((sum, key) => sum + encoder.encode(JSON.stringify(key)).length + 1, 0);
+        if (columnBytes > SHARE_MAX_DECOMPRESSED_BYTES)
+          throw new ShareTransformError('oversized', 'Expanded table exceeds the share link size limit.');
         const out: Record<string, unknown>[] = new Array(rows.length);
         assign(out);
         for (let r = rows.length - 1; r >= 0; r -= 1) {
@@ -361,5 +374,6 @@ export function expandTables(root: unknown): unknown {
     }
     assign(value);
   }
+  assertExpandedSize(holder.value);
   return holder.value;
 }

@@ -60,10 +60,18 @@ priv fn implicit_rounding(expr: Expression, custom: Set<str>, policy: DecimalPol
                         .Text { value } => if wrapped { value.clone() } else { "" },
                         _ => "",
                     }
-                    if base.is_empty() && (negative || raw.starts_with("-")) { return true }
+                    if base.is_empty() {
+                        let large = try { as_integer(parse_input_decimal(raw, policy)?)? > policy.scale.to_i64() } catch { EvalIssue { .. } => true }
+                        if negative || raw.starts_with("-") || large { return true }
+                        // A computed base can round even when raised to zero.
+                        stack.push(NumericContext { id: args[0] })
+                        continue
+                    }
                     let rounds = try {
                         let x = parse_input_decimal(base, policy)?
                         let signed = as_integer(parse_input_decimal(raw, policy)?)?
+                        // Bound the signed exponent before negation, including i64::MIN.
+                        if signed < -policy.exponent || signed > policy.exponent { return true }
                         let is_negative = if negative { signed > 0 } else { signed < 0 }
                         let count = if signed < 0 { -signed } else { signed }
                         if count == 0 { false }
@@ -71,7 +79,7 @@ priv fn implicit_rounding(expr: Expression, custom: Set<str>, policy: DecimalPol
                             let factor = if is_negative { arithmetic(from_count(1), "/", x, policy)? } else { x.clone() }
                             factor.scale < 0 || factor.scale > policy.scale.to_i64() / count
                         }
-                    } catch { EvalIssue { code } => code == "EVAL_INVALID_ARGUMENT" }
+                    } catch { EvalIssue { code } => code == "EVAL_INVALID_ARGUMENT" || (code == "EVAL_TYPE_MISMATCH" && (negative || raw.starts_with("-"))) }
                     if rounds { return true }
                 }
                 let rounding = builtin && (name == "ROUND" || name == "FLOOR" || name == "CEIL")

@@ -17,6 +17,9 @@ priv fn binary_failure(move issue: EvalIssue, expr: Expression, op: str, left: u
         if b is Value.Null { mark_operand(mut issue, expr.nodes[right]) }
     } else if issue.code == "EVAL_DIVISION_BY_ZERO" {
         mark_operand(mut issue, expr.nodes[right])
+    } else if issue.code == "EVAL_NUMERIC_OVERFLOW" && issue.message == "Cannot promote an unsafe integer" {
+        if a is Value.Number { value } && value.abs() > 9007199254740991.0 { mark_operand(mut issue, expr.nodes[left]) }
+        if b is Value.Number { value } && value.abs() > 9007199254740991.0 { mark_operand(mut issue, expr.nodes[right]) }
     } else if issue.code == "EVAL_TYPE_MISMATCH" {
         let compare = op == "==" || op == "!="
         if !compare || a is Value.Exact { .. } || b is Value.Exact { .. } {
@@ -27,7 +30,20 @@ priv fn binary_failure(move issue: EvalIssue, expr: Expression, op: str, left: u
     issue
 }
 
-priv fn call_failure(move issue: EvalIssue, expr: Expression, name: str, args: [u64]) -> EvalIssue {
+priv fn call_failure(move issue: EvalIssue, expr: Expression, name: str, args: [u64], values: [Value]) -> EvalIssue {
+    if name == "DATE_ADD" && issue.code == "EVAL_INVALID_ARGUMENT" && values.len() == 2 {
+        if values[0] is Value.Text { value } {
+            let operand = try { let _ = day_number(value)?; args[1] } catch { EvalIssue { .. } => args[0] }
+            mark_operand(mut issue, expr.nodes[operand])
+        }
+    }
+    if issue.code == "EVAL_TYPE_MISMATCH" && (name == "CONCAT" || name == "LEN" || name == "TRIM" || name == "UPPER" || name == "LOWER" || name == "DATE_DIFF" || name == "DATE_ADD") {
+        for i in 0..values.len() {
+            if values[i] is Value.Text { .. } { continue }
+            if values[i] is Value.Exact { .. } { mark_operand(mut issue, expr.nodes[args[i]]) }
+            break
+        }
+    }
     if issue.code == "EVAL_DIVISION_BY_ZERO" {
         // A negative power divides by its base. MOD divides by its second operand.
         if name == "POWER" { mark_operand(mut issue, expr.nodes[args[0]]) }

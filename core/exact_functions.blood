@@ -147,6 +147,11 @@ priv fn exact_aggregate(name: str, args: [Value], policy: DecimalPolicy) -> Valu
     if acc.count == 0 && name != "SUM" { return Value.Null }
     if name == "AVG" {
         acc.value = arithmetic(acc.value, "/", from_count(acc.count), aggregate_policy(policy, acc.count))?
+        // Retain the exact ratio if the quotient needs rounding under
+        // the original digit budget, even when it fit the wider accumulator.
+        if acc.value.scale >= 0 {
+            acc.value = finite_fraction(acc.value.numerator.clone(), acc.value.denominator.clone(), policy)?
+        }
     }
     if name == "SUM" { acc.value = narrow_sum(acc.value, policy)? }
     Value.Exact { value: move acc.value }

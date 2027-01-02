@@ -26,6 +26,43 @@ describe('WtEngineService', () => {
     service = new WtEngineService();
   });
 
+  it('returns the batch result and preserves draft mode unless explicitly overridden', () => {
+    service.compile({ amount: { precision: PrecisionMode.Decimal, value: '1.25' } });
+    const draft = { text: '1.2.', message: 'Invalid', canonical: true };
+    expect(
+      service.batch(() => {
+        service.setDraft('amount', draft);
+        return 42;
+      }),
+    ).toBe(42);
+    const amount = service.selectFieldSlice('amount');
+    expect(amount().draft?.canonical).toBe(true);
+    service.setDraft('amount', draft, false);
+    expect(amount().draft?.canonical).toBeFalsy();
+  });
+
+  it('restores canonical mode on nested rollback and follows a replacement draft', () => {
+    service.compile({ amount: { precision: PrecisionMode.Decimal, value: '1.25' } });
+    service.batch(() => {
+      service.setDraft('amount', { text: '1.2.', message: 'Invalid' }, true);
+      expect(() =>
+        service.batch(() => {
+          service.setDraft('amount', undefined);
+          throw new Error('rollback');
+        }),
+      ).toThrow('rollback');
+    });
+    const editor = createWtNumericEditor(service, 'amount', {
+      normalize: (text) => text.replace(/\./g, '').replace(',', '.'),
+    });
+    editor.input('1.25');
+    expect(service.getValue('amount')).toBe('1.25');
+    editor.input('1.2.');
+    service.setDraft('amount', { text: '1.234,', message: 'Invalid' }, false);
+    editor.input('1.234');
+    expect(service.getValue('amount')).toBe('1234');
+  });
+
   afterEach(() => {
     service.ngOnDestroy();
   });

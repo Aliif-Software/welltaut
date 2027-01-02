@@ -36,7 +36,7 @@ import {
 
 import { formatDisplayValue } from '../format-display-value';
 import { tryInjectOptional } from '../try-inject';
-import { canonicalDrafts, OBSERVE_EDIT_RESET } from './edit-reset';
+import { OBSERVE_EDIT_RESET } from './edit-reset';
 import { EngineOwner } from './engine-owner';
 import { EngineSignals, EMPTY_STATE, type WtCollectionOrder, type WtCollectionRow } from './engine-signals';
 
@@ -352,23 +352,14 @@ export class WtEngineService implements OnDestroy {
     });
   }
 
-  public batch<Result>(fn: BatchCallback<Result>): void {
-    const outer = this.pendingCanonical === null;
-    if (outer) this.pendingCanonical = new Map();
-    try {
-      this.requireEngine().batch<Result>(fn);
-      if (outer && this.pendingCanonical) {
-        for (const [path, canonical] of this.pendingCanonical) {
-          const stored = this.validation?.getFieldSlice(path).draft;
-          if (stored) {
-            if (canonical) canonicalDrafts.add(stored);
-            else canonicalDrafts.delete(stored);
-          }
-        }
-      }
-    } finally {
-      if (outer) this.pendingCanonical = null;
-    }
+  public batch<Result>(fn: BatchCallback<Result>): Result {
+    let result!: Result;
+    this.requireEngine().batch<Result>((dispatch) => {
+      const value = fn(dispatch);
+      result = value;
+      return value;
+    });
+    return result;
   }
 
   public withPreview<Result>(commands: ActionCommand[], project: PreviewCallback<Result>): Result {
@@ -449,24 +440,8 @@ export class WtEngineService implements OnDestroy {
     return this.validation?.getValidationStatus(paths) ?? null;
   }
 
-  private pendingCanonical: Map<string, boolean> | null = null;
-
-  public setDraft(path: string, draft: FieldDraft | undefined, canonical = false): void {
-    this.validation?.setDraft(path, draft);
-    if (this.engine?.isInTransaction()) {
-      if (this.pendingCanonical) {
-        if (draft) this.pendingCanonical.set(path, canonical);
-        else this.pendingCanonical.delete(path);
-      }
-      return;
-    }
-    if (draft) {
-      const stored = this.validation?.getFieldSlice(path).draft;
-      if (stored) {
-        if (canonical) canonicalDrafts.add(stored);
-        else canonicalDrafts.delete(stored);
-      }
-    }
+  public setDraft(path: string, draft: FieldDraft | undefined, canonical?: boolean): void {
+    this.validation?.setDraft(path, draft && canonical !== undefined ? { ...draft, canonical } : draft);
   }
 
   /** Track draft edits directly in the caller's reactive context. */

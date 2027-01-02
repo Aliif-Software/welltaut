@@ -1,5 +1,5 @@
 import { version as coreVersion } from '@welltaut/core/package.json';
-import { lazy, Suspense, useCallback, useMemo, useState } from 'react';
+import { Component, type ReactNode, lazy, Suspense, useCallback, useMemo, useState } from 'react';
 import { Link, Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom';
 
 import {
@@ -53,6 +53,22 @@ function ExternalArrowIcon({ size = 11, className }: { size?: number; className?
 
 function scrollToTop() {
   window.scrollTo({ top: 0 });
+}
+
+class DocsBoundary extends Component<{ children: ReactNode }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    return this.state.failed ? (
+      <p role="alert">
+        This chapter could not be loaded. <Link to="/docs">Browse documentation</Link>
+      </p>
+    ) : (
+      this.props.children
+    );
+  }
 }
 
 export function App() {
@@ -299,8 +315,22 @@ export function App() {
             <Route path="/" element={<LandingPage />} />
             <Route path="/demo" element={<InvoiceWorkspace playgroundUrl="/playground" />} />
             <Route path="/playground" element={<PlaygroundWorkspace />} />
-            <Route path="/docs" element={<DocsPage onDrawerChange={setDocsDrawerOpen} />} />
-            <Route path="/docs/*" element={<DocsPage onDrawerChange={setDocsDrawerOpen} />} />
+            <Route
+              path="/docs"
+              element={
+                <DocsBoundary key={location.pathname}>
+                  <DocsPage onDrawerChange={setDocsDrawerOpen} />
+                </DocsBoundary>
+              }
+            />
+            <Route
+              path="/docs/*"
+              element={
+                <DocsBoundary key={location.pathname}>
+                  <DocsPage onDrawerChange={setDocsDrawerOpen} />
+                </DocsBoundary>
+              }
+            />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </Suspense>

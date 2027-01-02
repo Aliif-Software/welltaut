@@ -41,7 +41,6 @@ import { hasDecimalSyntax } from '@welltaut/internal-focus';
 import { WtDraftErrorKind, WtFieldType } from '../constants';
 import { NgWtField, NgWtSchema, SchemaTransform, SchemaTransformOptions } from '../schema-transform';
 import { tryInjectOptional } from '../try-inject';
-import { canonicalDrafts } from './edit-reset';
 import { READ_FIELD_DRAFT, WtEngineService } from './wt-engine.service';
 import { WtFocusController, type FocusRequestResult } from './wt-focus-controller';
 import { createFallbackInjector } from './wt-form-injector';
@@ -447,7 +446,7 @@ export class WtFormService implements OnDestroy {
     const draft = this.engineService[READ_FIELD_DRAFT](path);
     if (draft === undefined) return [];
     const field = this.resolveField(path);
-    const rawText = !canonicalDrafts.has(draft) && field && this.textResolver?.numericInput?.(draft.text, path, field);
+    const rawText = !draft.canonical && field && this.textResolver?.numericInput?.(draft.text, path, field);
     const text = typeof rawText === 'string' ? rawText : draft.text;
     if (draft.text.trim() !== '' && text.trim() === '') return [issue.message];
     const engine = this.engineService.getEngine();

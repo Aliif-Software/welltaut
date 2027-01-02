@@ -26,15 +26,39 @@ priv fn candidate_error(path: str, message: str) -> ValidationResult {
     ValidationResult { path: path.clone(), errors: [move problem] }
 }
 
-priv fn computed_candidate(value: Value, policy: DecimalPolicy) -> Value {
+// A computed decimal expression can return text or a heterogeneous column.
+// Infer decimal strings only where the previous result has no concrete type.
+priv fn field_candidate(s: Session, path: str, value: Value) -> Value {
+    if s.cells.get_view(path) is .Some(Cell.Ready { value: previous }) {
+        return computed_candidate(value, previous, s.layout.decimal)
+    }
+    computed_candidate(value, Value.Null, s.layout.decimal)
+}
+
+priv fn computed_candidate(value: Value, previous: Value, policy: DecimalPolicy) -> Value {
     if value is Value.Text { value: text } {
+        if !(previous is Value.Null) && !(previous is Value.Exact { .. }) { return value.clone() }
         return try { Value.Exact { value: decimal_result(text, policy)? } } catch {
             EvalIssue { .. } => value.clone(),
         }
     }
     if value is Value.Array { items } {
         let result = Vec.new<Value>()
-        for item in items { result.push(computed_candidate(item, policy)) }
+        let size = try { array_length(previous)? } catch { EvalIssue { .. } => 0 }
+        // An extension of a text column has no prior cell at that index.
+        // Preserve text only when all existing entries establish that type.
+        let text_column = size > 0 && items.len() > size && for j in 0..size {
+            let item = try { array_item(previous, j)? } catch { EvalIssue { .. } => Value.Null }
+            if !(item is Value.Text { .. }) { break false }
+        } else { true }
+        for i in 0..items.len() {
+            if i >= size && text_column && items[i] is Value.Text { .. } {
+                result.push(items[i].clone())
+                continue
+            }
+            let prior = if i < size { try { array_item(previous, i)? } catch { EvalIssue { .. } => Value.Null } } else { Value.Null }
+            result.push(computed_candidate(items[i], prior, policy))
+        }
         return Value.Array { items: move result }
     }
     value.clone()
@@ -57,7 +81,7 @@ priv fn validate_candidate(s: Session, path: str, move value: Value, context: Va
     if s.exact.contains(path) {
         // Computed expressions may yield text, a number, null or a column.
         // Keep non-numeric text as text even in a decimal expression.
-        return evaluate_checks(s, path, .Some(computed_candidate(value, s.layout.decimal)), context)
+        return evaluate_checks(s, path, .Some(field_candidate(s, path, value)), context)
     }
     evaluate_checks(s, path, .Some(move value), context)
 }

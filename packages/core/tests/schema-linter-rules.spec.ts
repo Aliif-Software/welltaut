@@ -8,6 +8,23 @@ import { FunctionRegistry } from '../src/core/registry';
 import { lintSchema } from '../src/validation/schema-linter';
 
 describe('lintSchema', () => {
+  it.each([
+    'POWER(2, -9223372036854775808)',
+    'POWER(1 / 3, 2)',
+    'POWER(SQRT(2), 0)',
+    'POWER(AVG(xs), 2)',
+    'POWER(x, 37)',
+    'POWER(DECIMAL(" 2 "), -1)',
+  ])('checks rounding inside %s', (rule) => {
+    const result = lintSchema({
+      x: { value: '0.1', precision: PrecisionMode.Decimal },
+      xs: { value: [1, 2] },
+      p: { precision: PrecisionMode.Decimal, rule },
+    });
+    expect(
+      result.issues.some((issue) => issue.path === 'p' && issue.code === SchemaLintCode.UnroundedDecimalDivision),
+    ).toBe(true);
+  });
   describe('static purity checks', () => {
     it('flags TODAY() across rules, visibility, validations, untaken lazy branches, and nested collection items', () => {
       const result = lintSchema({

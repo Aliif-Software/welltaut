@@ -1,5 +1,5 @@
 import { AstNodeType, ErrorCode } from '../constants';
-import { isBuiltinEvaluator } from '../core/builtins';
+import { isBuiltinEvaluator, isValidIsoDate } from '../core/builtins';
 import {
   ArityKind,
   FunctionMode,
@@ -67,6 +67,12 @@ type ArrayCheckResult =
 class CyclicArrayError extends Error {}
 
 const NON_FINITE_NUMBER_MESSAGE = 'Expression produced a non-finite number';
+function unsafeOperands(node: BinaryExpressionNode, left: RuntimeValue, right: RuntimeValue) {
+  const safe = (value: RuntimeValue) =>
+    typeof value !== 'number' || !Number.isInteger(value) || Number.isSafeInteger(value);
+  return collectBadOperands(node.left, node.right, safe(left), safe(right));
+}
+
 const UNSUPPORTED_RETURN_MESSAGE = 'Custom function returned an unsupported value';
 const CYCLIC_ARRAY_MESSAGE = 'Cyclic array is not supported';
 
@@ -323,24 +329,8 @@ export class Evaluator implements IEvaluator {
                     isExactNumericOrFiniteNumber(right),
                   )
                 : undefined;
-          if (error.code === ErrorCode.EvalNumericOverflow) {
-            if (
-              typeof left === 'number' &&
-              Number.isFinite(left) &&
-              Number.isInteger(left) &&
-              !Number.isSafeInteger(left)
-            ) {
-              return failDecimal(error, [node.left]);
-            }
-            if (
-              typeof right === 'number' &&
-              Number.isFinite(right) &&
-              Number.isInteger(right) &&
-              !Number.isSafeInteger(right)
-            ) {
-              return failDecimal(error, [node.right]);
-            }
-          }
+          if (error.code === ErrorCode.EvalNumericOverflow)
+            return failDecimal(error, unsafeOperands(node, left, right));
           return failDecimal(error, bad);
         }
       }
@@ -382,6 +372,8 @@ export class Evaluator implements IEvaluator {
           return equality?.ok ? { ok: true, value: !equality.value } : evaluateInequality(left, right);
         } catch (error) {
           if (!(error instanceof DecimalError)) throw error;
+          if (error.code === ErrorCode.EvalNumericOverflow)
+            return failDecimal(error, unsafeOperands(node, left, right));
           const evalError: EvalError = { code: error.code, message: error.message };
           if (error.code === ErrorCode.EvalTypeMismatch) {
             const bad = collectBadOperands(
@@ -515,12 +507,30 @@ export class Evaluator implements IEvaluator {
       const match = builtin
         ? node.callee === FunctionName.Match
         : isBuiltinEvaluator(FunctionName.Match, func.evaluate);
-      const args = this.#decimal
-        ? argsResult.value.map((value, index) =>
-            this.#encodeFunctionArgument(node.callee, value, index, builtin || match),
-          )
-        : (argsResult.value as EngineValue[]);
+      const args = argsResult.value as EngineValue[];
+      const dateAdd = builtin && node.callee === FunctionName.DateAdd;
+      if (
+        dateAdd &&
+        typeof args[0] === 'string' &&
+        (typeof args[1] === 'number' || isExactNumeric(args[1])) &&
+        !isValidIsoDate(args[0])
+      ) {
+        return failEval(ErrorCode.EvalInvalidArgument, 'DATE_ADD received an invalid date', [node.args[0]!]);
+      }
+      if (this.#decimal) {
+        for (const [index, value] of argsResult.value.entries()) {
+          try {
+            args[index] = this.#encodeFunctionArgument(node.callee, value, index, builtin || match);
+          } catch (error) {
+            if (!(error instanceof DecimalError)) throw error;
+            return failDecimal(error, [node.args[index]!]);
+          }
+        }
+      }
       result = match ? matchPattern(args[0], args[1], patternCaches.get(this)) : func.evaluate(args, this.#runtime);
+      if (dateAdd && !result.ok && result.error.code === ErrorCode.EvalInvalidArgument) {
+        recordFailureOperands(result.error, [node.args[1]!]);
+      }
     }
 
     // Initial compilation writes results directly. Validate and detach callback return values here.

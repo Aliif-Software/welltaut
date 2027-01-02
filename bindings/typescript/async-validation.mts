@@ -32,6 +32,61 @@ type Pending = {
   reject: (reason: unknown) => void;
 };
 
+// EventTarget reports listener exceptions outside abort()'s call stack.
+// Guard callbacks on this request's real signal so fetch still accepts it.
+function validationController(report: (error: unknown) => void) {
+  const controller = new AbortController();
+  const signal = controller.signal;
+  const wrappers = new WeakMap<EventListenerOrEventListenerObject, EventListener>();
+  const add = signal.addEventListener.bind(signal);
+  const remove = signal.removeEventListener.bind(signal);
+  function guard(listener: EventListenerOrEventListenerObject) {
+    let wrapper = wrappers.get(listener);
+    if (!wrapper) {
+      wrapper = (event) => {
+        try {
+          const outcome: unknown =
+            typeof listener === 'function' ? listener.call(signal, event) : listener.handleEvent(event);
+          if (outcome) void Promise.resolve(outcome).catch(report);
+        } catch (error) {
+          report(error);
+        }
+      };
+      wrappers.set(listener, wrapper);
+    }
+    return wrapper;
+  }
+  signal.addEventListener = (
+    type: string,
+    listener: EventListenerOrEventListenerObject,
+    options?: boolean | AddEventListenerOptions,
+  ) =>
+    add(
+      type,
+      type === 'abort' && listener && (typeof listener === 'function' || typeof listener === 'object')
+        ? guard(listener)
+        : listener,
+      options,
+    );
+  signal.removeEventListener = (
+    type: string,
+    listener: EventListenerOrEventListenerObject,
+    options?: boolean | EventListenerOptions,
+  ) => remove(type, type === 'abort' && listener ? (wrappers.get(listener) ?? listener) : listener, options);
+  let property: AbortSignal['onabort'] = null;
+  const dispatch = (event: Event) => property?.call(signal, event);
+  Object.defineProperty(signal, 'onabort', {
+    configurable: true,
+    get: () => property,
+    set: (next: AbortSignal['onabort']) => {
+      if (!property && next) add('abort', guard(dispatch));
+      if (property && !next) remove('abort', guard(dispatch));
+      property = next;
+    },
+  });
+  return controller;
+}
+
 function neutral(path: string): ValidationResult {
   return immutable({ path, valid: true, errors: [], warnings: [] });
 }
@@ -177,13 +232,32 @@ export class AsyncValidationService {
       resolve = done;
       reject = fail;
     });
-    const job: Pending = { ticket, input, controller: new AbortController(), promise, resolve, reject };
+    const job: Pending = {
+      ticket,
+      input,
+      controller: validationController((error) => this.#reportAbortError(error)),
+      promise,
+      resolve,
+      reject,
+    };
     this.pendingValidations.set(path, job);
     job.debounce = setTimeout(() => void this.#run(path, input, job), this.#debounce);
     // Aborting the preceding request can itself trigger a newer request.
     this.#abandon(path, previous);
     if (this.pendingValidations.get(path) === job) this.#notify(path, cleared);
     return promise;
+  }
+
+  #reportAbortError(error: unknown): void {
+    const message = 'Async validation abort listener failed';
+    if (this.#owner) this.#owner.engine.logError(message, error);
+    else {
+      try {
+        console.error(message, error);
+      } catch {
+        /* Cleanup must survive a throwing logger. */
+      }
+    }
   }
 
   async #run(path: string, value: Input, job: Pending): Promise<void> {
@@ -193,7 +267,7 @@ export class AsyncValidationService {
         try {
           job.controller.abort();
         } catch (error) {
-          this.#owner?.engine.logError('Async validation abort listener failed', error);
+          this.#reportAbortError(error);
         }
         this.#finish(path, job, ['Async validation timed out']);
       }, this.#timeout);
@@ -250,7 +324,7 @@ export class AsyncValidationService {
     try {
       job.controller.abort();
     } catch (error) {
-      this.#owner?.engine.logError('Async validation abort listener failed', error);
+      this.#reportAbortError(error);
     }
   }
 

@@ -93,7 +93,14 @@ function restore(rows: unknown[]): Input[] {
       if (atom === null || typeof atom !== 'object') items.push(atom);
       else {
         const id = atom.$ref;
-        if (!Number.isSafeInteger(id) || id < 0 || id >= arrays.length) throw new TypeError('Invalid array reference');
+        if (
+          !Object.hasOwn(atom, '$ref') ||
+          Object.keys(atom).length !== 1 ||
+          !Number.isSafeInteger(id) ||
+          id < 0 ||
+          id >= arrays.length
+        )
+          throw new TypeError('Invalid array reference');
         items.push(arrays[id]!);
       }
     }
@@ -112,7 +119,13 @@ export function decodeJson(text: string): unknown {
       typeof value === 'object' &&
       Object.hasOwn(value, '$wtArray') &&
       Array.isArray(value.$wtArray) &&
-      Object.keys(value).length === 1
+      Object.keys(value).length === 1 &&
+      // The encoder packs only shared or deep arrays. At least one row
+      // must reference a child. Plain field values contain no objects.
+      value.$wtArray.some(
+        (row: unknown) =>
+          Array.isArray(row) && row.some((atom) => atom && typeof atom === 'object' && Object.hasOwn(atom, '$ref')),
+      )
     ) {
       return restore(value.$wtArray);
     }

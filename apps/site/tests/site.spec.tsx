@@ -4,8 +4,13 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { GITHUB_URL } from '../../shared/site-meta';
 import { App } from '../src/App';
+import { findSearchResults } from '../src/docs/docs-store';
 
 afterEach(cleanup);
+
+it.each(['constructor', '__proto__'])('handles %s as a literal search term', (query) => {
+  expect(findSearchResults([], query)).toEqual([]);
+});
 
 describe('Site shell', () => {
   it('renders the landing page at / and links to demo, playground, docs, and GitHub', async () => {

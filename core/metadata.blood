@@ -143,7 +143,8 @@ priv fn displaced_cell(move before: Draft, path: str, source: Session) -> Option
                 if issue.code != "COMPILE_CYCLE_DETECTED" { fail issue.clone() }
                 let skipped = Vec.new<PriorRule>()
                 while edits.try_pop() is .Some(edit) {
-                    if !before.layout.fields.contains(edit.path) { continue }
+                    // Preserve the rule being displaced while undoing peer edits.
+                    if edit.path == path || !before.layout.fields.contains(edit.path) { continue }
                     if !issue.cycle.is_empty() && !issue.cycle.contains(edit.path) {
                         skipped.push(edit.clone())
                         continue

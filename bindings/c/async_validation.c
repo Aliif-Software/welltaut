@@ -135,7 +135,10 @@ bool wt_engine_unregister_async_validator(wt_engine *engine, const char *path) {
 static bool cancel(wt_engine *engine, wt_remote *field) {
     json_object *command = async_command("cancel", field->path, field->request);
     json_object *reply = wt_send(engine, wt_pair("asyncValidation", command));
-    if (!reply) return false;
+    if (!reply) {
+        if (!engine->handle) forget(engine, field);
+        return false;
+    }
     json_object_put(reply);
     forget(engine, field);
     return true;
@@ -159,7 +162,12 @@ static bool schedule(wt_engine *engine, wt_remote *field, wt_check *check) {
         if (json_object_object_add(engine->tickets, ticket_key(ticket, key), entry) == 0) {
             field->ticket = ticket;
             field->current = check;
-            if (check->start(check->user, &engine->view, field->path, field->candidate, ticket)) return true;
+            bool started = check->start(check->user, &engine->view, field->path, field->candidate, ticket);
+            if (!engine->handle) {
+                forget(engine, field);
+                return false;
+            }
+            if (started) return true;
         } else {
             json_object_put(entry);
             failure = "WT_ALLOCATION_FAILED";

@@ -142,3 +142,17 @@ it('bounds shared object path expansion while retaining legitimate sibling paths
   expect(paths.length).toBeGreaterThan(0);
   expect(paths.length).toBeLessThanOrEqual(MAX_VIEW_MODEL_NODES);
 });
+
+it('bounds repeated table keys before expansion and before sharing', async () => {
+  const key = 'x'.repeat(600);
+  const rows = Array.from({ length: 256 }, () => [1]);
+  expect(() => expandTables(['$t', [key], rows])).toThrow(/size limit/);
+  await expect(
+    encodeSharePayload({
+      v: SHARE_PAYLOAD_VERSION,
+      mode: ShareMode.Inputs,
+      preset: PresetId.BlankStarter,
+      data: { rows: rows.map(() => ({ [key]: 1 })) },
+    }),
+  ).resolves.toMatchObject({ ok: false, reason: 'oversized' });
+});

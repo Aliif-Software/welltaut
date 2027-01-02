@@ -26,6 +26,58 @@ function getEvalIssue(validation: WtValidation, path: string): Extract<Validatio
 }
 
 describe('evaluation causePaths', () => {
+  it.each([PrecisionMode.Standard, PrecisionMode.Decimal])(
+    'checks DATE_ADD arity and types before date validity in %s mode',
+    (defaultPrecision) => {
+      const engine = new WtEngine({ defaultPrecision });
+      const validation = new WtValidation(engine);
+      engine.compile({
+        huge: { value: '9007199254740992', precision: PrecisionMode.Decimal },
+        missing: { rule: 'DATE_ADD("not-a-date")' },
+        wrongType: { rule: 'DATE_ADD("not-a-date", "bad")' },
+        literalDate: { rule: 'DATE_ADD("not-a-date", huge)' },
+      });
+      expect(getEvalIssue(validation, 'missing').error.code).toBe(ErrorCode.EvalInvalidArguments);
+      expect(getEvalIssue(validation, 'wrongType').error.code).toBe(ErrorCode.EvalTypeMismatch);
+      const invalid = getEvalIssue(validation, 'literalDate');
+      expect(invalid.error.code).toBe(ErrorCode.EvalInvalidArgument);
+      expect(invalid.causePaths).toBeUndefined();
+    },
+  );
+
+  it('attributes failed decimal function arguments to the corresponding input', () => {
+    const engine = new WtEngine({ defaultPrecision: PrecisionMode.Decimal });
+    const validation = new WtValidation(engine);
+    engine.compile({
+      frac: { value: '1.5', precision: PrecisionMode.Decimal },
+      bigDays: { value: '10000000000000000', precision: PrecisionMode.Decimal },
+      badDate: { value: 'not-a-date', precision: PrecisionMode.Standard },
+      far: { value: '100000000', precision: PrecisionMode.Decimal },
+      invalidDate: { rule: 'DATE_ADD(badDate, bigDays)' },
+      outside: { rule: 'DATE_ADD("2024-01-01", far)' },
+      offset: { rule: 'DATE_ADD("2024-01-01", frac)' },
+      unsafe: { rule: 'DATE_ADD("2024-01-01", bigDays)' },
+      concat: { rule: 'CONCAT("x", frac)' },
+    });
+    expect(getEvalIssue(validation, 'invalidDate').causePaths).toEqual(['badDate']);
+    expect(getEvalIssue(validation, 'outside').causePaths).toEqual(['far']);
+    expect(getEvalIssue(validation, 'offset').causePaths).toEqual(['frac']);
+    expect(getEvalIssue(validation, 'unsafe').causePaths).toEqual(['bigDays']);
+    expect(getEvalIssue(validation, 'concat').causePaths).toEqual(['frac']);
+  });
+  it('attributes unsafe promotion in both operand positions to the standard input', () => {
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
+    engine.compile({
+      big: { value: 1e20, precision: PrecisionMode.Standard },
+      dec: { value: '1', precision: PrecisionMode.Decimal },
+      eq: { rule: 'big == dec' },
+      ne: { rule: 'dec != big' },
+      cmp: { rule: 'big < dec' },
+      add: { rule: 'dec + big' },
+    });
+    for (const path of ['eq', 'ne', 'cmp', 'add']) expect(getEvalIssue(validation, path).causePaths).toEqual(['big']);
+  });
   it('attributes direct binary and unary null failures only to offending editable inputs', () => {
     const engine = new WtEngine();
     const validation = new WtValidation(engine);

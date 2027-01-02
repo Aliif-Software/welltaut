@@ -28,7 +28,7 @@ export class ValidationDelivery {
     });
   }
 
-  publish(status: boolean, results: boolean, paths?: Iterable<string>, draft?: FieldDraftChange) {
+  publish(status: boolean, results: boolean, paths?: Iterable<string>, draft?: FieldDraftChange, defer = false) {
     if (!status && !results && !draft) return;
     const pending = this.#pending;
     if (pending) {
@@ -51,18 +51,18 @@ export class ValidationDelivery {
       paths: paths ? new Set(paths) : undefined,
       draft,
       notify: () => {
-        this.#send(notice);
         if (this.#pending === notice) this.#pending = undefined;
+        this.#send(notice);
       },
     };
     this.#pending = notice;
     const publisher = this.#engine[internalHost].adapters;
     if (publisher) publisher.validation(this.#owner, notice);
-    else notice.notify();
+    else if (!defer) notice.notify();
   }
 
   finishReset() {
-    if (this.#pending && !this.#engine[internalHost].adapters) this.#pending = undefined;
+    if (!this.#engine[internalHost].adapters) this.#pending?.notify();
   }
 
   resetting(path: string) {

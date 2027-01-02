@@ -20,6 +20,8 @@ export interface AsyncValidationSource {
   reconcile?(): boolean | void;
 }
 export interface FieldDraft {
+  /** Numeric text already uses the engine's decimal separator. */
+  readonly canonical?: boolean;
   readonly text: string;
   readonly message: string;
   readonly code?: string;
@@ -93,7 +95,7 @@ export class WtValidation {
     };
   }
 
-  #committed({ fields, imported, effective, schemaChanged, actions }: Commit) {
+  #committed({ fields, imported, effective, schemaChanged, actions, pendingEffects }: Commit) {
     const invalidated = this.#source?.reconcile?.();
     const all = imported || !fields;
     const reset = new Set<string>();
@@ -143,7 +145,7 @@ export class WtValidation {
       !!fields.removedFields?.length ||
       !!fields.membershipChangedPaths?.length ||
       !!invalidated;
-    this.#delivery.publish(status, !!fields && status, affected, draft);
+    this.#delivery.publish(status, !!fields && status, affected, draft, pendingEffects);
   }
 
   get session() {
@@ -226,12 +228,13 @@ export class WtValidation {
     if (this.#delivery.resetting(path)) return;
     const previous = this.#drafts.get(path);
     const status = previous?.message !== draft?.message || previous?.code !== draft?.code;
-    if (!status && previous?.text === draft?.text) return;
+    if (!status && previous?.text === draft?.text && previous?.canonical === draft?.canonical) return;
     if (draft)
       this.#drafts.set(
         path,
         Object.freeze({
           text: draft.text,
+          ...(draft.canonical ? { canonical: true } : {}),
           message: draft.message,
           ...(draft.code === undefined ? {} : { code: draft.code }),
         }),
@@ -432,6 +435,7 @@ export class WtValidation {
   validateFieldValue(path: string, value: Input) {
     this.#assertReadable();
     if (this.#disposed || !this.engine.isCompiled()) return immutable({ path, valid: true, errors: [], warnings: [] });
+    if (!this.engine.isFieldVisible(path)) return immutable({ path, valid: true, errors: [], warnings: [] });
     if (typeof value === 'number' && !Number.isFinite(value)) {
       return immutable({
         path,

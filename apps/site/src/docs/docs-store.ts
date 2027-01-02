@@ -142,7 +142,7 @@ export function findSearchResults(
 ): readonly IndexedDocsSearchRecord[] {
   const trimmed = rawInput.trim();
   const literal = trimmed.toLowerCase();
-  const alias = SEARCH_ALIASES[literal];
+  const alias = Object.hasOwn(SEARCH_ALIASES, literal) ? SEARCH_ALIASES[literal] : undefined;
   const phrase = normalize(alias ?? literal);
   if (!phrase) return trimmed ? [] : index.filter((item) => !item.anchor).slice(0, 6);
   const terms = [...new Set(phrase.split(' '))];

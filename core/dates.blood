@@ -78,12 +78,14 @@ priv fn date_operation(name: str, args: [Value]) -> Value fails { EvalIssue } {
         let Value.Text { value: other } = args[1] else { fail mismatch() }
         return numeric(day_number(date)?.to_f64() - day_number(other)?.to_f64())?
     }
+    if !numeric_operand(args[1]) { fail mismatch() }
+    let start = day_number(date)?
     let offset = match args[1] {
         Value.Number { value } => value,
         Value.Exact { value } => try { as_integer(value)?.to_f64() } catch { EvalIssue { .. } => fail invalid_argument() },
         _ => fail mismatch(),
     }
-    let target = day_number(date)?.to_f64() + offset
+    let target = start.to_f64() + offset
     if offset != offset.floor() || target < 0.0 || target >= year_start(10000).to_f64() {
         fail invalid_argument()
     }

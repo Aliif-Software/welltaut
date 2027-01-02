@@ -22,14 +22,14 @@ function encode(request: Calculation | Command | FunctionCommand, limit = maxReq
 }
 
 function openModule(module: WebAssembly.Module, retire?: () => void) {
-  const listeners = new Set<() => void>();
+  const listeners = new Map<bigint, Pick<WeakRef<Session>, 'deref'>>();
   const { wasm, retired } = instantiate<EngineExports>(module, () => {
     retire?.();
-    const pending = Array.from(listeners);
+    const pending = Array.from(listeners.values());
     listeners.clear();
     for (const listener of pending) {
       try {
-        listener();
+        listener.deref()?.dispose();
       } catch (error) {
         console.error('Session retire listener failed', error);
       }
@@ -63,14 +63,7 @@ function openModule(module: WebAssembly.Module, retire?: () => void) {
     return new Uint8Array(wasm.memory.buffer, ptr, size);
   }
 
-  function onRetire(listener: () => void) {
-    listeners.add(listener);
-    return () => {
-      listeners.delete(listener);
-    };
-  }
-
-  return { wasm, retired, scratch, bytes, onRetire };
+  return { wasm, retired, scratch, bytes, listeners };
 }
 
 type ModuleState = ReturnType<typeof openModule>;
@@ -95,12 +88,13 @@ function calculator({ wasm, scratch, bytes }: ModuleState) {
   };
 }
 
-function sessions({ wasm, retired, scratch, bytes, onRetire }: ModuleState, release?: (bytes: number) => void) {
+function sessions({ wasm, retired, scratch, bytes, listeners }: ModuleState, release?: (bytes: number) => void) {
   // Abandoned sessions should not pin their arena in a long-lived module.
   // Hold only the numeric token. An explicit dispose always releases it now.
   const cleanup =
     typeof FinalizationRegistry === 'function'
       ? new FinalizationRegistry<bigint>((handle) => {
+          listeners.delete(handle);
           if (retired()) return;
           wasm.wt_session_dispose_v1(handle);
           release?.(wasm.memory.buffer.byteLength);
@@ -121,7 +115,6 @@ function sessions({ wasm, retired, scratch, bytes, onRetire }: ModuleState, rele
     }
     const decodePending = (n: number) => decodeJson(take(n)) as SessionResult;
     let setRevision: ((next: number) => void) | undefined;
-    let detachRetire: (() => void) | undefined;
     const session: Session = transportSession(
       (input) => {
         const n = scratch(input.length, (ptr) => {
@@ -131,8 +124,7 @@ function sessions({ wasm, retired, scratch, bytes, onRetire }: ModuleState, rele
         return take(n);
       },
       () => {
-        detachRetire?.();
-        detachRetire = undefined;
+        listeners.delete(handle);
         cleanup?.unregister(session);
         if (retired()) return;
         if (wasm.wt_session_dispose_v1(handle) !== 1) throw new Error('Invalid session handle');
@@ -144,7 +136,7 @@ function sessions({ wasm, retired, scratch, bytes, onRetire }: ModuleState, rele
       },
       retired,
     );
-    detachRetire = onRetire?.(() => session.dispose());
+    listeners.set(handle, typeof WeakRef === 'function' ? new WeakRef(session) : { deref: () => session });
     session.reserveSchema = reserveSchema;
     if (compact)
       registerCompact(

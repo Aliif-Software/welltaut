@@ -36,6 +36,19 @@ describe('exact decimal engine', () => {
     expect(() => canonicalDecimal('1', new Map() as never)).toThrow(TypeError);
   });
 
+  it('checks terminating AVG output against the digit budget after explicit rounding', () => {
+    const engine = new WtEngine({
+      decimal: { maxInputDigits: 4, maxIntermediateDigits: 4, maxScale: 2, divisionScale: 2 },
+    });
+    engine.compile({
+      tooLarge: { precision, rule: 'AVG(1000, 1, 0, 0)' },
+      rounded: { precision, rule: 'ROUND(AVG(1000, 1, 0, 0), 1)' },
+    });
+    const board = engine.getBlackboard();
+    expect(board.get('tooLarge')).toMatchObject({ error: { code: ErrorCode.EvalNumericOverflow } });
+    expect(board.get('rounded')).toMatchObject({ value: '250.3' });
+  });
+
   it('retains bounded AVG headroom until rounding with zero fractional scale', () => {
     const engine = new WtEngine({
       decimal: { maxInputDigits: 4, maxIntermediateDigits: 4, maxScale: 0 },
@@ -75,6 +88,21 @@ describe('exact decimal engine', () => {
     expect(board.get('rounded')).toMatchObject({ value: '999.9' });
     expect(board.get('squareRoot')).toMatchObject({ value: '31.6' });
     expect(board.get('rootRounded')).toMatchObject({ value: '31.6' });
+  });
+
+  it('preserves numeric-looking text in computed scalar and array validation candidates', () => {
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
+    engine.compile({
+      xs: { value: ['123'] },
+      label: { precision, rule: 'IF(true,"123","0")', validations: [{ rule: 'value == "123"', message: 'label' }] },
+      longer: { precision, rule: 'IF(true,xs,xs)', validations: [{ rule: 'value[1] == "456"', message: 'longer' }] },
+      labels: { precision, rule: 'IF(true,xs,xs)', validations: [{ rule: 'value[0] == "123"', message: 'labels' }] },
+    });
+    expect(validation.validateFieldValue('label', '123').valid).toBe(true);
+    expect(validation.validateFieldValue('longer', ['123', '456']).valid).toBe(true);
+    expect(validation.validateFieldValue('labels', ['123']).valid).toBe(true);
+    expect(validation.validateFieldValue('labels', ['124']).valid).toBe(false);
   });
 
   it('keeps computed text overrides as text when the stored result is null', () => {

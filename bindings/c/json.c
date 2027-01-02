@@ -194,7 +194,8 @@ json_object *wt_json_new_object(const wt_json_entry *entries, size_t count) {
     if (!object) return NULL;
     for (size_t i = 0; i < count; ++i) {
         json_object *value = json_object_get(entries[i].value);
-        if (!entries[i].key || json_object_object_add(object, entries[i].key, value) != 0) {
+        if (!entries[i].key || !valid_utf8((const unsigned char *)entries[i].key, strlen(entries[i].key)) ||
+            json_object_object_add(object, entries[i].key, value) != 0) {
             json_object_put(value);
             json_object_put(object);
             return NULL;

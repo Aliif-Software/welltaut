@@ -12,6 +12,7 @@ import {
 import { getPresetById, PLAYGROUND_PRESETS, type PlaygroundSchema } from './presets';
 import {
   assertBoundedTree,
+  assertExpandedSize,
   assertFileTree,
   exceedsFileLimit,
   canonicalJson,
@@ -208,7 +209,7 @@ function compactSharePayload(payload: SharePayload): SharePayload {
   // Bound the original trees before comparing presets or serializing an uncompressed state.
   if (payload.schema) assertBoundedTree(payload.schema);
   if (payload.mode === ShareMode.State) assertBoundedTree(payload.state);
-  else assertBoundedTree(payload.data, Infinity); // Column names are charged once by compactTables.
+  else assertExpandedSize(payload.data);
   let next: SharePayload = payload;
   if (payload.preset && payload.schema) {
     const matched = PLAYGROUND_PRESETS.find((preset) => preset.id === payload.preset);

@@ -223,24 +223,23 @@ function hasImplicitDecimalDivision(
         if (exponent?.type === AstNodeType.UnaryExpression && exponent.operator === '-') exponent = exponent.argument;
         if (exponent?.type !== AstNodeType.Literal || typeof exponent.value !== 'number') return true;
         const n = negative ? -exponent.value : exponent.value;
-        if (n === 0) return false;
-        if (!Number.isInteger(n)) return true;
+        if (!Number.isSafeInteger(n)) return true;
         let base = node.args[0];
         while (base?.type === AstNodeType.UnaryExpression && base.operator === '-') base = base.argument;
-        const wrapped =
-          base?.type === AstNodeType.CallExpression &&
-          base.callee === FunctionName.Decimal &&
-          base.args.length === 1 &&
-          isBuiltinEvaluator(base.callee, registry.get(base.callee)?.evaluate);
+        let wrapped = false;
         if (
           base?.type === AstNodeType.CallExpression &&
           base.callee === FunctionName.Decimal &&
           base.args.length === 1 &&
           isBuiltinEvaluator(base.callee, registry.get(base.callee)?.evaluate)
         ) {
+          wrapped = true;
           base = base.args[0];
         }
-        if (base?.type !== AstNodeType.Literal || (!wrapped && typeof base.value !== 'number')) return n < 0;
+        if (base?.type !== AstNodeType.Literal || (!wrapped && typeof base.value !== 'number')) {
+          return n < 0 || n > maxScale || node.args.some((arg) => hasImplicitDecimalDivision(arg, registry, maxScale));
+        }
+        if (n === 0) return false;
         const rawBase = typeof base.value === 'string' ? base.value : (base.raw ?? String(base.value));
         const x = parseNormalizedDecimal(rawBase, undefined, maxScale);
         if (typeof x === 'object') {

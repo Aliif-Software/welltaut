@@ -1,8 +1,47 @@
 import assert from 'node:assert/strict';
 
+import { Engine } from '../bindings/typescript/engine.mts';
+import { WtValidation } from '../bindings/typescript/validation.mts';
 import { runNativeCommands } from './native-host.mjs';
 
 export async function checkStages({ runtime, nativeFile, example, directory }) {
+  const raw = new Engine(runtime);
+  const validation = new WtValidation(raw);
+  try {
+    raw.compile({ $wtArray: { value: [[1, 2]] } });
+    assert.deepEqual(raw.exportState().values, { $wtArray: [[1, 2]] });
+    const cyclic = {};
+    cyclic.items = { collection: { itemSchema: cyclic } };
+    assert.throws(
+      () => raw.dispatch({ type: 'PATCH_METADATA', path: '$wtArray', payload: { collection: { itemSchema: cyclic } } }),
+      { code: 'COMPILE_INVALID_METADATA' },
+    );
+    raw.compile({
+      a: { value: 'old' },
+      b: { value: 'kept' },
+      hidden: {
+        value: 1,
+        visibility: { rule: 'false', onHide: 'preserve' },
+        validations: [{ rule: 'spy', message: 'invalid' }],
+      },
+    });
+    let called = 0;
+    validation.registerValidator('spy', () => {
+      called++;
+      return false;
+    });
+    assert.equal(validation.validateFieldValue('hidden', 1).valid, true);
+    assert.equal(called, 0);
+    raw.batch((send) => {
+      send({ type: 'SET_VALUE', path: 'a', payload: 'new' });
+      validation.setDraft('a', { text: 'stale', message: 'reset' });
+      validation.setDraft('b', { text: 'keep', message: 'keep' });
+    });
+    assert.equal(validation.getDrafts().has('a'), false);
+    assert.equal(validation.getDrafts().get('b').text, 'keep');
+  } finally {
+    raw.destroy();
+  }
   const session = runtime.createSession();
   const sequence = [];
   const replies = [];
@@ -152,6 +191,41 @@ export async function checkStages({ runtime, nativeFile, example, directory }) {
     });
     assert.equal(run({ explain: 'y' }).explanation.value, 4);
     assert.equal(run({ explain: 'z' }).explanation.value, 7);
+    // Rewinding b exposes a second cycle through c. Both edits must
+    // remain available while materializing the current value of t.
+    run({
+      compile: {
+        schema: { a: { rule: 'b+1' }, b: { rule: 'c+1' }, c: { value: 10 }, x: { value: 100 }, t: { rule: 'x+1' } },
+      },
+    });
+    run({
+      batch: [
+        { type: 'SET_VALUE', path: 'x', payload: 200 },
+        { type: 'PATCH_METADATA', path: 'b', payload: { rule: 'a+1' } },
+        { type: 'PATCH_METADATA', path: 'c', payload: { rule: 'a+1' } },
+        { type: 'PATCH_METADATA', path: 't', payload: {}, unset: ['rule'] },
+        { type: 'PATCH_METADATA', path: 'c', payload: { value: 10 }, unset: ['rule'] },
+        { type: 'PATCH_METADATA', path: 'b', payload: { rule: 'c+1' } },
+      ],
+    });
+    assert.equal(run({ explain: 't' }).explanation.value, 201);
+    run({ lint: { schema: { p: { precision: 'DECIMAL', rule: 'POWER(2, -9223372036854775808)' } } } });
+    const { lint } = run({
+      lint: {
+        schema: {
+          rows: { collection: { itemSchema: { a: { rule: 'total' } } } },
+          'rows[0].a': { rule: 'rows[0].a', validations: [{ rule: '1 +', message: 'bad' }] },
+          total: { rule: 'rows[3].a' },
+        },
+      },
+    });
+    assert.deepEqual(
+      lint.issues
+        .filter((issue) => issue.code === 'CYCLE_DETECTED')
+        .map((issue) => issue.path)
+        .sort(),
+      ['rows[0].a', 'rows[3].a'],
+    );
     assert.deepEqual(await runNativeCommands(sequence, example, nativeFile, directory, 'stages'), replies);
     console.log(
       sequence.length +
