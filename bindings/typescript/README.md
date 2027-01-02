@@ -114,3 +114,9 @@ For a single edit, `dispatch()` captures the command once. If the edit only cont
 ## Store a document
 
 `engine.exportState()` captures the current values, row identities and document metadata. Compile matching declarations on a new engine before calling `importState(snapshot)`. Register functions and plugins again in the host. Always release the engine with `destroy()`.
+
+## State transitions
+
+Create `const steps = new EngineTransitions(engine, { advance: { updates: { count: 'next' }, condition: 'can' } });`. Use `steps.previewTransition('advance')` to inspect one step, `steps.transition('advance')` to commit it and `steps.repeat('advance', 5)` to run up to five steps. A false guard returns `undefined` for a single step. A failed repeat throws `TransitionRepeatError` with `executedCount` and `cause`. Call `steps.destroy()` when finished.
+
+Each update maps a destination input to a source field. The engine reads all sources before writing, then validates destinations and any extra paths in `validate`. A rejected step leaves earlier commits intact.

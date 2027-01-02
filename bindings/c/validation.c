@@ -25,7 +25,8 @@ bool wt_engine_register_validator(wt_engine *engine, const char *name, wt_valida
 json_object *wt_validation_context(wt_engine *engine, json_object *selection) {
     if (!json_object_object_length(engine->validators)) return json_object_new_object();
     json_object_object_add(selection, "names", wt_names(engine->validators));
-    json_object *reply = wt_send(engine, wt_pair("validationInputs", json_object_get(selection)));
+    json_object *query = wt_pair("validationInputs", json_object_get(selection));
+    json_object *reply = engine->staged ? wt_stage(engine, "read", query) : wt_send(engine, query);
     json_object_object_del(selection, "names");
     if (!reply) return NULL;
     json_object *inputs = wt_get(reply, "inputs");

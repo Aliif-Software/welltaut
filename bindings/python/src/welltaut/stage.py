@@ -85,6 +85,11 @@ class Stage:
     def seal(self) -> Record:
         return self._send("seal")
 
+    def commit(self) -> Record:
+        reply = self._send("commit")
+        self._open = False
+        return reply
+
     def finish(self) -> Record:
         reply = self._send("finish")
         self._open = False

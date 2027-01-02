@@ -21,7 +21,12 @@ def pack(sdk: Path, destination: Path) -> None:
     }
     verify_package(package, metadata["version"], assets)
     manifest = sdk / "SHA256SUMS"
-    paths = sorted(p for p in sdk.rglob("*") if p.is_file() and p != manifest)
+    # IDE design-time builds can populate these folders as soon as the
+    # staged project files appear, even during a clean local build.
+    paths = sorted(
+        path for path in sdk.rglob("*")
+        if path.is_file() and path != manifest and not {"bin", "obj"}.intersection(path.relative_to(sdk).parts)
+    )
     lines = [
         f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.relative_to(sdk).as_posix()}\n"
         for path in paths

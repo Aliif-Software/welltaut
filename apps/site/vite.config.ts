@@ -13,7 +13,7 @@ export default defineConfig({
         replacement: fileURLToPath(new URL('../../packages/core/package.json', import.meta.url)),
       },
       {
-        find: /^@welltaut\/core$/,
+        find: /^(?:welltaut|@welltaut\/core)$/,
         replacement: fileURLToPath(new URL('../../packages/core/src/index.ts', import.meta.url)),
       },
       {

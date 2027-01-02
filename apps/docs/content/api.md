@@ -37,6 +37,17 @@ Use the existence, value and error flags to [distinguish missing fields from nul
 
 Use a synchronous projection for previews. See the [worked example](./transactions.md).
 
+## State transitions
+
+Use a [guarded step](./transactions.md#state-transitions) to feed computed values back into inputs. The TypeScript runner takes a name. Other bindings take the plan directly.
+
+| Host | Preview | Commit | Repeat |
+| --- | --- | --- | --- |
+| TypeScript | `steps.previewTransition(name)` | `steps.transition(name)` | `steps.repeat(name, limit)` |
+| Python | `engine.preview_transition(plan)` | `engine.transition(plan)` | `engine.repeat(plan, limit)` |
+| .NET | `engine.PreviewTransition(plan)` | `engine.Transition(plan)` | `engine.Repeat(plan, limit)` |
+| C | `wt_engine_preview_transition` | `wt_engine_transition` | `wt_engine_repeat` |
+
 ## Validate and extend
 
 | Host       | Candidate check                   | Function registration         | Plugin registration         |

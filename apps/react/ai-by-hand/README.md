@@ -61,7 +61,7 @@ Recurrent memory rounds to 12 places between steps. Each lesson retains the last
 ## Structure
 
 The framework-independent builders create typed matrices, flat schema fields and metadata.
-The TypeScript core exports `EngineTransitions` for synchronous, validated feedback.
+The workbook uses `EngineTransitions` for synchronous, validated feedback. The [Blood SDK](../../../apps/docs/content/api.md#state-transitions) supports the same steps in Python, .NET and C.
 React uses `useWtEngine`, `useEngineVersion`, a per-lesson `EngineHistory` and memoized `useWtField` consumers.
 The standalone entry point imports the shared demo theme and the workbook tokens from `src/styles.css`.
 The CSS modules cover the lesson shell, matrix canvas, textbook view and debugger. The theme test checks token use and inline styles.

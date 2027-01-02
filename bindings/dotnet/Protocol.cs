@@ -16,6 +16,7 @@ internal sealed class Message : Dictionary<string, object?>
 [JsonSourceGenerationOptions(GenerationMode = JsonSourceGenerationMode.Metadata,
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, MaxDepth = 256)]
 [JsonSerializable(typeof(Message))]
+[JsonSerializable(typeof(StateTransition))]
 [JsonSerializable(typeof(Dictionary<string, List<Message>>))]
 [JsonSerializable(typeof(Dictionary<string, Dictionary<string, bool?>>))]
 [JsonSerializable(typeof(EngineCommand[]))]

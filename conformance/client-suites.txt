@@ -21,6 +21,7 @@ engine
 engine-commands
 engine-plugins
 engine-recovery
+engine-transitions
 evaluator
 evaluator-functions
 evaluator-strict

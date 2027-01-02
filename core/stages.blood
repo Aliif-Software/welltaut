@@ -183,6 +183,7 @@ priv fn stage_query(live: LiveSession, kind: str, query: std.json.Value) -> str 
         "validationFunctions" => validation_functions(live, query)?,
         "validationInputs" => validation_inputs(live, query)?,
         "validationPaths" => validation_paths(live, query)?,
+        "transitionCheck" => transition_check(live, query)?,
         "validationView" => {
             let .Some(selection) = query.get_view("query") else { fail bad_request("query") }
             validation_status(live, selection, validation_context(query)?)?

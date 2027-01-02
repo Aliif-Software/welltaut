@@ -38,7 +38,8 @@ public sealed partial class WtEngine
         if (path == null) selection.Add("query", query);
         else selection.Add("path", path);
         if (value.ValueKind != JsonValueKind.Undefined) selection.Add("value", value);
-        var inputs = Request(new("validationInputs", selection), false).GetProperty("inputs");
+        var command = new Message("validationInputs", selection);
+        var inputs = (staged ? Stage("read", command) : Request(command, false)).GetProperty("inputs");
         var outcomes = new Dictionary<string, Dictionary<string, bool?>>(StringComparer.Ordinal);
         foreach (var input in inputs.EnumerateArray())
         {

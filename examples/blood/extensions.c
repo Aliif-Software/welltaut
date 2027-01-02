@@ -155,6 +155,27 @@ int main(int argc, char **argv) {
     json_object_put(remote);
     json_object_put(errors);
 
+    json_object *plan = json_tokener_parse("{\"updates\":{\"count\":\"next\"},\"condition\":\"can\"}");
+    json_object *change;
+    require(engine, wt_engine_preview_transition(engine, plan, &change) && change);
+    json_object_object_add(result, "trial", json_object_get(get(get(change, "values"), "count")));
+    json_object_put(change);
+    require(engine, wt_engine_transition(engine, plan, &change) && change);
+    json_object_object_add(result, "step", json_object_get(get(get(change, "values"), "count")));
+    json_object_put(change);
+    size_t executed;
+    require(engine, wt_engine_repeat(engine, plan, 4, &executed));
+    json_object_object_add(result, "stopped", json_object_new_uint64(executed));
+    json_object_object_del(plan, "condition");
+    require(engine, !wt_engine_repeat(engine, plan, 4, &executed));
+    json_object_object_add(result, "completed", json_object_new_uint64(executed));
+    json_object_put(plan);
+    plan = json_tokener_parse("{\"updates\":{\"qty\":\"line\"}}");
+    require(engine, !wt_engine_transition(engine, plan, &change));
+    json_object_put(plan);
+    json_object_object_add(result, "count", wt_view_value(view, "count"));
+    json_object_object_add(result, "quantity", wt_view_value(view, "qty"));
+
     if (!wt_engine_destroy(engine)) return EXIT_FAILURE;
     json_object_put(state.order);
     json_object_object_add(result, "checks", state.checks);

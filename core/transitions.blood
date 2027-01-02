@@ -1,0 +1,93 @@
+namespace welltaut
+
+// Read every source from the same committed version. The host feeds these
+// commands through its normal transaction path so plugins see each write.
+priv fn transition_guard(s: Session, path: str) -> bool fails { SessionIssue } {
+    if s.visibility_issue(path).is_none() {
+        if s.cells.get_view(path) is .Some(Cell.Ready { value }) {
+            if value is Value.Boolean { value: flag } { return flag }
+            if value is Value.Number { value: n } && (n == 0.0 || n == 1.0) { return n == 1.0 }
+            if value is Value.Exact { .. } || decimal_input_path(s.layout, path) {
+                let raw = try { encode_result(value)? } catch { EvalIssue { .. } => fail command_issue(path, "condition") }
+                if raw.as_str() == .Some("1") { return true }
+                if raw.as_str() == .Some("0") { return false }
+            }
+        }
+    }
+    fail command_issue(path, "condition")
+}
+
+priv fn transition_paths(s: Session, plan: std.json.Value) -> Vec<str> fails { SessionIssue } {
+    let fields = object_fields(plan)?
+    for i in 0..fields.len() {
+        let key = fields.keys_view()[i]
+        if key != "updates" && key != "condition" && key != "validate" { fail bad_request(key) }
+    }
+    let .Some(raw) = fields.get_view("updates") else { fail bad_request("updates") }
+    let updates = object_fields(raw)?
+    if updates.is_empty() { fail bad_request("updates") }
+    let paths = Vec.new<str>()
+    for i in 0..updates.len() {
+        let path = updates.keys_view()[i].clone()
+        let .Some(field) = s.layout.fields.get_view(path) else { fail command_issue(path, "target") }
+        if field.group || field.rule.is_some() || field.template.is_some() { fail command_issue(path, "target") }
+        let .Some(source) = updates.values_view()[i].as_str() else { fail bad_request(path) }
+        if !s.layout.fields.contains(source) { fail command_issue(source, "source") }
+        paths.push(path.clone())
+    }
+    if fields.get_view("validate") is .Some(extra) {
+        for path in json_strings(extra, "validate")? {
+            if !s.layout.fields.contains(path) { fail command_issue(path, "validate") }
+            paths.push(path.clone())
+        }
+    }
+    if fields.get_view("condition") is .Some(condition) {
+        let .Some(path) = condition.as_str() else { fail bad_request("condition") }
+        if !s.layout.fields.contains(path) { fail command_issue(path, "condition") }
+    }
+    paths
+}
+
+priv fn transition_plan(live: LiveSession, plan: std.json.Value) -> str fails { SessionIssue } {
+    let s = live.engine
+    let paths = transition_paths(s, plan)?
+    if plan.get_view("condition") is .Some(guard) {
+        let .Some(path) = guard.as_str() else { fail bad_request("condition") }
+        if !transition_guard(s, path)? { return staged_ok(live) }
+    }
+    let .Some(std.json.Value.Object { keys, values }) = plan.get_view("updates") else { fail bad_request("updates") }
+    let commands = std.buf.new<std.json.Value>()
+    for i in 0..keys.len() {
+        let path = keys.get(i).clone()
+        let .Some(source) = values.get(i).as_str() else { fail bad_request(path) }
+        let .Some(Cell.Ready { value }) = s.cells.get_view(source) else { fail command_issue(source, "source") }
+        let payload = try { encode_result(value)? } catch { EvalIssue { .. } => fail command_issue(source, "source") }
+        if decimal_input_path(s.layout, path) && value is Value.Number { .. } {
+            payload = std.json.Value.Str { value: payload.encode() }
+        }
+        let action = std.json.object()
+        action.push("type", std.json.Value.Str { value: "SET_VALUE" })
+        action.push("path", std.json.Value.Str { value: path.clone() })
+        action.push("payload", payload)
+        commands.push(action.finish())
+    }
+    let batch = std.json.Value.List { items: move commands }
+    check_reply(s.layout.reply_limit, "{\"ok\":true,\"commands\":${batch.encode()},\"paths\":${std.json.encode(paths)}${live_status(live)}}")?
+}
+
+// Check the sealed candidate, including any schema changes derived by plugins.
+priv fn transition_check(live: LiveSession, query: std.json.Value) -> str fails { SessionIssue } {
+    if live.projection.is_some() || live.stages.len() != 1 || !live.stages[0].sealed {
+        fail bad_request("transitionCheck")
+    }
+    let .Some(plan) = query.get_view("plan") else { fail bad_request("plan") }
+    let paths = transition_paths(live.engine, plan)?
+    let items = std.buf.new<std.json.Value>()
+    for path in paths { items.push(std.json.Value.Str { value: path.clone() }) }
+    let context = validation_context(query)?
+    context.preview = true
+    let report = scoped_report(live.engine, std.json.Value.List { items: move items }, context)?
+    require_answers(report.calls)?
+    if !report_ready(report) { fail command_issue("transition", "validation") }
+    staged_ok(live)
+}

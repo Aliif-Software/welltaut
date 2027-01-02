@@ -90,6 +90,7 @@ export interface LifecycleQueries {
     dependencies: readonly string[],
     value?: Input,
   ): EvaluationResult;
+  getVisibilityError(path: string): Diagnostic | undefined;
   getVisibilityErrors(): ReadonlyMap<string, Diagnostic>;
   readonly validationIndex: { rows: { getRowKey(path: string, index: number): string | undefined } };
   lookupField(path: string): FieldLookup | undefined;

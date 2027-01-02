@@ -21,6 +21,8 @@ export function accepted<C extends Command>(
       throw new WtProtocolError(code, '', message, { path, reason, ...operation });
     }
     let message = result.code;
+    if ('transitionPlan' in command && result.code === 'WT_INVALID_COMMAND')
+      message = 'Invalid transition ' + (result.reason ?? 'source');
     if (result.code === 'WT_ENGINE_NOT_COMPILED') message = 'Engine not compiled';
     else if (result.code === 'COMPILE_INVALID_METADATA' && ('batch' in command || 'preview' in command))
       message = 'Invalid PATCH_METADATA';

@@ -2,6 +2,7 @@
   "name": "welltaut-monorepo",
   "private": true,
   "scripts": {
+    "ci:local": "bash scripts/ci-local.sh",
     "site": "pnpm --filter @welltaut/site run start",
     "demo:angular": "pnpm --filter @welltaut/angular-invoice-demo run start",
     "demo:ai-by-hand": "pnpm --filter @welltaut/ai-by-hand run start",
@@ -24,6 +25,7 @@
     "test:blood:browser": "pnpm run build:blood:demos && node conformance/browser.mjs",
     "test:blood:worker": "pnpm run build:blood && node conformance/distribution.mjs && workerd test conformance/worker.capnp",
     "test:blood": "sh conformance/check.sh",
+    "test:blood:apps": "pnpm run build:blood && sh conformance/demo-consumers.sh",
     "test:blood:consumers": "pnpm run build:blood && sh conformance/consumers.sh",
     "pack:blood": "pnpm run build:blood && pnpm --filter @welltaut/core run build:types && pnpm --filter @welltaut/angular --filter @welltaut/react --filter @welltaut/json-schema --filter welltaut run build && node scripts/pack-blood.mjs",
     "sdk:blood": "pnpm run pack:blood && node scripts/pack-blood-sdk.mjs && node conformance/sdk.mjs",

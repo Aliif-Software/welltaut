@@ -340,7 +340,12 @@ export type GraphCommand =
 
 export type PatternResult = { ok: true; value?: boolean } | { ok: false; reason: string; offset: number };
 
+export type TransitionPlan = { updates: Record<string, string>; condition?: string; validate: string[] };
 type Operations = Queries & {
+  transitionPlan: Method<
+    TransitionPlan,
+    { ok: true; commands?: Extract<Mutation, { type: 'SET_VALUE' }>[]; paths?: string[] }
+  >;
   pattern: Method<{ source: number[]; subject?: number[] }, { ok: true; result: PatternResult }>;
   graph: Method<GraphCommand, { ok: true; result: number | boolean | string[] | string[][] | null }>;
   parse: Method<SyntaxRequest, ParseReply>;

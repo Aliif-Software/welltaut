@@ -101,3 +101,9 @@ Read [saving and restoring](./state.md) before writing an array patch or changin
 | `close()`            | Release the store. Exit the session contexts before closing their runtime. `closed` reports its status. |
 
 See the [JSON protocol](../../../docs/BLOOD-ABI.md) for request shapes and byte limits.
+
+## State transitions
+
+Use a `StateTransition` dictionary such as `plan = {"updates": {"count": "next"}, "condition": "can"}`. With `next` defined as `count + 1`, `engine.preview_transition(plan)` previews the increment and `engine.transition(plan)` commits it. Both return a `ChangeSet` or `None` for a false guard. `engine.repeat(plan, 5)` returns the number of completed steps. On failure, inspect `TransitionRepeatError.executed_count` and `__cause__`.
+
+Each update maps a destination input to a source field. The engine reads all sources before writing, then validates destinations and any extra paths in `validate`. A rejected step leaves earlier commits intact. See the [counter example](./transactions.md#state-transitions).

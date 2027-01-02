@@ -81,6 +81,11 @@ export interface ValidationIndex {
 }
 
 export interface EngineInternalHost {
+  planTransition?(plan: {
+    updates: Record<string, string>;
+    condition?: string;
+    validate: string[];
+  }): ActionCommand[] | undefined;
   readonly adapters: AdapterPublisher;
   readonly validationIndex: ValidationIndex;
   // The public helpers supply the implementations so engine-only bundles can omit structured I/O.

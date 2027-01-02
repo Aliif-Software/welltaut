@@ -128,7 +128,7 @@ priv fn dispatch_command(mut live: LiveSession, request: std.json.Value, extensi
         if !extensions { fail bad_request(op) }
         return execute_host_command(mut live, values.get(0))?
     }
-    if (live.projection.is_some() || !live.stages.is_empty()) && (op == "compile" || op == "batch" || op == "preview" || op == "undo" || op == "redo" || op == "restore" || op == "import" || op == "structuredImport") {
+    if (live.projection.is_some() || !live.stages.is_empty()) && (op == "transitionPlan" || op == "compile" || op == "batch" || op == "preview" || op == "undo" || op == "redo" || op == "restore" || op == "import" || op == "structuredImport") {
         fail SessionIssue { code: "WT_TRANSACTION_ALREADY_ACTIVE", path: op.clone() }
     }
     // Keep document creation and snapshots independent of the larger
@@ -171,6 +171,7 @@ priv fn session_command(mut live: LiveSession, op: str, arg: std.json.Value) -> 
             publish_candidate(mut live, move candidate, false)?
         },
         "structuredExport" => structured_export(mut live, arg)?,
+        "transitionPlan" => transition_plan(live, arg)?,
         "stage" => stage_command(mut live, arg)?,
         "import" | "restore" => import_state(mut live, arg, op == "restore")?,
         "validate" => validate_request(live, arg)?,

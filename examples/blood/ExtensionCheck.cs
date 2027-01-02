@@ -72,6 +72,21 @@ internal static class ExtensionCheck
             result["hiddenCalls"] = checks.Count;
             engine.SetValue("show", true);
             result["remoteValid"] = (await engine.ValidateAsync("code", "taken")).Valid;
+            var advance = new StateTransition(new Dictionary<string, string> { ["count"] = "next" });
+            var step = advance with { Condition = "can" };
+            result["trial"] = engine.PreviewTransition(step)!.Changes.GetProperty("count");
+            result["step"] = engine.Transition(step)!.Changes.GetProperty("count");
+            result["stopped"] = engine.Repeat(step, 4);
+            try { engine.Repeat(advance, 4); }
+            catch (TransitionRepeatException error) { result["completed"] = error.ExecutedCount; }
+            try
+            {
+                engine.Transition(new StateTransition(new Dictionary<string, string> { ["qty"] = "line" }));
+                throw new InvalidOperationException("Expected staged validation to reject the quantity");
+            }
+            catch (WellTautException error) when (error.Code == "WT_INVALID_COMMAND") { }
+            result["count"] = engine.View.GetValue("count");
+            result["quantity"] = engine.View.GetValue("qty");
         }
         Console.WriteLine(JsonSerializer.Serialize(result));
     }

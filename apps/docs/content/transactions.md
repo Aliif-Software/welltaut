@@ -130,6 +130,14 @@ If the second command tries to overwrite a computed field, the engine rejects th
 
 For TypeScript, use `execute(commands)` when you already have the complete list. Use `batch()` when later commands depend on staged reads. The JavaScript binding sends each callback write to Blood for immediate validation. Blood can prepare independent numeric changes together. A callback batch reports them in declaration order. An immediate `execute()` preserves command order for independent writes. Repeated writes and shared formulas use the transaction journal so formulas see the combined values. The [command measurements](../../../docs/BLOOD-BENCHMARKS.md#commands) time the callback form.
 
+## State transitions
+
+Suppose `count` starts at 0, `next` computes `count + 1`, and `can` computes `count < 2`. The plan `{"updates":{"count":"next"},"condition":"can"}` copies the current value of `next` to `count`. Preview shows 1 and leaves the stored value at 0. Repeating up to five times commits twice and stops at 2.
+
+Each entry in `updates` maps an input destination to a source path. All reads happen before writes, so a step can swap two inputs. Only Booleans and numeric 0 or 1, including exact decimals, are valid guards. Omit the guard for an unconditional step. A false guard skips the step. Missing values and invalid guards fail.
+
+The engine checks the staged destinations and any additional paths named in `validate`. A failed check discards that step. Earlier steps remain committed. Use deterministic callbacks because preview and execution can invoke them separately. See the [method table](./api.md#state-transitions) for each language.
+
 ## Observe the result
 
 Subscribe once, keep the returned subscription and release it with the document. A listener sees a published change. A listener failure cannot undo that publication. The Blood binding keeps the same notification order for compact edits. A listener added during a notification starts with the next delivery. Use [derived commands](./extensions.md#derive-a-second-edit) for writes that must succeed together.

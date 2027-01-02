@@ -14,6 +14,7 @@ from .contracts import (
     Listener,
     Plugin,
     ReadonlyEngineView,
+    StateTransition,
     ValidationMessage,
     ValidationResult,
     Validator,
@@ -29,7 +30,7 @@ from .contracts import (
     reset,
     set_value,
 )
-from .engine import WtEngine
+from .engine import TransitionRepeatError, WtEngine
 from .runtime import Runtime
 
 __all__ = [
@@ -47,6 +48,8 @@ __all__ = [
     "Plugin",
     "ReadonlyEngineView",
     "Runtime",
+    "StateTransition",
+    "TransitionRepeatError",
     "ValidationMessage",
     "ValidationResult",
     "Validator",

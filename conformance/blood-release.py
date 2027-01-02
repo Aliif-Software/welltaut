@@ -2,6 +2,7 @@
 
 import io
 import json
+import runpy
 import subprocess
 import sys
 import tarfile
@@ -16,7 +17,10 @@ import blood_release as release
 
 OUT = ROOT / "build/blood"
 SDK = OUT / "sdk"
-VERSION = json.loads((SDK / "manifest.json").read_bytes())["version"]
+MANIFEST = json.loads((SDK / "manifest.json").read_bytes())
+VERSION = MANIFEST["version"]
+LOCAL = "--local" in sys.argv
+REQUIRED_RUNTIMES = release.RUNTIMES
 COMMIT = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
 FILENAME = f"welltaut-sdk-{VERSION}-linux-x64.tar.gz"
 RUN = {
@@ -34,9 +38,22 @@ RUN = {
 class Release(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        host = json.loads((SDK / "manifest.json").read_bytes())
+        host = MANIFEST
         archive = f"welltaut-sdk-{VERSION}-{host['platform']}-{host['architecture']}.tar.gz"
         cls.archive = (OUT / archive).read_bytes()
+
+        # A developer build has one native asset. Exercise selection against
+        # that exact host while keeping the production gate independently tested.
+        if LOCAL and len(MANIFEST["runtimes"]) == 1:
+            rid = runpy.run_path(str(ROOT / "scripts/blood-native.py"))["runtime_id"]()
+            if MANIFEST["runtimes"] != [rid]:
+                raise AssertionError(f"Expected a local {rid} archive")
+            cls.enterClassContext(patch.object(release, "RUNTIMES", {rid}))
+
+    @unittest.skipUnless(LOCAL and len(MANIFEST["runtimes"]) == 1, "single-host archive only")
+    def test_local_archive_is_not_publishable(self):
+        with patch.object(release, "RUNTIMES", REQUIRED_RUNTIMES), self.assertRaisesRegex(ValueError, "six generic"):
+            release.read_sdk(self.archive, VERSION, COMMIT)
 
     def test_only_successful_upstream_builds(self):
         release.check_run(RUN, COMMIT)
@@ -203,4 +220,6 @@ class Release(unittest.TestCase):
 
 
 if __name__ == "__main__":
+    if LOCAL:
+        sys.argv.remove("--local")
     unittest.main()

@@ -76,6 +76,18 @@ function enabled(engine: WtEngine, path: string): boolean {
   invalid(`Invalid transition condition "${path}". Expected a Boolean or numeric 0 or 1.`);
 }
 
+function referenceCommands(engine: WtEngine, plan: Plan): ActionCommand[] | undefined {
+  if (plan.condition !== undefined && !enabled(engine, plan.condition)) return;
+  const commands: ActionCommand[] = [];
+  for (const [path, source] of plan.copies) {
+    const { value, error } = engine.explain(source);
+    if (error || value === undefined) invalid(`Cannot read transition source "${source}".`);
+    const payload = engine.isDecimalInput(path) && typeof value === 'number' ? String(value) : value;
+    commands.push({ type: CommandType.SetValue, path, payload });
+  }
+  return commands;
+}
+
 /** Named synchronous transfers for deterministic schemas. Each iteration is a separate transaction. */
 export class EngineTransitions<Name extends string> {
   private readonly plans = new Map<string, Plan>();
@@ -124,14 +136,15 @@ export class EngineTransitions<Name extends string> {
     const plan = this.plans.get(name);
     if (!plan) invalid(`Unknown transition "${name}".`);
     const { engine } = this;
-    if (plan.condition !== undefined && !enabled(engine, plan.condition)) return;
-    const commands: ActionCommand[] = [];
-    for (const [path, source] of plan.copies) {
-      const { value, error } = engine.explain(source);
-      if (error || value === undefined) invalid(`Cannot read transition source "${source}".`);
-      const payload = engine.isDecimalInput(path) && typeof value === 'number' ? String(value) : value;
-      commands.push({ type: CommandType.SetValue, path, payload });
-    }
+    const planner = getEngineInternalHost(engine).planTransition;
+    const commands = planner
+      ? planner({
+          updates: Object.fromEntries(plan.copies),
+          ...(plan.condition !== undefined && { condition: plan.condition }),
+          validate: plan.paths.slice(plan.copies.length),
+        })
+      : referenceCommands(engine, plan);
+    if (!commands) return;
     const preview = this.validation.withPreview(commands, (view, changes) => {
       const error =
         Object.values(changes.errors)[0] ?? Object.values(changes.visibilityErrorChanges ?? {}).find(Boolean);

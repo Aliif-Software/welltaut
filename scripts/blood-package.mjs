@@ -5,6 +5,7 @@ import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { browserPayload } from './blood-browser.mjs';
+import { transitionValidation } from './blood-transition.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const out = resolve(root, 'build/blood');
@@ -108,9 +109,12 @@ const groups = [
   ['helpers', /[/\\]bindings[/\\]typescript[/\\](errors|immutable|request|wasm-instance)\.mts$/],
   ['structured', /[/\\]bindings[/\\]typescript[/\\]structured\.ts$/],
   ['history', /[/\\]core[/\\]history\.ts$/],
-  ['extras', /[/\\]src[/\\](core|validation|schema|precision|parser|graph)[/\\]/],
+  // The transition runner constructs a validator. Keeping it in extras pulls
+  // both the validator and engine into consumers that only import lintSchema.
+  ['extras', /[/\\]src[/\\](core|validation|schema|precision|parser|graph)[/\\](?!engine-transitions\.ts$)/],
   ['engine', /[/\\]bindings[/\\]typescript[/\\]engine\.mts$/],
   ['validation', /[/\\]bindings[/\\]typescript[/\\](validation-client\.ts|validation\.mts)$/],
+  ['transitions', /[/\\]engine-transitions\.ts$/],
   ['async-validation', /[/\\]async-validation\.mts$/],
   ['standalone', /[/\\]bindings[/\\]typescript[/\\](standalone\.mts|wasm-decode\.ts)$/],
   ['matcher', /[/\\]bindings[/\\]typescript[/\\]browser-pattern\.ts$/],
@@ -194,15 +198,6 @@ const sharedTransactionExports = new Map([
 ]);
 const forbidden =
   /^packages\/core\/src\/(?:graph\/|parser\/|core\/(?:engine(?:-commands|-compiler|-evaluation|-precision|-schema|-transactions)?|hidden-resets|visibility-runtime|collection-runtime|transaction(?:-frame|-session|-values)?|builtins|numeric-builtins|pattern-engine|pattern-machine|pattern-parser)\.ts)/;
-// The shared transition runner creates its own validation instance for the engine-only overload.
-const transitionValidation = {
-  name: 'transition-validation',
-  resolveId(id, importer) {
-    if (id === './wt-validation' && importer === join(core, 'src/validation/engine-transitions.ts')) {
-      return join(root, 'bindings/typescript/validation-client.ts');
-    }
-  },
-};
 async function emit(name, format) {
   const worker = name === 'worker';
   const node = name === 'index';

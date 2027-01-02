@@ -213,3 +213,9 @@ WellTaut 0.0.2 supports **.NET 10 (LTS)** and **.NET 11 (STS)**. Existing .NET 8
 | .NET 8      | `net8.0`                   | macOS and Linux on x64 and arm64    |
 
 The .NET 10 and 11 checks covered framework-dependent applications with JSON reflection disabled, extension callbacks and concurrent use. These applications run on their own .NET runtime and do not require the .NET 9 runtime. NativeAOT was tested separately on .NET 8 for macOS arm64.
+
+## State transitions
+
+Create a plan with `var plan = new StateTransition(new Dictionary<string, string> { ["count"] = "next" }, Condition: "can");`. With `next` defined as `count + 1`, `engine.PreviewTransition(plan)` previews the increment and `engine.Transition(plan)` commits it. Both return a `ChangeSet` or `null` for a false guard. `engine.Repeat(plan, 5)` returns the number of completed steps. On failure, inspect `TransitionRepeatException.ExecutedCount` and `InnerException`.
+
+Each update maps a destination input to a source field. The engine reads all sources before writing, then validates destinations and any extra paths in `Validate`. A rejected step leaves earlier commits intact.

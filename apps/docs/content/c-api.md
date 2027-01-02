@@ -127,3 +127,9 @@ Use `NULL` for JSON null. Constructors return owned references. Getter functions
 | `wt_json_new_object(entries, count)`   | Copy keys and retain values from `wt_json_entry` pairs. The last value for a key wins.             |
 | `wt_json_retain(value)`                | Acquire a reference you can keep.                                                                  |
 | `wt_json_release(value)`               | Release an owned reference. Safe for `NULL`.                                                       |
+
+## State transitions
+
+Pass a borrowed JSON plan such as `{"updates":{"count":"next"},"condition":"can"}` to `wt_engine_preview_transition(engine, plan, &change)` or `wt_engine_transition(engine, plan, &change)`. Both return true on success. A false guard sets `change` to NULL. Release a non-null reply with `wt_json_release`. Use `size_t executed` with `wt_engine_repeat(engine, plan, 5, &executed)`. On a failed step the function returns false and preserves the count of completed steps. Read `wt_engine_error_code(engine)` for the failure.
+
+Each update maps a destination input to a source field. The engine reads all sources before writing, then validates destinations and any extra paths in `validate`. A rejected step leaves earlier commits intact. See the [counter example](./transactions.md#state-transitions).

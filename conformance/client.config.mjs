@@ -1,8 +1,11 @@
 import { fileURLToPath } from 'node:url';
 
+import { transitionValidation } from '../scripts/blood-transition.mjs';
+
 const root = fileURLToPath(new URL('./public-client.mjs', import.meta.url));
 const client = fileURLToPath(new URL('./engine-bridge.mjs', import.meta.url));
 export default {
+  plugins: [{ ...transitionValidation, enforce: 'pre' }],
   resolve: {
     alias: [
       { find: /^\.\/reference-precision$/, replacement: fileURLToPath(new URL('./precision-bridge.mjs', import.meta.url)) },

@@ -109,11 +109,13 @@ class Validators:
             selection = _snapshot(selection)
         return {**selection, "context": self.context(selection)}
 
-    def context(self, selection: Record) -> Record:
+    def context(
+        self, selection: Record, read: Callable[[Record], Record] | None = None
+    ) -> Record:
         if not self._handlers:
             return {}
         request = {"names": list(self._handlers), **selection}
-        inputs = self._request({"validationInputs": request})["inputs"]
+        inputs = (read or self._request)({"validationInputs": request})["inputs"]
         outcomes: dict[str, dict[str, bool | None]] = {}
         for item in inputs:
             context = ValidatorContext(item["path"], self._view)

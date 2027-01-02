@@ -12,6 +12,7 @@ import {
   createLinter,
 } from '../bindings/typescript/client.ts';
 import { structuredShape } from '../bindings/typescript/structured.ts';
+export { EngineTransitions, TransitionRepeatError } from '../bindings/typescript/helpers.ts';
 export { applyMigrations, migrateLegacyDecimalState } from '../packages/core/src/core/migration.ts';
 export {
   WtValidation,

@@ -5,12 +5,14 @@ import type { Engine } from './engine.mjs';
 import { parseExpression } from './expressions.mts';
 import { immutable } from './immutable.mts';
 import type { Lifecycle, LifecycleQueries } from './lifecycle.mjs';
-import type { Runtime, RestoreRequest, Mutation } from './protocol.mjs';
+import type { Runtime, RestoreRequest, Mutation, TransitionPlan } from './protocol.mjs';
 import { request } from './request.mts';
 import type { RowIndex } from './rows.mjs';
 import { expressionSource } from './syntax.mts';
 
-export type InternalHost = LifecycleQueries & Pick<Lifecycle, 'adapters' | 'attachLifecycleObserver'>;
+export type InternalHost = LifecycleQueries & {
+  planTransition(plan: TransitionPlan): Extract<Mutation, { type: 'SET_VALUE' }>[] | undefined;
+} & Pick<Lifecycle, 'adapters' | 'attachLifecycleObserver'>;
 
 // Expose the narrow read and restore operations shared by history, validation and adapters.
 export function createInternalHost(
@@ -25,11 +27,15 @@ export function createInternalHost(
   const schema = () => (engine.isCompiled() ? request(engine.session, { schema: null }).schema : {});
   return {
     adapters: lifecycle.adapters,
+    planTransition(plan) {
+      return request(engine.session, { transitionPlan: plan }).commands;
+    },
     parseExpression: (source) => parseExpression(runtime, source),
     evaluateFieldExpression: (path, node, _dependencies, value) =>
       request(engine.readSession, {
         fieldExpression: { path, source: expressionSource(node), ...(value !== undefined && { value }) },
       }).result,
+    getVisibilityError: (path) => engine.getVisibilityError(path),
     getVisibilityErrors: () =>
       new Map(Object.entries(request(engine.readSession, { visibility: null }).visibilityErrors)),
     attachLifecycleObserver: lifecycle.attachLifecycleObserver,
@@ -56,7 +62,7 @@ export function createInternalHost(
       return board.get(path);
     },
     isInPreview: () => engine.inPreview(),
-    getReadonlySchema: () => (engine.isInTransaction() ? schema() : engine.getSchema()),
+    getReadonlySchema: () => (engine.isInTransaction() && !engine.inPreview() ? schema() : engine.getSchema()),
     captureRuntimeSchema: schema,
     restoreHistoryCheckpoint: (state, schema, options, sourceRows) => {
       engine.assertWritable();

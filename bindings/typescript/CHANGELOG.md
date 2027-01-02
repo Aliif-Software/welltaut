@@ -2,6 +2,8 @@
 
 ## 0.0.2
 
+- Adds `EngineTransitions` and `TransitionRepeatError`. Blood snapshots the sources for each guarded step. Preview checks the resulting schema after plugin derivation.
+
 - Closes round 2 audit findings across Core, bindings, adapters, and apps.
   Preserves decimal default normalization when adding rules, skips candidate
   validation on hidden fields, deduplicates template-cycle diagnostics, fixes

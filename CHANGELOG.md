@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- State transitions in the Blood SDK for TypeScript, Python, .NET and C. Preview simultaneous input updates, commit one validated step or repeat until a guard stops the run.
+- A local CI runner for workspace, SDK, browser, consumer and benchmark checks.
+
 ### Breaking changes
 
 - Dynamic `MATCH` failures on warning-level validation rules now report

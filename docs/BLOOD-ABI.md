@@ -142,6 +142,12 @@ Send `{"cell":"qty"}` for a compact response. A present null is encoded as `{"ex
 
 The high-level SDKs handle the exchanges below. A direct host keeps callback identities, resources and subscription handles in its process. Use the same session for the complete exchange. Never put executable code in a snapshot.
 
+### State transitions
+
+Send `{"transitionPlan":{"updates":{"count":"next"},"condition":"can","validate":["total"]}}` on an idle compiled session. Keys in `updates` must identify writable inputs. The response includes ordered `commands` and validation `paths`. A false guard returns success without either member. Planning reads committed values and never writes.
+
+Keep exclusive ownership through the step. Begin a stage, apply each command with normal plugin derivation and seal the stage. Reject nonempty `errors` or any non-null entry in `visibilityErrorChanges`. Obtain named validator inputs using the staged `validationInputs` query and the returned paths. Send `{"stage":{"read":{"transitionCheck":{"plan":{"updates":{"count":"next"},"condition":"can","validate":["total"]},"context":{}}}}}` with the original plan and staged validator outcomes. Blood rechecks field declarations and requires a ready validation report. Discard on error or preview. Otherwise commit the sealed stage. Repeat starts with a fresh plan for each iteration.
+
 ### Staged derivation
 
 A callback batch uses `stage` with `begin`, repeated `apply` or `read` operations, `seal` and `commit`. After accepting the delta from `seal`, a host can use `{"stage":{"publish":null}}` in place of `commit` to receive only the session status. This requires a sealed outer stage. If the host has no need to inspect the prepared result, it can send `{"stage":{"finish":null}}` on the outer stage in place of `seal` followed by `commit`. The engine validates the complete reply before publishing. On a callback error, discard the active stage. Nested stages are savepoints. Commit a nested stage into its parent before sealing the outer stage. For a read-only value projection, send `stage.project` with the writes, use `stage.read`, then `stage.discard`.

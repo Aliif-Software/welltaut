@@ -709,6 +709,15 @@ plugins and deliver the current schema to that set alone.
   values once in the exported `@welltaut/react/styles.css`. `apps/shared/theme.css` aliases
   `--wt-*` explicitly.
 
+#### State transitions
+
+A transition reads its guard and all sources from the committed document before applying any destination write.
+Blood prepares the ordered commands. Bindings run plugin derivations and supply named validator outcomes against
+the staged document. Recheck destination metadata after derivation and require successful evaluation and ready
+validation for the selected paths. Preview discards the candidate. Each completed iteration is an independent
+transaction, so a failed iteration preserves the completed prefix. TypeScript retains its deterministic preview
+and execute contract and its private reference planner for parity tests.
+
 ### 4.9 History and migrations
 
 - Automatic history records committed values, errors and deletions as deltas when

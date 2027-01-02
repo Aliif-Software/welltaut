@@ -8,6 +8,10 @@ For a first calculation, choose [TypeScript](../bindings/typescript/README.md), 
 
 With workspace dependencies installed, run `pnpm run docs:dev` and open the documentation at `http://127.0.0.1:4300/docs`. The language selector follows you through previews, validation, sorting, saved state and extension examples. The version menu also opens the 0.3.1 npm guide.
 
+## State transitions
+
+All four bindings support [guarded state transitions](../apps/docs/content/transactions.md#state-transitions) in SDK 0.0.2. The [API table](../apps/docs/content/api.md#state-transitions) maps preview, commit and repeat to each language. The extension examples exercise a counter, a false guard and a partially completed run.
+
 ## Run an invoice
 
 Use Python 3.11 or newer, Node 24.15 or newer in the 24.x line, pnpm 11.0.9, Blood 0.0.30, a native C toolchain, Clang with a wasm32 target (Clang 18+ or Apple Clang 17+ for non-Windows ARM64 builds) and `wasm-ld`. The workspace also supports Node 26. The lockfile pins Binaryen for the final WASM optimization pass. Set `WASM_CC` and `BLOOD_WASM_LD` to absolute paths if the default tools lack WebAssembly support.

@@ -8,13 +8,17 @@ const source = (name) => fileURLToPath(new URL('../packages/' + name + '/src/ind
 export const alias = [
   { find: '@welltaut/core/adapter', replacement: entry('dist/adapter.mjs') },
   { find: '@welltaut/core/package.json', replacement: entry('package.json') },
-  { find: /^@welltaut\/core$/, replacement: entry('dist/index.mjs') },
+  { find: /^(?:welltaut|@welltaut\/core)$/, replacement: entry('dist/index.mjs') },
   { find: /^@welltaut\/json-schema$/, replacement: source('json-schema') },
   { find: /^@welltaut\/react$/, replacement: source('react') },
 ];
 
 const workspace = basename(process.cwd());
 export default {
-  test: { dir: 'tests', environment: workspace === 'invoice-demo' || workspace === 'site' ? 'jsdom' : 'node' },
+  test: {
+    dir: 'tests',
+    environment: ['invoice-demo', 'site', 'ai-by-hand'].includes(workspace) ? 'jsdom' : 'node',
+    ...(workspace === 'ai-by-hand' && { testTimeout: 15_000 }),
+  },
   resolve: { alias },
 };

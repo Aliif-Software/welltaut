@@ -104,3 +104,9 @@ An explicit `new WtRuntime()` loads a packaged native asset. `new WtRuntime(libr
 | `session.Dispose()`                                                         | Release this session handle.                                                                          |
 
 Check the raw response's `ok` property. A transport failure can occur after a command committed. See [direct session requests](../../../bindings/dotnet/README.md#direct-session-requests) and the [JSON protocol](../../../docs/BLOOD-ABI.md).
+
+## State transitions
+
+Create a plan with `var plan = new StateTransition(new Dictionary<string, string> { ["count"] = "next" }, Condition: "can");`. With `next` defined as `count + 1`, `engine.PreviewTransition(plan)` previews the increment and `engine.Transition(plan)` commits it. Both return a `ChangeSet` or `null` for a false guard. `engine.Repeat(plan, 5)` returns the number of completed steps. On failure, inspect `TransitionRepeatException.ExecutedCount` and `InnerException`.
+
+Each update maps a destination input to a source field. The engine reads all sources before writing, then validates destinations and any extra paths in `Validate`. A rejected step leaves earlier commits intact. See the [counter example](./transactions.md#state-transitions).

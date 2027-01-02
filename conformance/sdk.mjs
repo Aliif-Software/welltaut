@@ -73,6 +73,10 @@ try {
   const copy = join(dir, 'copy');
   const repacked = join(dir, 'repacked.tar.gz');
   await cp(sdk, copy, { recursive: true });
+  for (const folder of ['bindings/dotnet/obj', 'examples/blood/bin']) {
+    await mkdir(join(copy, folder), { recursive: true });
+    await writeFile(join(copy, folder, 'local.cache'), 'design-time output');
+  }
   run('python3', ['-B', join(root, 'scripts/archive-blood-sdk.py'), copy, repacked]);
   assert.ok((await readFile(repacked)).equals(await readFile(join(out, filename))), 'SDK archive changed on repack');
 

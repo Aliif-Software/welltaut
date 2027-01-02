@@ -12,7 +12,7 @@ const set = (path, payload) => ({ type: 'SET_VALUE', path, payload });
 
 // Run the original public API and the staged distribution independently.
 // The other SDK consumers return these same observations in their own idioms.
-async function exercise({ WtEngine, EngineHistory, WtValidation, AsyncValidationService }, schema) {
+async function exercise({ EngineTransitions, WtEngine, EngineHistory, WtValidation, AsyncValidationService }, schema) {
   const engine = new WtEngine();
   const history = new EngineHistory(engine);
   const validation = new WtValidation(engine);
@@ -79,6 +79,24 @@ async function exercise({ WtEngine, EngineHistory, WtValidation, AsyncValidation
     result.hiddenCalls = checks.length;
     engine.dispatch(set('show', true));
     result.remoteValid = (await remote.validateAsync('code', 'taken')).valid;
+    const updates = { count: 'next' };
+    const steps = new EngineTransitions(validation, {
+      step: { updates, condition: 'can' },
+      advance: { updates },
+      reject: { updates: { qty: 'line' } },
+    });
+    result.trial = steps.previewTransition('step').changes.count;
+    result.step = steps.transition('step').changes.count;
+    result.stopped = steps.repeat('step', 4);
+    try {
+      steps.repeat('advance', 4);
+    } catch (error) {
+      result.completed = error.executedCount;
+    }
+    assert.throws(() => steps.transition('reject'), /validation/);
+    result.count = engine.explain('count').value;
+    result.quantity = engine.explain('qty').value;
+    steps.destroy();
   } finally {
     history.detach();
     remote.destroy();
@@ -106,7 +124,13 @@ export async function extensionTrace(schemaFile) {
     remoteValid: false,
     checks: ['taken'],
     events: [19],
-    lifecycle: ['init', 'compile', 'commit', 'commit', 'commit', 'commit', 'destroy'],
+    trial: 1,
+    step: 1,
+    stopped: 0,
+    completed: 1,
+    count: 2,
+    quantity: 4,
+    lifecycle: ['init', 'compile', 'commit', 'commit', 'commit', 'commit', 'commit', 'commit', 'destroy'],
   });
   assert.deepEqual(await exercise(blood, schema), expected);
   return expected;

@@ -23,6 +23,7 @@ from .contracts import (
     Listener,
     Plugin,
     ReadonlyEngineView,
+    StateTransition,
     Record,
     ValidationResult,
     Validator,
@@ -82,6 +83,16 @@ class _View:
 
     def get_presentation_rows(self, path: str) -> tuple[CollectionRow, ...]:
         return self._rows(path, "presentation")
+
+
+class TransitionRepeatError(WellTautError):
+    """Earlier steps remain committed. The original failure is available as __cause__."""
+
+    def __init__(self, executed_count: int, cause: Exception):
+        self.executed_count = executed_count
+        code = cause.code if isinstance(cause, WellTautError) else "WT_INVALID_COMMAND"
+        path = cause.path if isinstance(cause, WellTautError) else ""
+        super().__init__(code, path, f"Stopped after {executed_count} iterations. {cause}")
 
 
 class WtEngine:
@@ -339,6 +350,49 @@ class WtEngine:
                         result.close()
                     raise TypeError("A preview callback must be synchronous")
                 return result
+
+    def _transition(self, plan: StateTransition, preview: bool) -> ChangeSet | None:
+        prepared = self._request({"transitionPlan": plan})
+        if "commands" not in prepared:
+            return None
+        with self._stage() as stage:
+            stage.apply(prepared["commands"])
+            reply = stage.seal()
+            if reply["errors"] or any(reply.get("visibilityErrorChanges", {}).values()):
+                raise WellTautError("WT_INVALID_COMMAND", "transition")
+            context = self._validators.context({"query": prepared["paths"]}, stage.read)
+            stage.read({"transitionCheck": {"plan": plan, "context": context}})
+            if preview:
+                return ChangeSet.from_reply(reply)
+            committed = stage.commit()
+        return self._publish(committed)
+
+    def preview_transition(self, plan: StateTransition) -> ChangeSet | None:
+        """Validate one step without publishing. A false guard returns None."""
+        with self._operation():
+            return self._transition(_snapshot(plan), True)
+
+    def transition(self, plan: StateTransition) -> ChangeSet | None:
+        """Commit one validated step unless the guard is false."""
+        with self._operation():
+            return self._transition(_snapshot(plan), False)
+
+    def repeat(self, plan: StateTransition, limit: int) -> int:
+        """Stop at the limit or a false guard. Each step commits independently."""
+        if type(limit) is not int or not 0 <= limit <= 2**53 - 1:
+            raise ValueError("Expected a nonnegative safe integer")
+        with self._operation():
+            plan = _snapshot(plan)
+            count = 0
+            try:
+                if limit == 0:
+                    self._request({"transitionPlan": plan})
+                    return 0
+                while count < limit and self._transition(plan, False) is not None:
+                    count += 1
+            except Exception as error:
+                raise TransitionRepeatError(count, error) from error
+            return count
 
     def undo(self) -> ChangeSet:
         with self._operation():

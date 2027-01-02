@@ -1058,6 +1058,9 @@ Additional graph and core exports from `@welltaut/core`:
 
 ### `EngineTransitions` (TypeScript)
 
+The Blood SDK also supports [transitions in Python, .NET and C](apps/docs/content/api.md#state-transitions).
+Those bindings accept a plan directly. The TypeScript API names each plan when constructing the runner.
+
 Use named transitions to feed computed values into inputs between evaluations. All methods are synchronous.
 Each `StateTransition` maps destination input paths to source field paths in `updates`.
 

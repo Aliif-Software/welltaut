@@ -1,4 +1,7 @@
 {
+  "count": { "value": 0, "validations": [{ "rule": "value < 3", "message": "Stop at two" }] },
+  "next": { "rule": "count + 1" },
+  "can": { "rule": "count < 1" },
   "qty": { "value": 2, "validations": [{ "rule": "underLimit", "message": "At most three" }] },
   "line": { "rule": "TWICE(qty)" },
   "fee": { "value": 0 },

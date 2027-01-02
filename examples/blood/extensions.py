@@ -4,7 +4,7 @@ import asyncio
 import json
 from pathlib import Path
 
-from welltaut import Plugin, WellTautError, WtEngine, set_value
+from welltaut import Plugin, TransitionRepeatError, WellTautError, WtEngine, set_value
 
 
 class Pricing(Plugin):
@@ -71,6 +71,23 @@ async def main():
         result["hiddenCalls"] = len(checks)
         engine.set_value("show", True)
         result["remoteValid"] = (await engine.validate_async("code", "taken")).valid
+        advance = {"updates": {"count": "next"}}
+        step = {**advance, "condition": "can"}
+        result["trial"] = engine.preview_transition(step).changes["count"]
+        result["step"] = engine.transition(step).changes["count"]
+        result["stopped"] = engine.repeat(step, 4)
+        try:
+            engine.repeat(advance, 4)
+        except TransitionRepeatError as error:
+            result["completed"] = error.executed_count
+        try:
+            engine.transition({"updates": {"qty": "line"}})
+        except WellTautError:
+            pass
+        else:
+            raise AssertionError("Expected staged validation to reject the quantity")
+        result["count"] = engine.view.get_value("count")
+        result["quantity"] = engine.view.get_value("qty")
     print(json.dumps(dict(result, checks=checks, events=events, lifecycle=pricing.lifecycle)))
 
 

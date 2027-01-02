@@ -92,3 +92,7 @@ npm install /path/to/sdk/npm/welltaut-core-0.0.2.tgz
 ```
 
 Node loads `welltaut-scalar.wasm` for simple formulas, including exact decimal prices multiplied by integer quantities. Collections, repeating decimal quotients and custom precision policies load `welltaut.wasm` on demand. Keep both files beside the Node entry if copying it manually. The default browser entry embeds the compressed full engine and starts simple documents on a smaller scalar module. The optional `@welltaut/core/external` entry lets the application supply the full engine separately. The `workerd` export uses a static WASM import. The snapshot format is V2. The v1 suffix on the native entry points identifies the ABI.
+
+## State transitions
+
+The extension examples use `count`, `next` and `can` in `examples/blood/extensions.json`. Each step copies the computed `next` into `count` while `can` is true. Preview leaves the document unchanged. A repeat returns the number of completed steps. If a later step fails, previous commits remain available. See the language guides above for the method names.

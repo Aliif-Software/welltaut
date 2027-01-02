@@ -344,6 +344,7 @@ pnpm run benchmark:blood:report   # Measure the packaged WebAssembly engine
 pnpm run benchmark:blood:startup  # Compare first use, repeated invoices and memory
 pnpm run build             # Build all packages and apps
 pnpm run build:blood       # Build the Blood WebAssembly and native artifacts
+pnpm run ci:local         # Run the local pre-push matrix described in CONTRIBUTING.md
 pnpm run check:blood       # Run Blood lint, conformance tests, and SDK verification
 pnpm run sdk:blood         # Pack and check the cross-language SDK archive
 pnpm run verify:blood      # Verify the SDK archive and consumer packages
@@ -520,6 +521,12 @@ For a single edit, `dispatch()` captures the command once. If the edit only cont
 
 `engine.exportState()` captures the current values, row identities and document metadata. Compile matching declarations on a new engine before calling `importState(snapshot)`. Register functions and plugins again in the host. Always release the engine with `destroy()`.
 
+## State transitions
+
+Create `const steps = new EngineTransitions(engine, { advance: { updates: { count: 'next' }, condition: 'can' } });`. Use `steps.previewTransition('advance')` to inspect one step, `steps.transition('advance')` to commit it and `steps.repeat('advance', 5)` to run up to five steps. A false guard returns `undefined` for a single step. A failed repeat throws `TransitionRepeatError` with `executedCount` and `cause`. Call `steps.destroy()` when finished.
+
+Each update maps a destination input to a source field. The engine reads all sources before writing, then validates destinations and any extra paths in `validate`. A rejected step leaves earlier commits intact.
+
 ## Source: bindings/python/README.md
 
 # WellTaut for Python
@@ -659,6 +666,12 @@ Register multiple checks on the same path to run them in order. Each returns a s
 Each `on_compile` observer receives its own copy of the submitted schema. A host function that changes the original input cannot change what observers see. Named validators use a stable candidate and path selection throughout each check. Plugins and listeners may retain their detached changes.
 
 Use one owner and event loop for an engine. Close engines when finished. For several independent documents, use `with Runtime() as runtime` and pass it to `WtEngine(runtime)`. Each engine closes its own session. Only the owner closes a shared runtime. `Runtime.close()` releases the store and invalidates all its sessions. A transport failure closes the affected session because the write may already have committed. To run from the source tree, set `PYTHONPATH=bindings/python/src` and pass `WtEngine("build/blood/welltaut.wasm")`. `Runtime.calculate` and `Runtime.session` remain available for direct UTF-8 JSON requests.
+
+## State transitions
+
+Use a `StateTransition` dictionary such as `plan = {"updates": {"count": "next"}, "condition": "can"}`. With `next` defined as `count + 1`, `engine.preview_transition(plan)` previews the increment and `engine.transition(plan)` commits it. Both return a `ChangeSet` or `None` for a false guard. `engine.repeat(plan, 5)` returns the number of completed steps. On failure, inspect `TransitionRepeatError.executed_count` and `__cause__`.
+
+Each update maps a destination input to a source field. The engine reads all sources before writing, then validates destinations and any extra paths in `validate`. A rejected step leaves earlier commits intact.
 
 ## Source: bindings/dotnet/README.md
 
@@ -878,6 +891,12 @@ WellTaut 0.0.2 supports **.NET 10 (LTS)** and **.NET 11 (STS)**. Existing .NET 8
 
 The .NET 10 and 11 checks covered framework-dependent applications with JSON reflection disabled, extension callbacks and concurrent use. These applications run on their own .NET runtime and do not require the .NET 9 runtime. NativeAOT was tested separately on .NET 8 for macOS arm64.
 
+## State transitions
+
+Create a plan with `var plan = new StateTransition(new Dictionary<string, string> { ["count"] = "next" }, Condition: "can");`. With `next` defined as `count + 1`, `engine.PreviewTransition(plan)` previews the increment and `engine.Transition(plan)` commits it. Both return a `ChangeSet` or `null` for a false guard. `engine.Repeat(plan, 5)` returns the number of completed steps. On failure, inspect `TransitionRepeatException.ExecutedCount` and `InnerException`.
+
+Each update maps a destination input to a source field. The engine reads all sources before writing, then validates destinations and any extra paths in `Validate`. A rejected step leaves earlier commits intact.
+
 ## Source: bindings/c/README.md
 
 # WellTaut for C
@@ -1016,6 +1035,12 @@ On the engine's owner thread, call `wt_engine_resolve_async` with the callback's
 Keep the engine on one thread. Stop or detach outstanding application work before `wt_engine_destroy`. After destruction no callback, view or ticket may be used with the engine.
 
 JSON arguments and callback inputs are borrowed and read-only. Use `wt_json_parse` for input and `wt_json_text` for a borrowed serialization. Retain a reference with `wt_json_retain` to use an input after return. Release each owned JSON result with `wt_json_release`. `wt_view_value` can return `NULL` for a missing or null field. Use `wt_view_cell` to distinguish these cases. `wt_engine_error` and `wt_engine_error_code` are borrowed. Read them immediately after a failure. A transport failure closes the session because a write may already have committed.
+
+## State transitions
+
+Pass a borrowed JSON plan such as `{"updates":{"count":"next"},"condition":"can"}` to `wt_engine_preview_transition(engine, plan, &change)` or `wt_engine_transition(engine, plan, &change)`. Both return true on success. A false guard sets `change` to NULL. Release a non-null reply with `wt_json_release`. Use `size_t executed` with `wt_engine_repeat(engine, plan, 5, &executed)`. On a failed step the function returns false and preserves the count of completed steps. Read `wt_engine_error_code(engine)` for the failure.
+
+Each update maps a destination input to a source field. The engine reads all sources before writing, then validates destinations and any extra paths in `validate`. A rejected step leaves earlier commits intact.
 
 ## Source: apps/docs/content/core.md
 
@@ -1313,6 +1338,14 @@ When changing both price and quantity, put both commands in one batch. A subscri
 If the second command tries to overwrite a computed field, the engine rejects the batch and discards the first change. A field error during evaluation can remain on a committed document. Inspect the change set and the [validation status](./validation.md) before saving.
 
 For TypeScript, use `execute(commands)` when you already have the complete list. Use `batch()` when later commands depend on staged reads. The JavaScript binding sends each callback write to Blood for immediate validation. Blood can prepare independent numeric changes together. A callback batch reports them in declaration order. An immediate `execute()` preserves command order for independent writes. Repeated writes and shared formulas use the transaction journal so formulas see the combined values. The [command measurements](../../../docs/BLOOD-BENCHMARKS.md#commands) time the callback form.
+
+## State transitions
+
+Suppose `count` starts at 0, `next` computes `count + 1`, and `can` computes `count < 2`. The plan `{"updates":{"count":"next"},"condition":"can"}` copies the current value of `next` to `count`. Preview shows 1 and leaves the stored value at 0. Repeating up to five times commits twice and stops at 2.
+
+Each entry in `updates` maps an input destination to a source path. All reads happen before writes, so a step can swap two inputs. Only Booleans and numeric 0 or 1, including exact decimals, are valid guards. Omit the guard for an unconditional step. A false guard skips the step. Missing values and invalid guards fail.
+
+The engine checks the staged destinations and any additional paths named in `validate`. A failed check discards that step. Earlier steps remain committed. Use deterministic callbacks because preview and execution can invoke them separately. See the [method table](./api.md#state-transitions) for each language.
 
 ## Observe the result
 
@@ -2258,6 +2291,17 @@ Use the existence, value and error flags to [distinguish missing fields from nul
 
 Use a synchronous projection for previews. See the [worked example](./transactions.md).
 
+## State transitions
+
+Use a [guarded step](./transactions.md#state-transitions) to feed computed values back into inputs. The TypeScript runner takes a name. Other bindings take the plan directly.
+
+| Host | Preview | Commit | Repeat |
+| --- | --- | --- | --- |
+| TypeScript | `steps.previewTransition(name)` | `steps.transition(name)` | `steps.repeat(name, limit)` |
+| Python | `engine.preview_transition(plan)` | `engine.transition(plan)` | `engine.repeat(plan, limit)` |
+| .NET | `engine.PreviewTransition(plan)` | `engine.Transition(plan)` | `engine.Repeat(plan, limit)` |
+| C | `wt_engine_preview_transition` | `wt_engine_transition` | `wt_engine_repeat` |
+
 ## Validate and extend
 
 | Host       | Candidate check                   | Function registration         | Plugin registration         |
@@ -2408,6 +2452,12 @@ Read [saving and restoring](./state.md) before writing an array patch or changin
 
 See the [JSON protocol](../../../docs/BLOOD-ABI.md) for request shapes and byte limits.
 
+## State transitions
+
+Use a `StateTransition` dictionary such as `plan = {"updates": {"count": "next"}, "condition": "can"}`. With `next` defined as `count + 1`, `engine.preview_transition(plan)` previews the increment and `engine.transition(plan)` commits it. Both return a `ChangeSet` or `None` for a false guard. `engine.repeat(plan, 5)` returns the number of completed steps. On failure, inspect `TransitionRepeatError.executed_count` and `__cause__`.
+
+Each update maps a destination input to a source field. The engine reads all sources before writing, then validates destinations and any extra paths in `validate`. A rejected step leaves earlier commits intact. See the [counter example](./transactions.md#state-transitions).
+
 ## Source: apps/docs/content/dotnet-api.md
 
 # .NET API
@@ -2516,6 +2566,12 @@ An explicit `new WtRuntime()` loads a packaged native asset. `new WtRuntime(libr
 | `session.Dispose()`                                                         | Release this session handle.                                                                          |
 
 Check the raw response's `ok` property. A transport failure can occur after a command committed. See [direct session requests](../../../bindings/dotnet/README.md#direct-session-requests) and the [JSON protocol](../../../docs/BLOOD-ABI.md).
+
+## State transitions
+
+Create a plan with `var plan = new StateTransition(new Dictionary<string, string> { ["count"] = "next" }, Condition: "can");`. With `next` defined as `count + 1`, `engine.PreviewTransition(plan)` previews the increment and `engine.Transition(plan)` commits it. Both return a `ChangeSet` or `null` for a false guard. `engine.Repeat(plan, 5)` returns the number of completed steps. On failure, inspect `TransitionRepeatException.ExecutedCount` and `InnerException`.
+
+Each update maps a destination input to a source field. The engine reads all sources before writing, then validates destinations and any extra paths in `Validate`. A rejected step leaves earlier commits intact. See the [counter example](./transactions.md#state-transitions).
 
 ## Source: apps/docs/content/c-api.md
 
@@ -2648,6 +2704,12 @@ Use `NULL` for JSON null. Constructors return owned references. Getter functions
 | `wt_json_new_object(entries, count)`   | Copy keys and retain values from `wt_json_entry` pairs. The last value for a key wins.             |
 | `wt_json_retain(value)`                | Acquire a reference you can keep.                                                                  |
 | `wt_json_release(value)`               | Release an owned reference. Safe for `NULL`.                                                       |
+
+## State transitions
+
+Pass a borrowed JSON plan such as `{"updates":{"count":"next"},"condition":"can"}` to `wt_engine_preview_transition(engine, plan, &change)` or `wt_engine_transition(engine, plan, &change)`. Both return true on success. A false guard sets `change` to NULL. Release a non-null reply with `wt_json_release`. Use `size_t executed` with `wt_engine_repeat(engine, plan, 5, &executed)`. On a failed step the function returns false and preserves the count of completed steps. Read `wt_engine_error_code(engine)` for the failure.
+
+Each update maps a destination input to a source field. The engine reads all sources before writing, then validates destinations and any extra paths in `validate`. A rejected step leaves earlier commits intact. See the [counter example](./transactions.md#state-transitions).
 
 ## Source: docs/BLOOD-ABI.md
 
@@ -2794,6 +2856,12 @@ Send `{"cell":"qty"}` for a compact response. A present null is encoded as `{"ex
 ## Host extensions
 
 The high-level SDKs handle the exchanges below. A direct host keeps callback identities, resources and subscription handles in its process. Use the same session for the complete exchange. Never put executable code in a snapshot.
+
+### State transitions
+
+Send `{"transitionPlan":{"updates":{"count":"next"},"condition":"can","validate":["total"]}}` on an idle compiled session. Keys in `updates` must identify writable inputs. The response includes ordered `commands` and validation `paths`. A false guard returns success without either member. Planning reads committed values and never writes.
+
+Keep exclusive ownership through the step. Begin a stage, apply each command with normal plugin derivation and seal the stage. Reject nonempty `errors` or any non-null entry in `visibilityErrorChanges`. Obtain named validator inputs using the staged `validationInputs` query and the returned paths. Send `{"stage":{"read":{"transitionCheck":{"plan":{"updates":{"count":"next"},"condition":"can","validate":["total"]},"context":{}}}}}` with the original plan and staged validator outcomes. Blood rechecks field declarations and requires a ready validation report. Discard on error or preview. Otherwise commit the sealed stage. Repeat starts with a fresh plan for each iteration.
 
 ### Staged derivation
 
@@ -3531,6 +3599,10 @@ This branch implements the WellTaut 0.3.0 calculation and rules engine in Blood,
 For a first calculation, choose [TypeScript](../bindings/typescript/README.md), [Python](../bindings/python/README.md), [.NET](../bindings/dotnet/README.md) or [C](../bindings/c/README.md). Each program uses a package from the extracted SDK. They print `24.98` and `37.47` for two different quantities of the same item.
 
 With workspace dependencies installed, run `pnpm run docs:dev` and open the documentation at `http://127.0.0.1:4300/docs`. The language selector follows you through previews, validation, sorting, saved state and extension examples. The version menu also opens the 0.3.1 npm guide.
+
+## State transitions
+
+All four bindings support [guarded state transitions](../apps/docs/content/transactions.md#state-transitions) in SDK 0.0.2. The [API table](../apps/docs/content/api.md#state-transitions) maps preview, commit and repeat to each language. The extension examples exercise a counter, a false guard and a partially completed run.
 
 ## Run an invoice
 
@@ -4445,6 +4517,15 @@ plugins and deliver the current schema to that set alone.
 - Use only `--wt-*` tokens in component code. Do not put color literals in components. Define the
   values once in the exported `@welltaut/react/styles.css`. `apps/shared/theme.css` aliases
   `--wt-*` explicitly.
+
+#### State transitions
+
+A transition reads its guard and all sources from the committed document before applying any destination write.
+Blood prepares the ordered commands. Bindings run plugin derivations and supply named validator outcomes against
+the staged document. Recheck destination metadata after derivation and require successful evaluation and ready
+validation for the selected paths. Preview discards the candidate. Each completed iteration is an independent
+transaction, so a failed iteration preserves the completed prefix. TypeScript retains its deterministic preview
+and execute contract and its private reference planner for parity tests.
 
 ### 4.9 History and migrations
 
@@ -6029,6 +6110,9 @@ Additional graph and core exports from `@welltaut/core`:
 
 ### `EngineTransitions` (TypeScript)
 
+The Blood SDK also supports [transitions in Python, .NET and C](apps/docs/content/api.md#state-transitions).
+Those bindings accept a plan directly. The TypeScript API names each plan when constructing the runner.
+
 Use named transitions to feed computed values into inputs between evaluations. All methods are synchronous.
 Each `StateTransition` maps destination input paths to source field paths in `updates`.
 
@@ -7486,7 +7570,7 @@ Recurrent memory rounds to 12 places between steps. Each lesson retains the last
 ## Structure
 
 The framework-independent builders create typed matrices, flat schema fields and metadata.
-The TypeScript core exports `EngineTransitions` for synchronous, validated feedback.
+The workbook uses `EngineTransitions` for synchronous, validated feedback. The [Blood SDK](../../../apps/docs/content/api.md#state-transitions) supports the same steps in Python, .NET and C.
 React uses `useWtEngine`, `useEngineVersion`, a per-lesson `EngineHistory` and memoized `useWtField` consumers.
 The standalone entry point imports the shared demo theme and the workbook tokens from `src/styles.css`.
 The CSS modules cover the lesson shell, matrix canvas, textbook view and debugger. The theme test checks token use and inline styles.
@@ -8901,6 +8985,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+### Added
+
+- State transitions in the Blood SDK for TypeScript, Python, .NET and C. Preview simultaneous input updates, commit one validated step or repeat until a guard stops the run.
+- A local CI runner for workspace, SDK, browser, consumer and benchmark checks.
 
 ### Breaking changes
 
@@ -10904,6 +10993,17 @@ pnpm run check
 - Run `pnpm run format` before checking file lengths with `pnpm run lint:lines`.
   See [formatting rules](./FORMATTING.md#file-length) for the 600-line target and 800-line limit.
 - All checks must pass before a pull request is ready.
+
+## Check before pushing
+
+Run `pnpm run ci:local` for the local CI matrix. To rerun individual jobs, pass one or more names, for example `pnpm run ci:local sdk invoice`. The script stops at the first failure.
+
+- `pnpm run ci:local apps` builds Blood and runs the demo app consumers (`apps/site`, `apps/react/ai-by-hand`, `apps/react/invoice-demo`, and `apps/edge/rules-api`), matching `.github/workflows/demos.yml`. `pnpm run ci:local site` is a focused rerun of the site tests alone.
+- `node24` and `node26` install the frozen workspace and run the full checks. Node 24 also runs the docs browser suite, React 18 compatibility and Node 22 packed consumers. Set `WT_NODE22`, `WT_NODE24` and `WT_NODE26` to absolute node executable paths when needed. Install the Playwright browser with `pnpm --filter @welltaut/docs exec playwright install --only-shell chromium`.
+- `sdk` needs the [SDK toolchain](docs/BLOOD.md#run-an-invoice), uv, json-c, the .NET SDKs, Cypress and Chrome. It exercises the packages, documentation, Wasmtime versions, release selection, browser demos and Worker. For a single-platform build, the selection test checks that the release gate rejects the archive and uses the host runtime in the remaining test cases. Set `WT_WASMTIME_PYTHON` to reuse a Python environment with the pinned Wasmtime version.
+- `invoice` starts the Angular demo on port 4200 and runs Cypress in Chrome. `benchmarks` builds the workspace, checks work budgets, prints the benchmark report and verifies release artifacts.
+
+Run from a development checkout with Bash and pnpm 11.0.9. Registry access is needed for isolated consumers. When Node 22 or workerd is missing, the runner uses npm exec to fetch a pinned version. These jobs use the local OS and toolchain. GitHub still verifies the six native targets, Linux measurements and protected release operations. The script never publishes.
 
 ## Layout
 

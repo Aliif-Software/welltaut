@@ -29,7 +29,8 @@ public sealed partial class WtEngine
         }
     }
 
-    private ChangeSet Staged(Action apply, bool preview, Action<IReadOnlyEngineView, ChangeSet>? read = null)
+    private ChangeSet Staged(Action apply, bool preview, Action<IReadOnlyEngineView, ChangeSet>? read = null,
+        Action<JsonElement>? check = null)
     {
         var started = Request(new("stage", new Message("begin")), false);
         var pending = true;
@@ -39,7 +40,12 @@ public sealed partial class WtEngine
             remaining = started.GetProperty("maxDerivedCommands").GetInt32();
             staged = true;
             apply();
-            var reply = Stage(preview ? "seal" : "finish");
+            var reply = Stage(preview || check != null ? "seal" : "finish");
+            if (check != null)
+            {
+                check(reply);
+                if (!preview) reply = Stage("commit");
+            }
             pending = preview;
             staged = false;
             if (!preview) return Publish(reply);
@@ -81,14 +87,16 @@ public sealed partial class WtEngine
             var reply = Request(new(preview ? "preview" : "batch", batch));
             return preview ? new ChangeSet(reply) : Publish(reply);
         }
-        return Staged(() =>
+        return Staged(() => StageCommands(batch), preview, read);
+    }
+
+    private void StageCommands(EngineCommand[] batch)
+    {
+        foreach (var command in batch)
         {
-            foreach (var command in batch)
-            {
-                Stage("apply", command);
-                Derive(command);
-            }
-        }, preview, read);
+            Stage("apply", command);
+            Derive(command);
+        }
     }
 
     /// <summary>Apply commands and plugin derivations as one atomic transaction.</summary>

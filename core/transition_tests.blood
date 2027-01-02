@@ -1,0 +1,44 @@
+namespace welltaut
+
+test "transition plans snapshot swaps and check paths before a false condition" {
+    let live = new_live_session()
+    let _ = execute_command(mut live, r#"{"compile":{"inputs":{"a":1,"b":2,"off":false,"text":"1"},"rules":{"sum":"a+b"}}}"#)?
+    let plan = execute_command(mut live, r#"{"transitionPlan":{"updates":{"a":"b","b":"a"},"validate":["sum"]}}"#)?
+    assert plan.contains(r#""path":"a","payload":2"#)
+    assert plan.contains(r#""path":"b","payload":1"#)
+    assert plan.contains(r#""paths":["a","b","sum"]"#)
+    assert !execute_command(mut live, r#"{"transitionPlan":{"updates":{"a":"b"},"condition":"off"}}"#)?.contains("commands")
+    assert issue_code(mut live, r#"{"transitionPlan":{"updates":{"a":"b"},"conditon":"off"}}"#) == "WT_INVALID_COMMAND"
+    assert issue_code(mut live, r#"{"transitionPlan":{"updates":{"sum":"a"},"condition":"off"}}"#) == "WT_INVALID_COMMAND"
+    assert issue_code(mut live, r#"{"transitionPlan":{"updates":{"a":"b"},"condition":"text"}}"#) == "WT_INVALID_COMMAND"
+    assert issue_code(mut live, r#"{"transitionPlan":{"updates":{"a":"b"},"validate":["missing"]}}"#) == "WT_INVALID_COMMAND"
+    assert live.revision == 1 && live.past.is_empty()
+}
+
+test "transition checks dependent validation on the sealed candidate" {
+    let live = new_live_session()
+    let _ = execute_command(mut live, r#"{"compile":{"schema":{"n":{"value":1},"next":{"rule":"n+1"},"total":{"rule":"n*2","validations":[{"rule":"value < 4","message":"too much"}]}}}}"#)?
+    let _ = execute_command(mut live, r#"{"stage":{"begin":null}}"#)?
+    assert issue_code(mut live, r#"{"transitionPlan":{"updates":{"n":"next"}}}"#) == "WT_TRANSACTION_ALREADY_ACTIVE"
+    let _ = execute_command(mut live, r#"{"stage":{"apply":{"path":"n","value":2}}}"#)?
+    let unsealed = r#"{"stage":{"read":{"transitionCheck":{"plan":{"updates":{"n":"next"}}}}}}"#
+    assert issue_code(mut live, unsealed) == "WT_INVALID_COMMAND"
+    let _ = execute_command(mut live, r#"{"stage":{"seal":null}}"#)?
+    let _ = execute_command(mut live, unsealed)?
+    let check = r#"{"stage":{"read":{"transitionCheck":{"plan":{"updates":{"n":"next"},"validate":["total"]}}}}}"#
+    assert issue_code(mut live, check) == "WT_INVALID_COMMAND"
+    let _ = execute_command(mut live, r#"{"stage":{"discard":null}}"#)?
+    assert as_number(live.engine.read("n")?)? == 1.0
+    assert live.revision == 1 && live.past.is_empty()
+}
+
+test "transition plans handle decimal guards, decimal inputs, and missing or failed sources" {
+    let live = new_live_session()
+    let _ = execute_command(mut live, r#"{"compile":{"schema":{"d":{"value":"1","precision":"DECIMAL"},"zero":{"rule":"0","precision":"DECIMAL"},"num":{"value":2},"empty":{},"bad":{"rule":"1 / zero"}}}}"#)?
+    let enabled = execute_command(mut live, r#"{"transitionPlan":{"updates":{"d":"num"},"condition":"d"}}"#)?
+    assert enabled.contains(r#""path":"d","payload":"2.0""#)
+    assert !execute_command(mut live, r#"{"transitionPlan":{"updates":{"d":"num"},"condition":"zero"}}"#)?.contains("commands")
+    assert issue_code(mut live, r#"{"transitionPlan":{"updates":{"d":"empty"}}}"#) == "WT_INVALID_COMMAND"
+    assert issue_code(mut live, r#"{"transitionPlan":{"updates":{"d":"bad"}}}"#) == "WT_INVALID_COMMAND"
+    assert live.revision == 1 && live.past.is_empty()
+}

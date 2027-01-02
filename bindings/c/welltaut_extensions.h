@@ -139,6 +139,11 @@ wt_json *wt_engine_dispatch(wt_engine *engine, wt_json *command);
 
 wt_json *wt_engine_execute(wt_engine *engine, wt_json *commands);
 wt_json *wt_engine_preview(wt_engine *engine, wt_json *commands);
+/* A false condition succeeds with *change == NULL. Release a non-null
+ * change with wt_json_release. Repeat reports committed steps even on failure. */
+bool wt_engine_preview_transition(wt_engine *engine, wt_json *plan, wt_json **change);
+bool wt_engine_transition(wt_engine *engine, wt_json *plan, wt_json **change);
+bool wt_engine_repeat(wt_engine *engine, wt_json *plan, size_t limit, size_t *executed);
 /* The callback's view and change are borrowed for this call only. */
 typedef bool (*wt_projection)(void *user, const wt_view *view, wt_json *change);
 bool wt_engine_with_preview(wt_engine *engine, wt_json *commands, wt_projection project, void *user);

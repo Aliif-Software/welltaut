@@ -12,9 +12,6 @@ on:
       - apps/docs/src/catalog.mjs
       - apps/docs/src/examples.mjs
       - apps/edge/rules-api/**
-      - apps/react/invoice-demo/**
-      - apps/shared/**
-      - apps/site/**
       - bindings/**
       - conformance/**
       - core/**

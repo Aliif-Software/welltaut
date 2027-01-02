@@ -17,6 +17,17 @@ pnpm run check
   See [formatting rules](./FORMATTING.md#file-length) for the 600-line target and 800-line limit.
 - All checks must pass before a pull request is ready.
 
+## Check before pushing
+
+Run `pnpm run ci:local` for the local CI matrix. To rerun individual jobs, pass one or more names, for example `pnpm run ci:local sdk invoice`. The script stops at the first failure.
+
+- `pnpm run ci:local apps` builds Blood and runs the demo app consumers (`apps/site`, `apps/react/ai-by-hand`, `apps/react/invoice-demo`, and `apps/edge/rules-api`), matching `.github/workflows/demos.yml`. `pnpm run ci:local site` is a focused rerun of the site tests alone.
+- `node24` and `node26` install the frozen workspace and run the full checks. Node 24 also runs the docs browser suite, React 18 compatibility and Node 22 packed consumers. Set `WT_NODE22`, `WT_NODE24` and `WT_NODE26` to absolute node executable paths when needed. Install the Playwright browser with `pnpm --filter @welltaut/docs exec playwright install --only-shell chromium`.
+- `sdk` needs the [SDK toolchain](docs/BLOOD.md#run-an-invoice), uv, json-c, the .NET SDKs, Cypress and Chrome. It exercises the packages, documentation, Wasmtime versions, release selection, browser demos and Worker. For a single-platform build, the selection test checks that the release gate rejects the archive and uses the host runtime in the remaining test cases. Set `WT_WASMTIME_PYTHON` to reuse a Python environment with the pinned Wasmtime version.
+- `invoice` starts the Angular demo on port 4200 and runs Cypress in Chrome. `benchmarks` builds the workspace, checks work budgets, prints the benchmark report and verifies release artifacts.
+
+Run from a development checkout with Bash and pnpm 11.0.9. Registry access is needed for isolated consumers. When Node 22 or workerd is missing, the runner uses npm exec to fetch a pinned version. These jobs use the local OS and toolchain. GitHub still verifies the six native targets, Linux measurements and protected release operations. The script never publishes.
+
 ## Layout
 
 - `packages/core`: engine, parser, dependency graph, schema transform, validation, history, and migrations.

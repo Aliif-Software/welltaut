@@ -338,6 +338,7 @@ pnpm run benchmark:blood:report   # Measure the packaged WebAssembly engine
 pnpm run benchmark:blood:startup  # Compare first use, repeated invoices and memory
 pnpm run build             # Build all packages and apps
 pnpm run build:blood       # Build the Blood WebAssembly and native artifacts
+pnpm run ci:local         # Run the local pre-push matrix described in CONTRIBUTING.md
 pnpm run check:blood       # Run Blood lint, conformance tests, and SDK verification
 pnpm run sdk:blood         # Pack and check the cross-language SDK archive
 pnpm run verify:blood      # Verify the SDK archive and consumer packages

@@ -172,9 +172,13 @@ priv fn add_evaluation(mut report: ValidationReport, s: Session, path: str) {
     }
 }
 
+priv fn report_ready(report: ValidationReport) -> bool {
+    report.verified && report.errors.is_empty() && report.pending.is_empty() && report.failures.is_empty()
+}
+
 priv fn report_json(report: ValidationReport) -> str {
     let valid = report.errors.is_empty()
-    let ready = report.verified && valid && report.pending.is_empty() && report.failures.is_empty()
+    let ready = report_ready(report)
     let data = "{\"valid\":$valid,\"ready\":$ready,\"results\":${std.json.encode(report.results)}"
     data.push(",\"errorsByPath\":${std.json.encode(report.errors)},\"evaluationErrors\":${std.json.encode(report.failures)}")
     if !report.unverified.is_empty() { data.push(",\"unverifiedPaths\":${std.json.encode(report.unverified)}") }

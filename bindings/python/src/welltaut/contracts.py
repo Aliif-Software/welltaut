@@ -24,6 +24,14 @@ def _snapshot(value: _T) -> _T:
     return value
 
 
+class StateTransition(TypedDict):
+    """Copy each source to its destination from one snapshot."""
+
+    updates: dict[str, str]
+    condition: NotRequired[str]
+    validate: NotRequired[list[str]]
+
+
 class Command(TypedDict):
     type: Literal["SET_VALUE", "DELETE", "RESET", "PATCH_METADATA", "APPEND_ITEM", "REMOVE_ITEM", "MOVE_ITEM"]
     path: str

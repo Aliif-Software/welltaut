@@ -16,6 +16,7 @@ The `main` branch builds SDK 0.0.2 as local packages. Its behavior includes the 
 - [Build the SDK](docs/BLOOD.md) or start with an extracted archive.
 - Start with an invoice in [TypeScript](bindings/typescript/README.md), [Python](bindings/python/README.md), [.NET](bindings/dotnet/README.md) or [C](bindings/c/README.md).
 - [API by task](apps/docs/content/api.md) maps host-specific method names.
+- [State transitions](apps/docs/content/transactions.md#state-transitions) copy computed values into inputs. Preview, commit and repeat work in all four languages. A failed iteration keeps prior commits.
 - [Edits and previews](apps/docs/content/transactions.md), [validation](apps/docs/content/validation.md), [collections](apps/docs/content/collections.md), [saved state](apps/docs/content/state.md) and [extensions](apps/docs/content/extensions.md) include complete examples in every host.
 - [JSON protocol](docs/BLOOD-ABI.md) describes native and WebAssembly requests, sessions, callbacks and buffer ownership.
 - [Troubleshooting](apps/docs/content/troubleshooting.md) covers missing values, decimal output, validation and loading problems.

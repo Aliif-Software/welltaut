@@ -1,0 +1,50 @@
+name: Demo Consumers
+
+on:
+  pull_request:
+    paths: &inputs
+      - .github/actions/setup-sdk/**
+      - .github/workflows/demos.yml
+      - apps/edge/rules-api/**
+      - apps/react/ai-by-hand/**
+      - apps/react/invoice-demo/**
+      - apps/shared/**
+      - apps/site/**
+      - bindings/typescript/**
+      - conformance/consumer.config.mjs
+      - conformance/demo-consumers.sh
+      - core/**
+      - packages/**
+      - pattern_core/**
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - scalar_core/**
+      - scripts/blood*
+      - scripts/build-blood.sh
+      - scripts/setup-blood-ci.py
+      - tsconfig.json
+  push:
+    branches: [main]
+    paths: *inputs
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: demo-consumers-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apps:
+    name: Test demo apps against Blood WASM
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      BLOOD_TOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-sdk
+      - run: pnpm run test:blood:apps

@@ -134,3 +134,9 @@ On the engine's owner thread, call `wt_engine_resolve_async` with the callback's
 Keep the engine on one thread. Stop or detach outstanding application work before `wt_engine_destroy`. After destruction no callback, view or ticket may be used with the engine.
 
 JSON arguments and callback inputs are borrowed and read-only. Use `wt_json_parse` for input and `wt_json_text` for a borrowed serialization. Retain a reference with `wt_json_retain` to use an input after return. Release each owned JSON result with `wt_json_release`. `wt_view_value` can return `NULL` for a missing or null field. Use `wt_view_cell` to distinguish these cases. `wt_engine_error` and `wt_engine_error_code` are borrowed. Read them immediately after a failure. A transport failure closes the session because a write may already have committed.
+
+## State transitions
+
+Pass a borrowed JSON plan such as `{"updates":{"count":"next"},"condition":"can"}` to `wt_engine_preview_transition(engine, plan, &change)` or `wt_engine_transition(engine, plan, &change)`. Both return true on success. A false guard sets `change` to NULL. Release a non-null reply with `wt_json_release`. Use `size_t executed` with `wt_engine_repeat(engine, plan, 5, &executed)`. On a failed step the function returns false and preserves the count of completed steps. Read `wt_engine_error_code(engine)` for the failure.
+
+Each update maps a destination input to a source field. The engine reads all sources before writing, then validates destinations and any extra paths in `validate`. A rejected step leaves earlier commits intact.
