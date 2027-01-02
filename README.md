@@ -328,6 +328,7 @@ pnpm run docs:test:sdk     # Verify documentation examples against the extracted
 pnpm run site              # Start WellTaut site (landing, demo, playground) on :4201
 pnpm run demo:angular      # Start Angular invoice demo on :4200
 pnpm run demo:react        # Start React invoice demo on :4202
+pnpm run demo:ai-by-hand   # Start LLM by Hand workbook on :4203
 pnpm run check             # Run typecheck, lint, format:check, tests, benchmarks, build, verify:pack, docs:check, and verify:release
 pnpm run test              # Run unit and integration tests across packages, edge API, and React invoice demo
 pnpm run benchmark         # Enforce Core, React and JSON Schema benchmark budgets
@@ -351,6 +352,8 @@ apps/edge/rules-api                Cloudflare Workers + Hono stateless rules API
 apps/docs                          Static documentation and published example checks
 apps/angular/invoice-demo          Angular 22 invoice demo application
 apps/react/invoice-demo            React 19 invoice demo application
+apps/react/ai-by-hand              Interactive LLM by Hand workbook demo
+apps/site                          WellTaut landing page, demos gallery, docs shell, and playground
 core                               Blood implementation of the WellTaut engine and ABI
 bindings                           TypeScript, Python, .NET, and C SDK bindings
 conformance                        Cross-language conformance tests and SDK checks

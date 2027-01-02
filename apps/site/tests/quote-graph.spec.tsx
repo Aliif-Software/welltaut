@@ -20,17 +20,25 @@ describe('QuoteGraph', () => {
     expect(screen.getByText('Edited taxRate: 3 of 9 computed fields updated.')).toBeTruthy();
   });
 
-  it('toggles approvalNote visibility when annual discount turns off', () => {
+  it('toggles approvalNote visibility when billingCycle switches to Monthly', () => {
     const { container } = render(<QuoteGraph />);
     const approvalBefore = container.querySelector('[data-node-id="approvalNote"]');
     expect(approvalBefore?.textContent).toContain('Not required');
+    const monthly = screen.getByRole('button', { name: 'Monthly' });
+    const annual = screen.getByRole('button', { name: 'Annual' });
+    expect(annual.getAttribute('aria-pressed')).toBe('true');
+    expect(monthly.getAttribute('aria-pressed')).toBe('false');
 
-    fireEvent.click(screen.getByLabelText('annual'));
+    fireEvent.click(monthly);
+    expect(monthly.getAttribute('aria-pressed')).toBe('true');
+    expect(annual.getAttribute('aria-pressed')).toBe('false');
     const approvalAfter = container.querySelector('[data-node-id="approvalNote"]');
     expect(approvalAfter?.textContent).toContain('Required');
     expect(approvalAfter?.getAttribute('data-recomputed')).toBe('true');
 
     fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
+    expect(annual.getAttribute('aria-pressed')).toBe('true');
+    expect(monthly.getAttribute('aria-pressed')).toBe('false');
     expect(container.querySelector('[data-node-id="approvalNote"]')?.textContent).toContain('Not required');
   });
 

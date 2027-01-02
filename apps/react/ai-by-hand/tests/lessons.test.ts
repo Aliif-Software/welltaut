@@ -4,7 +4,7 @@ import { lintSchema, EngineHistory, EngineTransitions, WtValidation } from 'well
 import { set } from '../src/engine/commands';
 import { lessons } from '../src/engine/lessons';
 import { precision } from '../src/engine/softmaxMode';
-import { append, promptCommands } from '../src/engine/transformer';
+import { append, contextSize, finishSentence, promptCommands, prompts, vocab } from '../src/engine/transformer';
 import { openLesson } from './engine';
 
 lessons.forEach(({ title }, i) =>
@@ -85,4 +85,44 @@ it('excludes masked zeros from the maximum even when all allowed scores are nega
     expect(Number(engine.explain('A_0_0').value)).toBe(1);
     expect(Number(engine.explain('weight_A_0_1').value)).toBe(0);
   }
+});
+
+it('predicts complete sentences with the editable model and respects the context limit', () => {
+  const { engine } = openLesson(5);
+  const get = (path: string) => Number(engine.explain(path).value);
+  const sentences = [
+    'the cat sat on the mat.',
+    'the cat sat on the mat.',
+    'the dog ran home.',
+    'birds can fly.',
+    'the birds can fly.',
+    'the dog sat on the mat.',
+    'the cat ran home.',
+  ];
+  for (const mode of [0, 1]) {
+    engine.dispatch(set('useExp', mode));
+    for (const [index, prompt] of prompts.entries()) {
+      engine.execute(promptCommands(prompt));
+      finishSentence(engine);
+      const words = Array.from({ length: get('length') }, (_, i) => vocab[get('token_' + i)]);
+      expect(words.join(' ').replace(' .', '.')).toBe(sentences[index]);
+      expect(get('canGenerate')).toBe(0);
+    }
+  }
+  engine.execute(promptCommands(Array(contextSize).fill(0)));
+  finishSentence(engine);
+  expect(get('length')).toBe(contextSize);
+  expect(get('canGenerate')).toBe(0);
+  expect(() => promptCommands(Array(contextSize + 1).fill(0))).toThrow();
+});
+
+it('rejects missing and out of range vocabulary IDs', () => {
+  const { engine } = openLesson(5);
+  for (const id of [-1, vocab.length, 1.5, Number.NaN]) {
+    expect(() => promptCommands([id])).toThrow();
+    expect(() => append(engine, id)).toThrow();
+  }
+  const sparse: number[] = [];
+  sparse.length = 1;
+  expect(() => promptCommands(sparse)).toThrow();
 });

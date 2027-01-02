@@ -11,10 +11,17 @@ export const GRAPH_WIDTH = 1116;
 export const GRAPH_HEIGHT = 482;
 export const NODE_WIDTH = 208;
 
+export const BillingCycle = {
+  Monthly: 'monthly',
+  Annual: 'annual',
+} as const;
+
+export type BillingCycle = (typeof BillingCycle)[keyof typeof BillingCycle];
+
 export type QuoteNodeId =
   | 'unitPrice'
   | 'seats'
-  | 'annual'
+  | 'billingCycle'
   | 'couponPct'
   | 'taxRate'
   | 'subtotal'
@@ -27,7 +34,7 @@ export type QuoteNodeId =
   | 'approvalNote'
   | 'perSeat';
 
-export type QuoteInputId = 'unitPrice' | 'seats' | 'annual' | 'couponPct' | 'taxRate';
+export type QuoteInputId = 'unitPrice' | 'seats' | 'billingCycle' | 'couponPct' | 'taxRate';
 
 export type QuoteColumn = {
   readonly id: 'inputs' | 'pricing' | 'summary' | 'outputs';
@@ -51,7 +58,7 @@ export type QuoteNodeSpec = {
   readonly y: number;
   readonly height: number;
   readonly formula?: string;
-  readonly format: 'currency' | 'decimal' | 'integer' | 'boolean' | 'text';
+  readonly format: 'currency' | 'decimal' | 'integer' | 'billingCycle' | 'text';
   readonly precision: PrecisionMode;
   readonly dependsOn: readonly QuoteNodeId[];
 };
@@ -82,14 +89,14 @@ export const QUOTE_NODES: readonly QuoteNodeSpec[] = [
     dependsOn: [],
   },
   {
-    id: 'annual',
-    label: 'annual',
+    id: 'billingCycle',
+    label: 'billingCycle',
     role: 'input',
     column: 'inputs',
     x: 16,
-    y: 200,
-    height: 60,
-    format: 'boolean',
+    y: 198,
+    height: 64,
+    format: 'billingCycle',
     precision: PrecisionMode.Standard,
     dependsOn: [],
   },
@@ -138,10 +145,10 @@ export const QUOTE_NODES: readonly QuoteNodeSpec[] = [
     x: 300,
     y: 176,
     height: 72,
-    formula: 'IF(annual, ROUND(subtotal * 0.15, 2), 0)',
+    formula: `IF(billingCycle == '${BillingCycle.Annual}', ROUND(subtotal * 0.15, 2), 0)`,
     format: 'currency',
     precision: PrecisionMode.Decimal,
-    dependsOn: ['annual', 'subtotal'],
+    dependsOn: ['billingCycle', 'subtotal'],
   },
   {
     id: 'promoDiscount',
@@ -248,7 +255,12 @@ export type QuoteEdge = {
 export const QUOTE_EDGES: readonly QuoteEdge[] = [
   { id: 'unitPrice-subtotal', from: 'unitPrice', to: 'subtotal', d: 'M 224 70 C 262 70 262 84 300 84' },
   { id: 'seats-subtotal', from: 'seats', to: 'subtotal', d: 'M 224 140 C 262 140 262 110 300 110' },
-  { id: 'annual-planDiscount', from: 'annual', to: 'planDiscount', d: 'M 224 230 C 262 230 262 212 300 212' },
+  {
+    id: 'billingCycle-planDiscount',
+    from: 'billingCycle',
+    to: 'planDiscount',
+    d: 'M 224 230 C 262 230 262 212 300 212',
+  },
   { id: 'couponPct-promoDiscount', from: 'couponPct', to: 'promoDiscount', d: 'M 224 308 C 262 308 262 328 300 328' },
   { id: 'subtotal-planDiscount', from: 'subtotal', to: 'planDiscount', d: 'M 404 132 L 404 176' },
   { id: 'planDiscount-promoDiscount', from: 'planDiscount', to: 'promoDiscount', d: 'M 404 248 L 404 292' },
@@ -279,7 +291,7 @@ export const QUOTE_EDGES: readonly QuoteEdge[] = [
 export type QuoteInputs = {
   readonly unitPrice: string;
   readonly seats: number;
-  readonly annual: boolean;
+  readonly billingCycle: BillingCycle;
   readonly couponPct: string;
   readonly taxRate: string;
 };
@@ -287,7 +299,7 @@ export type QuoteInputs = {
 export const INITIAL_QUOTE_INPUTS: QuoteInputs = {
   unitPrice: '129.95',
   seats: 8,
-  annual: true,
+  billingCycle: BillingCycle.Annual,
   couponPct: '0.10',
   taxRate: '0.0825',
 };
@@ -299,11 +311,11 @@ function createQuoteSchema(inputs: QuoteInputs): WtSchema {
   return {
     unitPrice: { value: inputs.unitPrice, precision: PrecisionMode.Decimal },
     seats: { value: inputs.seats },
-    annual: { value: inputs.annual },
+    billingCycle: { value: inputs.billingCycle },
     couponPct: { value: inputs.couponPct, precision: PrecisionMode.Decimal },
     taxRate: { value: inputs.taxRate, precision: PrecisionMode.Decimal },
     subtotal: { rule: 'unitPrice * seats' },
-    planDiscount: { rule: 'IF(annual, ROUND(subtotal * 0.15, 2), 0)' },
+    planDiscount: { rule: `IF(billingCycle == '${BillingCycle.Annual}', ROUND(subtotal * 0.15, 2), 0)` },
     promoDiscount: { rule: 'ROUND((subtotal - planDiscount) * couponPct, 2)' },
     savings: { rule: 'planDiscount + promoDiscount' },
     taxable: { rule: 'subtotal - savings' },
@@ -377,8 +389,8 @@ function readCell(engine: WtEngine, spec: QuoteNodeSpec): QuoteCellView {
   let display = raw;
   if (spec.format === 'currency' && raw !== '') {
     display = formatCurrency(raw);
-  } else if (spec.format === 'boolean') {
-    display = value === true ? 'Annual' : 'Monthly';
+  } else if (spec.format === 'billingCycle') {
+    display = value === BillingCycle.Annual ? 'Annual' : 'Monthly';
   }
   return { raw, display, visible, errorCode: null, decimal: node.decimal === true };
 }

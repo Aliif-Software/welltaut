@@ -1,17 +1,18 @@
 import { useWtField } from '@welltaut/react';
 import { useLayoutEffect, useRef, useState, memo } from 'react';
-import { canonicalDecimal, CommandType, type WtValidation } from 'welltaut';
+import { canonicalDecimal, type WtValidation } from 'welltaut';
 
+import { set } from '../engine/commands';
 import { format } from '../format';
 
 import s from './matrix.module.css';
 
 function decimalDraft(text: string) {
-  if (!/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(text)) return;
+  if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(text)) return;
   return text
     .replace(/^\+/, '')
     .replace(/^(-?)\./, (_, sign) => sign + '0.')
-    .replace(/\.$/, '');
+    .replace(/\.(?=[eE]|$)/, '');
 }
 
 type Props = {
@@ -117,7 +118,7 @@ export const Cell = memo(function Cell({
               } catch {
                 // A rejected draft must also remove any previously correct answer.
               }
-              validation.engine.dispatch({ type: CommandType.SetValue, path: input, payload });
+              validation.engine.dispatch(set(input, payload));
             }
           }}
           onKeyDown={(e) => {

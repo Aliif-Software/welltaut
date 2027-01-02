@@ -17,6 +17,7 @@ const allowedSources = [
   'DESIGN.md',
   'API.md',
   'packages/json-schema/README.md',
+  'apps/react/ai-by-hand/README.md',
   'docs/BENCHMARKS.md',
   'docs/COMPARISON.md',
   'docs/MIGRATION-0.3.md',

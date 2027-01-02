@@ -39,7 +39,9 @@ export function backward(b: Workbook, parameters: Record<string, Matrix>) {
     ['H', '∂L / ∂H'],
     ['Z', '∂L / ∂Z'],
   ]) {
-    show(label, b.blocks.find((block) => block.name === field)!.cells);
+    const source = b.blocks.find((block) => block.name === field);
+    if (!source) throw new Error('Missing gradient source ' + field);
+    show(label, source.cells);
   }
   for (const [name, m] of Object.entries(parameters)) show('d_' + name, m);
   b.stage('After one step');

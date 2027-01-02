@@ -110,12 +110,14 @@ export function InvoiceSummaryPanel({
       ) : null}
 
       {!isFinalized ? (
-        <button
-          type="submit"
-          className="cursor-pointer w-full h-10 text-sm font-semibold text-on-brand bg-brand hover:bg-brand-hover rounded-md transition-colors"
-        >
-          Finalize Invoice
-        </button>
+        <div className="mt-1 flex justify-end border-t border-line pt-4">
+          <button
+            type="submit"
+            className="cursor-pointer w-full sm:w-auto h-9 px-4 text-sm font-semibold text-on-brand bg-brand hover:bg-brand-hover rounded-md transition-colors"
+          >
+            Finalize Invoice
+          </button>
+        </div>
       ) : (
         <div className="bg-surface border border-line border-l-4 border-l-brand rounded-md p-3 text-sm font-medium text-foreground">
           <p className="font-semibold">Invoice finalized.</p>

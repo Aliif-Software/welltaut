@@ -9,6 +9,7 @@ import { chromium } from 'playwright';
 import { buildDocs } from '../build.mjs';
 import { preview } from '../serve.mjs';
 import { current, pagePath, pages, previous, root } from '../src/catalog.mjs';
+import { workbookContrast } from './workbook-contrast.mjs';
 
 const require = createRequire(import.meta.url);
 const output = join(root, 'apps/docs/dist');
@@ -234,6 +235,7 @@ try {
   });
   await interactive(page);
   console.log('Invoice, language, copy, search, versions, playground and return navigation passed.');
+  await workbookContrast(page);
   await compact(page);
   console.log('Mobile menu, article navigation and theme persistence passed.');
   const routes = [

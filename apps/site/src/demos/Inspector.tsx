@@ -49,7 +49,7 @@ function Inspection({ engine, validation, trace }: Props) {
                   type="button"
                   key={key}
                   onClick={() => select(key)}
-                  className="max-w-full truncate rounded border border-line bg-surface px-2 py-1 font-mono text-brand-text hover:border-brand"
+                  className="max-w-full truncate rounded border border-muted bg-surface px-2 py-1 font-mono text-brand-text hover:border-brand-text"
                 >
                   {key}
                 </button>
@@ -88,7 +88,7 @@ function Inspection({ engine, validation, trace }: Props) {
           <div className="min-w-0 space-y-2">
             <select
               aria-label="Inspect field"
-              className="w-full rounded border border-line bg-surface p-2 font-mono"
+              className="w-full rounded border border-muted bg-surface p-2 font-mono"
               value={path}
               onChange={(e) => select(e.target.value)}
             >
@@ -130,7 +130,7 @@ export function WorkspaceTools(props: Props & { label: string }) {
           type="button"
           aria-expanded={open}
           onClick={() => setOpen(!open)}
-          className="min-h-10 rounded-md border border-line bg-surface px-3 font-medium text-brand-text hover:border-brand"
+          className="min-h-10 rounded-md border border-muted bg-surface px-3 font-medium text-brand-text hover:border-brand-text"
         >
           {open ? 'Close inspector' : 'Inspect engine'}
         </button>

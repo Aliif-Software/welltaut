@@ -104,11 +104,14 @@ export function differentiate(schema: WtSchema, { loss, parameters }: Objective)
   for (const path of order.reverse()) {
     const name = 'd_' + path;
     if (Object.hasOwn(schema, name)) throw new Error('Gradient field already exists ' + name);
-    const rule = sum(contributions.get(path)!);
+    const inputs = edges.get(path);
+    const partials = contributions.get(path);
+    if (!inputs || !partials) throw new Error('Incomplete gradient for ' + path);
+    const rule = sum(partials);
     const checked = parser.parse(rule);
     if (!checked.ok) throw new Error('Cannot generate gradient ' + name + ': ' + checked.error.message);
     gradients[name] = { rule };
-    for (const [dep, term] of edges.get(path)!) {
+    for (const [dep, term] of inputs) {
       const terms = contributions.get(dep) ?? [];
       terms.push(term);
       contributions.set(dep, terms);

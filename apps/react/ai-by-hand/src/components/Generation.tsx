@@ -1,6 +1,6 @@
 import type { WtEngine } from 'welltaut';
 
-import { append, prompts, promptCommands, vocab } from '../engine/transformer';
+import { append, contextSize, finishSentence, prompts, promptCommands, vocab } from '../engine/transformer';
 import { format } from '../format';
 
 import s from '../workbook.module.css';
@@ -21,6 +21,11 @@ export function Generation({ engine, read, value, change, clear, hidden, select,
   const stopped = value('canGenerate') !== '1';
   const temp = Number(read('temperature'));
   const ids = Array.from({ length: n }, (_, i) => Number(value('token_' + i)));
+  const sentence = ids
+    .map((k) => vocab[k])
+    .join(' ')
+    .replaceAll(' .', '.');
+  const ended = sentence.endsWith('.');
   const best = Number(read('argmax'));
   const masked = ['prob_0', 'best', 'argmax', 'ties_0_0'].some((key) => hidden.has(key));
   return (
@@ -40,10 +45,15 @@ export function Generation({ engine, read, value, change, clear, hidden, select,
             </option>
           ))}
         </select>
-        <strong>{ids.map((k) => vocab[k]).join(' ')}</strong>
-        <small>{n} / 4</small>
+        <strong aria-live="polite">{ended ? sentence.charAt(0).toUpperCase() + sentence.slice(1) : sentence}</strong>
+        <small>
+          {n} / {contextSize}
+        </small>
         <button disabled={stopped || !Number.isFinite(best)} onClick={() => append(engine)}>
           Next Token
+        </button>
+        <button disabled={stopped || !Number.isFinite(best)} onClick={() => finishSentence(engine)}>
+          Finish sentence
         </button>
         <label>
           Temperature {temp}
@@ -56,16 +66,18 @@ export function Generation({ engine, read, value, change, clear, hidden, select,
             onChange={(e) => change('temperature', +e.target.value)}
           />
         </label>
-        {[0.5, 1, 2].map((t) => (
-          <button
-            key={t}
-            onMouseEnter={() => change('temperature', t, true)}
-            onMouseLeave={clear}
-            onClick={() => change('temperature', t)}
-          >
-            {t}×
-          </button>
-        ))}
+        <div className={s.presets}>
+          {[0.5, 1, 2].map((t) => (
+            <button
+              key={t}
+              onMouseEnter={() => change('temperature', t, true)}
+              onMouseLeave={clear}
+              onClick={() => change('temperature', t)}
+            >
+              {t}×
+            </button>
+          ))}
+        </div>
       </div>
       <div className={s.words}>
         {vocab.map((word, i) => {
@@ -74,7 +86,7 @@ export function Generation({ engine, read, value, change, clear, hidden, select,
             <button
               key={p}
               disabled={stopped}
-              aria-pressed={!masked && best === i}
+              aria-pressed={!stopped && !masked && best === i}
               className={!masked && value(p) !== read(p) ? s.changed : ''}
               onMouseEnter={() => point(p)}
               onMouseLeave={() => point('')}
@@ -89,11 +101,11 @@ export function Generation({ engine, read, value, change, clear, hidden, select,
         })}
       </div>
       <small>
-        {n === 4
+        {n === contextSize && !ended
           ? 'Context full. Undo or choose another prompt.'
           : stopped
             ? 'End of sequence. Undo or choose another prompt.'
-            : 'Next Token chooses the highest probability. Click a word to append it instead.'}
+            : 'Next Token picks the most likely word. Finish sentence repeats that step. Click a word to choose it yourself.'}
       </small>
     </section>
   );

@@ -1,7 +1,22 @@
 import { Fragment, useId, useLayoutEffect, useRef, useState } from 'react';
 
 import type { WorkbookLinks } from '../engine/lessons';
-import { branches, expand, orderArrivals, route, svgPath, tracks, type Point, type Port, type Track } from './routing';
+import {
+  barriers,
+  branches,
+  branchRoute,
+  expand,
+  orderArrivals,
+  laneSpacing,
+  route,
+  svgPath,
+  tracks,
+  touchesRun,
+  type Box,
+  type Point,
+  type Port,
+  type Track,
+} from './routing';
 
 import s from './matrix.module.css';
 
@@ -13,12 +28,21 @@ type Props = {
 };
 
 type Tone = 'up' | 'down' | 'ancestor' | 'base';
-type Drawing = { tone: Tone; segments: { d: string; shared: boolean }[] };
+type Drawing = { tone: Tone; compact: boolean; segments: { d: string; shared: boolean }[] };
 type Bundle = { tone: Tone; paths: Point[][]; exit?: Port };
 type Cached = { points: Point[]; port: number };
 
 const order = { base: 0, ancestor: 1, up: 2, down: 3 };
 const clearance = 9;
+const laneMargin = clearance * 3;
+const sideInset = 2;
+const tightGap = 5;
+const arrowInset = 4;
+const tipSpacing = { minimum: 10, normal: 11, compact: 8, arrivalShift: 4, sharedEdgeWidth: 40, exitShift: 18 };
+
+function exposed([tip, exit]: Port) {
+  return Math.hypot(tip[0] - exit[0], tip[1] - exit[1]) <= clearance;
+}
 
 function ports(grid: DOMRect, selection: DOMRect[], labelCount: number, offset = 0, outbound = false): Port[] {
   const first = selection[0];
@@ -75,22 +99,49 @@ function ports(grid: DOMRect, selection: DOMRect[], labelCount: number, offset =
   return result;
 }
 
+type Plan = 'nearest' | 'reverse' | 'opposite' | 'center' | 'outer' | 'upper' | 'lower';
+
 function measure(svg: SVGSVGElement, links: Props['links'], background: Map<string, Cached>, fullTrace: boolean) {
-  const paper = svg.parentElement!;
+  // Retry only when a previous reservation forced a crossing. A different
+  // input order or exit can leave the constrained approach unobstructed.
+  let best = layout(svg, links, background, fullTrace, 'nearest');
+  for (const plan of ['reverse', 'opposite', 'center', 'outer', 'upper', 'lower'] as const) {
+    if (!best.conflicts) break;
+    const alternative = layout(svg, links, background, fullTrace, plan);
+    if (alternative.routes >= best.routes && alternative.conflicts < best.conflicts) best = alternative;
+  }
+  return best.lines;
+}
+
+function layout(
+  svg: SVGSVGElement,
+  links: Props['links'],
+  background: Map<string, Cached>,
+  fullTrace: boolean,
+  plan: Plan,
+) {
+  const paper = svg.parentElement;
+  if (!paper) return { lines: [], conflicts: 0, routes: 0 };
+  let conflicts = 0;
+  let routes = 0;
   const origin = svg.getBoundingClientRect();
+  const outside = ([x, y]: Point) =>
+    origin.width > 0 && (x < origin.left + 2 || y < origin.top + 2 || x > origin.right - 2 || y > origin.bottom - 2);
+  const compact = plan === 'upper' || plan === 'lower';
   const obstacles = Array.from(paper.querySelectorAll('h2, .' + s.caption + ', .' + s.axes + ', .' + s.rowLabel))
     .map((el) => el.getBoundingClientRect())
     .filter((rect) => rect.width)
-    .map((rect) => expand(rect, 5));
+    .map((rect) => expand(rect, compact ? 2 : 5));
   const rows = new Set<number>();
   const grids = new Map(
-    Array.from(paper.querySelectorAll<HTMLElement>('[data-block]'), (el) => {
+    Array.from(paper.querySelectorAll<HTMLElement>('[data-block]')).flatMap((el) => {
       const block = el.getBoundingClientRect();
-      const grid = el.querySelector('[role=group]')!.getBoundingClientRect();
+      const grid = el.querySelector('[role=group]')?.getBoundingClientRect();
+      if (!grid || !el.dataset.block) return [];
       rows.add(block.top);
       if (grid.width) obstacles.push(expand(grid, clearance));
       const labelCount = el.querySelectorAll('.' + s.rowLabel).length;
-      return [el.dataset.block!, { el, block, grid, labelCount }] as const;
+      return [[el.dataset.block, { el, block, grid, labelCount }] as const];
     }),
   );
   const tops = [...rows];
@@ -101,22 +152,48 @@ function measure(svg: SVGSVGElement, links: Props['links'], background: Map<stri
     Array.from(el.querySelectorAll('.' + tone), (cell) => cell.getBoundingClientRect());
 
   const occupied: (Track & { source: string })[] = [];
+  const protectedRuns: Box[] = [];
   const tips: Point[] = [];
+  let sharedExit: Point | undefined;
+  let sharedSide = false;
   const available = (ports: Port[], used = tips) => {
-    const free = ports.filter(([[x, y]]) => used.every(([u, v]) => Math.hypot(x - u, y - v) >= 10));
-    return free.length ? free : ports;
+    const free = ports.filter(([[x, y]]) => used.every(([u, v]) => Math.hypot(x - u, y - v) >= tipSpacing.minimum));
+    if (free.length) return free;
+    // Compact rows may not fit the full gap. Still prefer an unused tip.
+    const unused = ports.filter(([[x, y]]) => used.every(([u, v]) => x !== u || y !== v));
+    return unused.length ? unused : ports;
   };
-  const upstream = new Map(
-    Array.from(
-      paper.querySelectorAll<HTMLElement>('.' + s.up + ', .' + s.ancestor),
-      (cell) => [cell.dataset.path!, cell.getBoundingClientRect()] as const,
-    ),
-  );
+  const upstream = new Map<string, DOMRect>();
+  for (const cell of paper.querySelectorAll<HTMLElement>('.' + s.up + ', .' + s.ancestor)) {
+    if (cell.dataset.path) upstream.set(cell.dataset.path, cell.getBoundingClientRect());
+  }
   const selectedPath = selected?.dataset.path;
   const direct = new Set(Array.from(paper.querySelectorAll<HTMLElement>('.' + s.up), (cell) => cell.dataset.path));
-  const incoming = new Set(Array.from(paper.querySelectorAll('.' + s.up), (cell) => cell.closest('[data-block]'))).size;
-  for (const [name, parents] of links) {
-    const end = grids.get(name)!;
+  const inputBlocks = new Set(
+    Array.from(paper.querySelectorAll('.' + s.up), (cell) => cell.closest<HTMLElement>('[data-block]')?.dataset.block),
+  );
+  const multipleOutputs =
+    new Set(Array.from(paper.querySelectorAll('.' + s.down), (cell) => cell.closest('[data-block]'))).size > 1;
+  const downstream: Point[][] = [];
+  const incoming = inputBlocks.size;
+  const inputGrids = Array.from(inputBlocks, (name) => (name === undefined ? undefined : grids.get(name)?.grid)).filter(
+    (grid) => grid !== undefined,
+  );
+  // When inputs approach from opposite sides, keep the output between them.
+  const splitInputs =
+    focus.length &&
+    inputGrids.some((grid) => grid.right <= focus[0].left) &&
+    inputGrids.some((grid) => grid.left >= focus[0].right);
+  const sharedEdge = incoming === 2 && focus.length > 0 && Math.round(focus[0].width) >= tipSpacing.sharedEdgeWidth;
+  // Reserve downstream runs first. Incoming diagonals can then choose a
+  // different approach instead of skimming the outgoing line at a shallow angle.
+  const selectedBlock = selected?.closest<HTMLElement>('[data-block]')?.dataset.block;
+  const destinationsInOrder = [...links];
+  if (selectedBlock)
+    destinationsInOrder.sort(([, a], [, b]) => Number(b.has(selectedBlock)) - Number(a.has(selectedBlock)));
+  for (const [name, parents] of destinationsInOrder) {
+    const end = grids.get(name);
+    if (!end) continue;
     // A highlighted block can contain several unrelated rows. Keep only
     // the cell pairs on this particular edge of the upstream graph.
     const edges = Array.from(parents, ([parent, pairs]) => {
@@ -127,11 +204,24 @@ function measure(svg: SVGSVGElement, links: Props['links'], background: Map<stri
       const targets = [...new Set(active.map(([, to]) => to))];
       // A same-row source can reach either slot equally well. Route
       // sources from above or below first so they get the nearer slot.
-      const sameRow = grids.get(parent)!.block.top === end.block.top;
-      return { parent, sources, targets, sameRow };
+      const start = grids.get(parent);
+      const sameRow = start?.block.top === end.block.top;
+      // Nested approaches need the nearest source to reserve the inside lane
+      // and first tip before a farther source routes around it.
+      const gap = start
+        ? Math.hypot(
+            Math.max(0, start.grid.left - end.grid.right, end.grid.left - start.grid.right),
+            Math.max(0, start.grid.top - end.grid.bottom, end.grid.top - start.grid.bottom),
+          )
+        : Infinity;
+      return { parent, sources, targets, sameRow, gap };
     });
     const traced = edges.filter((edge) => edge.sources.length);
-    if (traced.length > 1) edges.sort((a, b) => Number(a.sameRow) - Number(b.sameRow));
+    // A shared exit blocks one side of the selected edge. Give the nearest
+    // input the inner lane before routing the other input around it.
+    const nested = name === selectedBlock && sharedExit;
+    if (traced.length > 1) edges.sort((a, b) => (nested ? 0 : Number(a.sameRow) - Number(b.sameRow)) || a.gap - b.gap);
+    if (name === selectedBlock && (plan === 'reverse' || plan === 'center' || plan === 'lower')) edges.reverse();
     const approaches: Track[] = [];
     const arrivals: Point[] = [];
     const destinations = new Map<string, Point[][]>();
@@ -145,8 +235,8 @@ function measure(svg: SVGSVGElement, links: Props['links'], background: Map<stri
     }
     for (const edge of edges) {
       const { parent, sources, targets } = edge;
-      const start = grids.get(parent)!;
-      if (start === end) continue;
+      const start = grids.get(parent);
+      if (!start || start === end) continue;
       const outputs = start.el.contains(selected) ? related(end.el, s.down) : [];
       const immediate = selectedPath && targets.includes(selectedPath) && sources.some((path) => direct.has(path));
       const tone: Tone = immediate ? 'up' : outputs.length ? 'down' : sources.length ? 'ancestor' : 'base';
@@ -160,22 +250,97 @@ function measure(svg: SVGSVGElement, links: Props['links'], background: Map<stri
       const source = tone + ':' + parent + (ancestor ? ':' + sources.join(',') : '');
       const bundle: Bundle = bundles.get(source) ?? { tone, paths: [] };
       bundles.set(source, bundle);
-      const inputCells = sources.map((path) => upstream.get(path)!);
-      const targetCells = targets.map((path) => (path === selectedPath ? focus[0] : upstream.get(path)!));
+      const inputCells = sources.map((path) => upstream.get(path)).filter((cell) => cell !== undefined);
+      const targetCells = targets
+        .map((path) => (path === selectedPath ? focus[0] : upstream.get(path)))
+        .filter((cell) => cell !== undefined);
+      const entrySign = inputGrids[0]?.right < focus[0]?.left ? 1 : -1;
+      const polarity = plan === 'opposite' || plan === 'lower' ? -1 : 1;
       const from = ports(
         start.grid,
         outputs.length ? focus : inputCells,
         start.labelCount,
-        outputs.length && incoming === 1 ? -10 : 0,
+        outputs.length && incoming === 1 ? entrySign * polarity * tipSpacing.minimum : 0,
         !!outputs.length,
       );
+      // Keep the exit outside both arrowheads. For a side edge, let the
+      // route choose the end nearest its first turn around the grid.
+      if (outputs.length && sharedEdge) {
+        const centerExit =
+          plan === 'center' || plan === 'outer' || (!compact && plan !== 'opposite' && splitInputs && !same);
+        const sign = end.grid.left >= start.grid.left ? 1 : -1;
+        const shift = centerExit ? 0 : sign * polarity * tipSpacing.exitShift;
+        for (const port of from.filter(exposed)) {
+          const [tip, exit] = port;
+          if (tip[1] === exit[1]) {
+            // Opposing vertical inputs can flank a horizontal output.
+            if (plan === 'center') continue;
+            const spread = focus[0].height / 2 - sideInset;
+            if (plan === 'lower') {
+              tip[1] += spread;
+              exit[1] += spread;
+              continue;
+            }
+            if (plan !== 'upper')
+              from.push([
+                [tip[0], tip[1] + spread],
+                [exit[0], exit[1] + spread],
+              ]);
+            tip[1] -= spread;
+            exit[1] -= spread;
+            continue;
+          }
+          tip[0] += shift;
+          exit[0] += shift;
+        }
+      }
       // Let routing cost choose the near side of the range. Formula order
       // can be the reverse of the approach order after wrapping.
       const count = traced.length;
-      const offsets = count < 2 || !sources.length ? [0] : count === 2 ? [-11, 11] : [-11, 0, 11];
+      const gap =
+        immediate && sharedExit && sharedExit[0] !== focus[0].left + focus[0].width / 2
+          ? tipSpacing.compact
+          : tipSpacing.normal;
+      const offsets =
+        immediate && count === 1 && tips.length
+          ? [-gap, 0, gap]
+          : count < 2 || !sources.length
+            ? [0]
+            : count === 2
+              ? [-gap, gap]
+              : [-tipSpacing.normal, 0, tipSpacing.normal];
       const candidates = offsets.flatMap((offset) =>
         ports(end.grid, outputs.length ? outputs : targetCells, end.labelCount, offset),
       );
+      // Move both incoming tips away from the outgoing bend on this edge.
+      if (immediate && sharedExit && count === 2) {
+        const center = focus[0].left + focus[0].width / 2;
+        const shift = Math.sign(center - sharedExit[0]) * tipSpacing.arrivalShift;
+        for (const [tip, exit] of candidates) {
+          if (sharedSide && tip[0] === sharedExit[0] && tip[1] === exit[1]) {
+            const middle = focus[0].top + focus[0].height / 2;
+            const direction = Math.sign(middle - sharedExit[1]);
+            if (direction === 0) continue;
+            const spread = focus[0].height / 2 - arrowInset;
+            tip[1] = exit[1] = middle + (direction * (tip[1] - middle) > 0 ? direction * spread : 0);
+            continue;
+          }
+          if (tip[1] !== sharedExit[1] || tip[0] !== exit[0]) continue;
+          tip[0] += shift;
+          exit[0] += shift;
+        }
+      }
+      // Leave the inner lane clear for inputs on a crowded edge.
+      if (outputs.length && (plan === 'outer' || plan === 'lower' || plan === 'center')) {
+        for (const [tip, exit] of [...from, ...candidates].filter(exposed)) {
+          const x = exit[0] + Math.sign(exit[0] - tip[0]) * laneSpacing;
+          const y = exit[1] + Math.sign(exit[1] - tip[1]) * laneSpacing;
+          if (!touchesRun([exit, [x, y]], obstacles)) {
+            exit[0] = x;
+            exit[1] = y;
+          }
+        }
+      }
       const to = ancestor ? available(candidates, arrivals) : tone === 'base' ? candidates : available(candidates);
       // Align facing ports across the same row when a label or cell seam
       // offsets one endpoint. Keep the original ports for other approaches.
@@ -190,16 +355,18 @@ function measure(svg: SVGSVGElement, links: Props['links'], background: Map<stri
           ]);
         }
       }
-      const top = Math.min(start.block.top, end.block.top) - clearance;
-      const bottom = Math.max(start.block.bottom, end.block.bottom) + clearance;
+      // Approaches can bend past the last block into the adjacent row.
+      const margin = immediate || outputs.length ? laneMargin : clearance;
+      const top = Math.min(start.block.top, end.block.top) - margin;
+      const bottom = Math.max(start.block.bottom, end.block.bottom) + margin;
       const slots = ancestor ? to.map(([[x, y]]) => [x - end.grid.left, y - end.grid.top]) : [];
       const key = [source, name, targets, slots, bundle.paths[0]?.[0]].join(':');
       const cached = (tone === 'base' || ancestor) && background.get(key);
-      if (cached) {
+      if (cached && cached.points.length >= 2) {
         if (ancestor) {
           const absolute: Point[] = cached.points.map(([x, y]) => [x + origin.left, y + origin.top]);
           approaches.push(...tracks(absolute));
-          arrivals.push(absolute.at(-1)!);
+          arrivals.push(absolute[absolute.length - 1]);
         }
         addPath(
           bundle,
@@ -215,18 +382,87 @@ function measure(svg: SVGSVGElement, links: Props['links'], background: Map<stri
         : tone === 'base'
           ? []
           : occupied.filter((box) => box.source !== source && box.bottom >= top && box.top <= bottom);
+      if (outputs.length && plan === 'opposite') from.reverse();
       const exits = outputs.length ? available(from) : from;
-      let points = route(bundle.exit ? [bundle.exit] : exits, to, blocked, reserved);
+      const starts = bundle.exit ? [bundle.exit] : exits;
+      const walls = immediate ? protectedRuns.filter((box) => box.bottom >= top && box.top <= bottom) : [];
+      // A side input coming from a different row can hug the grid for
+      // its final turn, leaving room for a second run beside the row label.
+      let points: Point[] = [];
+      if (compact && immediate && sharedSide && !same && sharedExit) {
+        const direction = start.grid.top < end.grid.top ? -1 : 1;
+        const side = to.filter(([tip]) => tip[0] === sharedExit?.[0]).sort(([a], [b]) => direction * (b[1] - a[1]))[0];
+        if (side) {
+          const [tip, bend] = side;
+          const approach: Point = [bend[0], bend[1] + direction * laneMargin];
+          const blockers = [...blocked, ...walls];
+          if (!touchesRun([approach, bend, tip], blockers)) {
+            points = route(starts, [[bend, approach]], blockers);
+            if (points.length) points.push(tip);
+          }
+        }
+      }
+      if (
+        outputs.length &&
+        compact &&
+        !multipleOutputs &&
+        sharedEdge &&
+        starts.length === 1 &&
+        starts[0][0][1] === starts[0][1][1]
+      ) {
+        const [tip, bend] = starts[0];
+        const y = plan === 'lower' ? start.grid.bottom + clearance : start.grid.top - clearance;
+        const turn: Point = [bend[0], y];
+        if (!touchesRun([bend, turn], blocked)) {
+          points = route([[bend, turn]], to, blocked);
+          if (points.length) points.unshift(tip);
+        }
+      }
+      if (!points.length)
+        points =
+          outputs.length && multipleOutputs
+            ? branchRoute(starts, to, blocked, downstream)
+            : walls.length
+              ? route(starts, to, [...blocked, ...walls])
+              : [];
+      // A reserved branch may reach into another row. Include every obstacle
+      // in the detour's span before accepting a route outside the original band.
+      if (points.some(([, y]) => y < top || y > bottom)) {
+        points = route(starts, to, [...obstacles, ...protectedRuns]);
+      }
+      const tight = immediate && walls.length ? protectedRuns.map((box) => expand(box, tightGap - laneSpacing)) : [];
+      if (tight.length && (!points.length || points.some(outside))) {
+        // Try a narrower gap before allowing lines to cross.
+        points = route(starts, to, [...obstacles, ...tight]);
+        if (points.some(outside)) points = [];
+      }
+      if (!points.length) points = route(starts, to, blocked, reserved);
       if (!points.length && bundle.exit) points = route(from, to, blocked, reserved);
-      if (!points.length) continue;
+      if (points.length < 2) continue;
       const port = from.findIndex(([tip]) => tip === points[0]);
       bundle.exit ??= from[port];
       if (ancestor) {
         approaches.push(...tracks(points));
-        arrivals.push(points.at(-1)!);
+        arrivals.push(points[points.length - 1]);
       } else if (tone !== 'base') {
+        routes++;
+        if (touchesRun(points, tight)) conflicts++;
+        if (points.some(outside)) conflicts++;
+        protectedRuns.push(...barriers(points));
         occupied.push(...tracks(points).map((track) => ({ ...track, source })));
-        tips.push(points.at(-1)!);
+        if (outputs.length) {
+          downstream.push(points);
+          tips.push(points[0]);
+          if (
+            sharedEdge &&
+            from[port] &&
+            (exposed(from[port]) || plan === 'outer' || plan === 'lower' || plan === 'center')
+          ) {
+            sharedExit = points[0];
+            sharedSide = points[0][1] === points[1][1];
+          }
+        }
+        tips.push(points[points.length - 1]);
       }
       const local: Point[] = points.map(([x, y]) => [x - origin.left, y - origin.top]);
       if (tone === 'base' || ancestor) background.set(key, { points: local, port });
@@ -234,12 +470,14 @@ function measure(svg: SVGSVGElement, links: Props['links'], background: Map<stri
     }
     for (const group of destinations.values()) orderArrivals(group);
   }
-  return [...bundles.values()]
+  const lines = [...bundles.values()]
     .map(({ tone, paths }) => ({
       tone,
+      compact: sharedSide && tone === 'up',
       segments: branches(paths).map(({ points, shared }) => ({ d: svgPath(points, undefined, !shared), shared })),
     }))
     .sort((a, b) => order[a.tone] - order[b.tone]);
+  return { lines, conflicts, routes };
 }
 
 export function Connections({ links, context, path, fullTrace }: Props) {
@@ -248,19 +486,21 @@ export function Connections({ links, context, path, fullTrace }: Props) {
   const [lines, draw] = useState<Drawing[]>([]);
   const background = useRef(new Map<string, Cached>());
   useLayoutEffect(() => {
-    const svg = ref.current!;
+    const svg = ref.current;
+    const paper = svg?.parentElement;
     background.current.clear();
-    if (typeof ResizeObserver === 'undefined') return;
+    if (!svg || !paper || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(() => {
       background.current.clear();
       draw(measure(svg, links, background.current, fullTrace));
     });
-    observer.observe(svg.parentElement!);
-    for (const block of svg.parentElement!.querySelectorAll('[data-block]')) observer.observe(block);
+    observer.observe(paper);
+    for (const block of paper.querySelectorAll('[data-block]')) observer.observe(block);
     return () => observer.disconnect();
   }, [context, links, fullTrace]);
   useLayoutEffect(() => {
-    if (typeof ResizeObserver !== 'undefined') draw(measure(ref.current!, links, background.current, fullTrace));
+    if (ref.current && typeof ResizeObserver !== 'undefined')
+      draw(measure(ref.current, links, background.current, fullTrace));
   }, [context, links, path, fullTrace]);
   return (
     <svg ref={ref} className={s.connections} aria-hidden>
@@ -277,7 +517,15 @@ export function Connections({ links, context, path, fullTrace }: Props) {
             refY="6"
             orient="auto"
           >
-            <path d="M2 2 L9 6 L2 10" fill="none" />
+            <path
+              d="M2 2 L9 6 L2 10"
+              fill="none"
+              transform={
+                lines.some((line) => line.tone === tone && line.compact)
+                  ? 'translate(9 6) scale(0.62) translate(-9 -6)'
+                  : undefined
+              }
+            />
           </marker>
         ))}
       </defs>

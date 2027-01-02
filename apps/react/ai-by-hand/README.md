@@ -2,13 +2,17 @@
 
 Run `pnpm demo:ai-by-hand` from the repository root and open http://localhost:4203.
 Run `pnpm --filter @welltaut/ai-by-hand run check` for type checking, lint, formatting, tests and the production build.
+After building `@welltaut/site`, run `node apps/docs/tests/workbook-routing.mjs` (or add `--quick`) to verify rendered connector geometry across viewports.
 
 ## Try the workbook
 
 - Open Self-attention and select a score. Inspect its query row and transposed key column.
+  Turn on **Textbook view** to see the selected cell as a diagram. The arrows step through matching factors in a dot product or individual formula references. Select any diagram cell or formula value to follow it.
+  Select a field in the formula to follow it. Use the chevrons beside ƒ𝑥 to go back or forward through selected fields without undoing edits.
+  Expand **Calculation steps** for intermediate values or **Used by** to follow a result into another visible cell. Short calculations open automatically in the desktop sidebar.
   Clear **Full trace** to show only the selected cell’s immediate inputs and outputs. Check it to follow the inputs through every upstream grid.
   Right-click a cell, press **Shift+F10** on a focused cell, or use **Inspect** to expand the actual field dependencies and see their full decimal values. Shift+right-click keeps the browser menu.
-  Expand a numbered step to compare its formula with the substituted values. Select a field to see its own steps, then use **Back** to return to the previous calculation.
+  Expand a numbered step to see pseudocode, intermediate values and the path taken through each IF. The original formula and substituted values appear below it. Select a field to see its own steps, then use **Back** to return to the previous calculation.
 - Hover a stepper, mask switch, temperature preset or training step to preview a change.
   Click to commit. Typed matrix edits preview while you type. Press Enter or leave the field to commit
   once, or press Escape to discard the draft. Use Ctrl or Command with Z to undo and add Shift to redo. Ctrl+Y also redoes an edit.
@@ -23,7 +27,8 @@ Run `pnpm --filter @welltaut/ai-by-hand run check` for type checking, lint, form
   invalidate the previous improvement. Training pauses if rounding leaves every parameter unchanged.
   **Check gradient** compares the analytical derivative to two speculative loss measurements.
 - In Tiny LLM, choose a starter prompt and append the most probable token or choose a word.
-  The hand-set model stops at a period or four tokens. The first maximum wins ties.
+  **Finish sentence** repeats the highest-probability choice until a period or the seven-token limit, including the prompt. Undo steps back one token at a time. The first maximum wins ties.
+  Try “the cat”, “the dog” or “birds” with the default weights to compare different endings.
 - The recurrent-state and Q-learning labs use the same transition API. Try changing a recurrent input
   between steps or alternating actions in the one-state environment.
 
@@ -57,6 +62,6 @@ Recurrent memory rounds to 12 places between steps. Each lesson retains the last
 
 The framework-independent builders create typed matrices, flat schema fields and metadata.
 The TypeScript core exports `EngineTransitions` for synchronous, validated feedback.
-React uses `useWtEngine`, a per-lesson `EngineHistory` and memoized `useWtField` consumers.
+React uses `useWtEngine`, `useEngineVersion`, a per-lesson `EngineHistory` and memoized `useWtField` consumers.
 The standalone entry point imports the shared demo theme and the workbook tokens from `src/styles.css`.
-The CSS modules cover the lesson shell and matrix canvas. The theme test checks token use and inline styles.
+The CSS modules cover the lesson shell, matrix canvas, textbook view and debugger. The theme test checks token use and inline styles.

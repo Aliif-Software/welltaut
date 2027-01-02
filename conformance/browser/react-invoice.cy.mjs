@@ -54,7 +54,7 @@ describe('Demo gallery on mobile', () => {
     cy.visit('/demos', { onBeforeLoad: (win) => win.localStorage.setItem('theme', 'light') });
     cy.get('main a[href^="/demos/"]').then((links) => {
       const routes = [...links].map((link) => link.pathname).filter((path) => path.split('/').length === 3);
-      expect(routes).not.to.be.empty;
+      expect(routes.length).to.be.greaterThan(0);
       for (const route of routes) {
         cy.get('main a[href="' + route + '"]').click();
         cy.location('pathname').should('equal', route);

@@ -1,5 +1,6 @@
-import { CommandType, type WtEngine, type WtSchema } from 'welltaut';
+import { type WtEngine, type WtSchema } from 'welltaut';
 
+import { set } from './commands';
 import type { Block, Matrix, Workbook } from './matrixBuilder';
 
 const matches = (answer: string, path: string) =>
@@ -68,10 +69,10 @@ export function clearAnswers(engine: WtEngine, targets: Block[], target: string)
       const node = board.get(p);
       return node?.kind === 'value' && node.value !== null;
     })
-    .map((path) => ({ type: CommandType.SetValue, path, payload: null }));
+    .map((path) => set(path, null));
   if (commands.length) {
     const previous = String(engine.explain('practiceExit').value);
     const count = Number(previous.split(':')[0]) + 1;
-    engine.execute([...commands, { type: CommandType.SetValue, path: 'practiceExit', payload: count + ':' + target }]);
+    engine.execute([...commands, set('practiceExit', count + ':' + target)]);
   }
 }

@@ -70,7 +70,7 @@ function advance(previous: Step, point: Point): Step {
   };
 }
 
-const separation = 7;
+export const laneSpacing = 7;
 
 export function tracks(points: Point[]): Track[] {
   const result: Track[] = [];
@@ -79,8 +79,8 @@ export function tracks(points: Point[]): Track[] {
       [u, v] = points[i];
     if (x !== u && y !== v) continue;
     const vertical = x === u;
-    const dx = vertical ? separation : 0,
-      dy = vertical ? 0 : separation;
+    const dx = vertical ? laneSpacing : 0,
+      dy = vertical ? 0 : laneSpacing;
     result.push({
       vertical,
       left: Math.min(x, u) - dx,
@@ -92,10 +92,40 @@ export function tracks(points: Point[]): Track[] {
   return result;
 }
 
+// A diagonal cannot be represented by one axis-aligned track. Cover it
+// with short overlapping boxes so nearby ports remain reachable.
+export function barriers(points: Point[]): Box[] {
+  const boxes: Box[] = [];
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1],
+      b = points[i];
+    const diagonal = a[0] !== b[0] && a[1] !== b[1];
+    const count = diagonal ? Math.min(12, Math.ceil(euclidean(a, b) / 32)) : 1;
+    let [x, y] = a;
+    for (let step = 1; step <= count; step++) {
+      const u = a[0] + ((b[0] - a[0]) * step) / count;
+      const v = a[1] + ((b[1] - a[1]) * step) / count;
+      boxes.push(
+        expand(
+          { left: Math.min(x, u), right: Math.max(x, u), top: Math.min(y, v), bottom: Math.max(y, v) },
+          laneSpacing,
+        ),
+      );
+      x = u;
+      y = v;
+    }
+  }
+  return boxes;
+}
+
+export function touchesRun(path: Point[], runs: Box[]) {
+  return path.some((point, i) => i > 0 && runs.some((box) => crosses(path[i - 1], point, box)));
+}
+
 function overlaps(a: Track, b: Track) {
   if (a.vertical !== b.vertical) return false;
-  if (a.vertical) return Math.abs(a.left - b.left) < separation && a.top < b.bottom && a.bottom > b.top;
-  return Math.abs(a.top - b.top) < separation && a.left < b.right && a.right > b.left;
+  if (a.vertical) return Math.abs(a.left - b.left) < laneSpacing && a.top < b.bottom && a.bottom > b.top;
+  return Math.abs(a.top - b.top) < laneSpacing && a.left < b.right && a.right > b.left;
 }
 
 export function route(from: Port[], to: Port[], obstacles: Box[], occupied: Track[] = []): Point[] {
@@ -104,6 +134,12 @@ export function route(from: Port[], to: Port[], obstacles: Box[], occupied: Trac
   if (!occupied.length || !tracks(shortest).some((a) => occupied.some((b) => overlaps(a, b)))) return shortest;
   const detour = search(from, to, obstacles, occupied, direct);
   return detour.length ? detour : shortest;
+}
+
+// Keep all branches on the same grid of bends. Charge less for following
+// a run already drawn from this source, so nearby forks share a trunk.
+export function branchRoute(from: Port[], to: Port[], obstacles: Box[], paths: Point[][]) {
+  return search(from, to, obstacles, [], { length: Infinity, points: [] }, paths.flatMap(tracks));
 }
 
 // A shortest rectilinear path can slide its turns onto lines through
@@ -115,6 +151,7 @@ function search(
   obstacles: Box[],
   occupied: Track[],
   direct: ReturnType<typeof diagonal>,
+  trunk: Track[] = [],
 ): Point[] {
   const boxes: (Box | Track)[] = [...obstacles, ...occupied];
 
@@ -139,6 +176,23 @@ function search(
       if (!('vertical' in box) || box.vertical) down.fill(1, offset + left + 1, offset + end);
     }
   }
+  const sharedCost = 0.25;
+  function move(step: Step, point: Point) {
+    const next = advance(step, point);
+    const [x, y] = step.point;
+    if (
+      trunk.some(
+        (run) =>
+          run.vertical === next.vertical &&
+          (run.vertical
+            ? x === run.left + laneSpacing && Math.min(y, point[1]) >= run.top && Math.max(y, point[1]) <= run.bottom
+            : y === run.top + laneSpacing && Math.min(x, point[0]) >= run.left && Math.max(x, point[0]) <= run.right),
+      )
+    ) {
+      next.length = step.length + sharedCost * manhattan(step.point, point);
+    }
+    offer(next);
+  }
   const best = new Map<number, Step>();
   const queue: Step[] = [];
   function offer(step: Step) {
@@ -160,7 +214,8 @@ function search(
   }
   let finish: Step | undefined;
   while (queue.length) {
-    const current = queue.pop()!;
+    const current = queue.pop();
+    if (!current) break;
     if (current.length >= direct.length || (finish && current.length >= finish.length)) break;
     const [x, y] = current.point;
     for (const [tip, exit] of to) {
@@ -172,10 +227,10 @@ function search(
       j = ys.indexOf(y);
     const k = j * width + i;
     if (best.get(k * 2 + Number(current.vertical)) !== current) continue;
-    if (i && !right[k - 1]) offer(advance(current, [xs[i - 1], y]));
-    if (i + 1 < width && !right[k]) offer(advance(current, [xs[i + 1], y]));
-    if (j && !down[k - width]) offer(advance(current, [x, ys[j - 1]]));
-    if (j + 1 < ys.length && !down[k]) offer(advance(current, [x, ys[j + 1]]));
+    if (i && !right[k - 1]) move(current, [xs[i - 1], y]);
+    if (i + 1 < width && !right[k]) move(current, [xs[i + 1], y]);
+    if (j && !down[k - width]) move(current, [x, ys[j - 1]]);
+    if (j + 1 < ys.length && !down[k]) move(current, [x, ys[j + 1]]);
   }
   if (!finish || direct.length < finish.length) return direct.points;
   const points: Point[] = [];
@@ -193,24 +248,25 @@ function search(
 export function orderArrivals(paths: Point[][]) {
   for (const axis of [0, 1] as const) {
     const normal = 1 - axis;
-    const runs = paths.filter((path) => {
-      const tip = path.at(-1)!,
-        bend = path.at(-2)!,
+    const runs = paths.flatMap((path) => {
+      const tip = path.at(-1),
+        bend = path.at(-2),
         previous = path.at(-3);
-      return previous && tip[axis] === bend[axis] && previous[normal] === bend[normal];
+      if (!tip || !bend || !previous || tip[axis] !== bend[axis] || previous[normal] !== bend[normal]) return [];
+      return [{ path, bend, previous }];
     });
-    runs.sort((a, b) => a.at(-3)![axis] - b.at(-3)![axis]);
+    runs.sort((a, b) => a.previous[axis] - b.previous[axis]);
     for (const [i, a] of runs.entries()) {
       for (const b of runs.slice(i + 1)) {
-        const endA = a.at(-1)!,
-          endB = b.at(-1)!;
-        const bendA = a.at(-2)!,
-          bendB = b.at(-2)!;
+        const endA = a.path[a.path.length - 1],
+          endB = b.path[b.path.length - 1];
+        const bendA = a.bend,
+          bendB = b.bend;
         if (endA[normal] !== endB[normal] || endA[axis] <= endB[axis]) continue;
         if ((bendA[normal] - endA[normal]) * (bendB[normal] - endB[normal]) <= 0) continue;
-        if (a.at(-3)![axis] >= endB[axis] || b.at(-3)![axis] <= endA[axis]) continue;
-        a[a.length - 1] = endB;
-        b[b.length - 1] = endA;
+        if (a.previous[axis] >= endB[axis] || b.previous[axis] <= endA[axis]) continue;
+        a.path[a.path.length - 1] = endB;
+        b.path[b.path.length - 1] = endA;
         [bendA[axis], bendB[axis]] = [bendB[axis], bendA[axis]];
       }
     }
@@ -233,14 +289,8 @@ export function svgPath(points: Point[], origin: Pick<DOMRect, 'left' | 'top'> =
       c = points[i + 1];
     const before = euclidean(a, b),
       after = euclidean(b, c);
-    // Keep endpoint curves within the 9px gap outside the grid.
-    const endpoint = i === 1 || i === points.length - 2;
-    const trim = Math.min(
-      endpoint ? 7 : 10,
-      before / 2,
-      after / 2,
-      arrow && i === points.length - 2 ? after - 7 : Infinity,
-    );
+    // Finish the bend within its lane so adjacent lines cross on a straight leg.
+    const trim = Math.min(laneSpacing, before / 2, after / 2, arrow && i === points.length - 2 ? after - 7 : Infinity);
     if (trim <= 0) d += ' L' + local(b);
     else d += ' L' + local(toward(b, a, trim)) + ' Q' + local(b) + ' ' + local(toward(b, c, trim));
   }

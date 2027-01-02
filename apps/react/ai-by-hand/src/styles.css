@@ -1,9 +1,9 @@
 /* Workbook roles derived from the shared demo palette. */
 :root {
+  --workbook-page: var(--color-page);
   --workbook-cell-width: clamp(42px, 3.7vw, 56px);
   --workbook-cell-height: 35px;
   --workbook-cell-font: 14px;
-  --workbook-formula-height: 128px;
   --workbook-heat-low: color-mix(in srgb, var(--docs-wire) 12%, var(--color-surface));
   --workbook-heat-medium: color-mix(in srgb, var(--docs-wire) 23%, var(--color-surface));
   --workbook-heat-high: color-mix(in srgb, var(--docs-wire) 34%, var(--color-surface));
@@ -13,23 +13,25 @@
   --workbook-correct: var(--color-ok);
   --workbook-correct-surface: var(--color-ok-soft);
   --workbook-dot: var(--color-line);
-  --workbook-connector: var(--color-line-hover);
+  --workbook-boundary: color-mix(in srgb, var(--color-muted) 82%, var(--color-surface));
+  --workbook-connector: var(--workbook-boundary);
+  --workbook-solid: var(--color-brand-text);
+  --workbook-on-solid: var(--color-surface);
   --workbook-computed: color-mix(in srgb, var(--color-inset) 45%, var(--color-surface));
   --workbook-editable: color-mix(in srgb, var(--color-code-key) 7%, var(--color-surface));
-  --workbook-editable-line: color-mix(in srgb, var(--color-code-key) 55%, var(--color-surface));
+  --workbook-editable-line: color-mix(in srgb, var(--color-code-key) 85%, var(--color-surface));
   --workbook-upstream: color-mix(in srgb, var(--color-code-number) 17%, var(--color-surface));
   --workbook-upstream-line: var(--color-code-number);
   --workbook-downstream: var(--color-code-selection);
-  --workbook-downstream-line: var(--docs-wire);
-  --workbook-preview: color-mix(in srgb, var(--color-code-literal) 18%, var(--color-surface));
+  --workbook-downstream-line: var(--docs-focus);
+  --workbook-preview: color-mix(in srgb, var(--color-code-literal) 11%, var(--color-surface));
   --workbook-shadow: 0 3px 7px color-mix(in srgb, var(--color-foreground) 4%, transparent);
 }
 
 @media (max-width: 850px) {
   :root {
     --workbook-cell-width: 40px;
-    --workbook-cell-font: 12px;
-    --workbook-formula-height: 146px;
+    --workbook-cell-font: 13px;
   }
 }
 
@@ -37,7 +39,23 @@
   [data-large-workbook] {
     --workbook-cell-height: clamp(24px, 4vh - 12px, 35px);
     --workbook-cell-width: clamp(42px, 5vh - 3px, 56px);
-    --workbook-cell-font: clamp(12px, 1.4vh, 14px);
-    --workbook-formula-height: clamp(54px, 8vh - 18px, 86px);
+    --workbook-cell-font: clamp(13px, 1.5vh, 15px);
   }
+}
+
+/* Keep the same role hues in both themes. The ink also tints the cell surface. */
+:root {
+  --figure-ink: var(--color-foreground);
+  --figure-input: var(--color-code-key);
+  --figure-weight: var(--color-diagram-weight);
+  --figure-intermediate: var(--color-code-literal);
+  --figure-key: var(--color-code-number);
+  --figure-result: var(--color-ok);
+}
+
+:root.dark {
+  --workbook-page: color-mix(in srgb, var(--color-page) 75%, var(--color-scrim));
+  --workbook-computed: var(--color-page);
+  --workbook-dot: color-mix(in srgb, var(--color-line) 65%, var(--color-surface));
+  --workbook-overlay: color-mix(in srgb, var(--color-scrim) 55%, transparent);
 }

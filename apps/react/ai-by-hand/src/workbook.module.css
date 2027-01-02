@@ -1,8 +1,10 @@
 /* Navigation and lesson controls */
 .app {
-  font: 14px/1.25 var(--font-sans);
+  font: 500 15px/1.35 var(--font-sans);
+  -webkit-font-smoothing: auto;
+  -moz-osx-font-smoothing: auto;
   color: var(--color-foreground);
-  background: var(--color-page);
+  background: var(--workbook-page);
   min-height: 100vh;
 }
 .app * {
@@ -19,8 +21,13 @@
   cursor: pointer;
 }
 .app :disabled {
-  opacity: 0.38;
   cursor: default;
+}
+.app button:disabled {
+  color: var(--color-dim);
+  border-color: var(--color-line-hover);
+  background: var(--color-inset);
+  border-style: dashed;
 }
 .app :where(button:hover:enabled:not([aria-pressed='true'])) {
   color: var(--workbook-accent);
@@ -81,14 +88,14 @@
 .tabs button,
 .controls :is(button, select) {
   padding: 9px 15px;
-  font-weight: 500;
+  font-weight: 600;
   border-radius: 6px;
 }
 .tabs [aria-pressed='true'],
 .controls button[aria-pressed='true'],
 .controls .primary {
-  background: var(--color-brand);
-  color: var(--color-on-brand);
+  background: var(--workbook-solid);
+  color: var(--workbook-on-solid);
 }
 .trace {
   display: inline-flex;
@@ -98,8 +105,21 @@
   white-space: nowrap;
   cursor: pointer;
 }
-.trace input {
+.trace input[type='checkbox'] {
+  border-color: var(--workbook-boundary);
   margin: 0;
+}
+.trace input[type='checkbox']:checked {
+  background: var(--workbook-solid);
+  border-color: var(--workbook-solid);
+}
+.trace input[type='checkbox']:checked::after {
+  border-color: var(--workbook-on-solid);
+}
+.trace input[type='checkbox']:focus-visible {
+  box-shadow:
+    0 0 0 2px var(--color-surface),
+    0 0 0 4px var(--workbook-accent);
 }
 .app nav {
   justify-content: space-between;
@@ -109,14 +129,14 @@
 }
 .app nav button {
   padding: 17px 3px;
-  color: var(--color-muted);
-  font-weight: 500;
+  color: var(--color-dim);
+  font-weight: 600;
   border-bottom: 3px solid transparent;
 }
 .app nav span {
-  font: 12px var(--font-mono);
+  font: 550 12px var(--font-mono);
   margin-right: 9px;
-  color: var(--color-muted);
+  color: var(--color-dim);
 }
 .app nav [aria-current='true'] {
   color: var(--workbook-accent);
@@ -147,7 +167,7 @@
 }
 .intro p {
   margin: 7px 0 0;
-  color: var(--color-muted);
+  color: var(--color-dim);
   line-height: 1.45;
 }
 .controls {
@@ -156,7 +176,7 @@
   margin: 6px 0;
 }
 .controls :is(button, select) {
-  border: 1px solid var(--color-line);
+  border: 1px solid var(--workbook-boundary);
   background: var(--color-surface);
 }
 .controls i {
@@ -166,7 +186,7 @@
   border-radius: 12px;
   vertical-align: middle;
   margin-right: 4px;
-  background: var(--color-line-hover);
+  background: var(--color-dim);
 }
 .controls i:before {
   content: '';
@@ -177,14 +197,14 @@
   border-radius: 50%;
 }
 .controls .on {
-  background: var(--color-brand);
+  background: var(--workbook-solid);
 }
 .controls .on:before {
   margin-left: auto;
 }
 .app footer {
   padding: 16px 0 30px;
-  color: var(--color-muted);
+  color: var(--color-dim);
   font-size: 12px;
 }
 
@@ -195,7 +215,7 @@
   overflow-wrap: anywhere;
 }
 .training p {
-  color: var(--color-muted);
+  color: var(--color-dim);
 }
 .training .controls {
   margin-bottom: 10px;
@@ -207,6 +227,7 @@
   border-left: 3px solid var(--workbook-accent);
 }
 .check select {
+  border: 1px solid var(--workbook-boundary);
   background: var(--color-inset);
   padding: 5px 10px;
 }
@@ -239,6 +260,10 @@
   align-items: center;
   margin-left: auto;
 }
+.presets {
+  display: flex;
+  gap: 8px;
+}
 .generation input {
   accent-color: var(--workbook-accent);
 }
@@ -249,7 +274,7 @@
   margin: 14px 0 8px;
 }
 .words button {
-  border: 1px solid var(--color-line);
+  border: 1px solid var(--workbook-boundary);
   padding: 10px;
   background: var(--color-surface);
   border-radius: 5px;
@@ -268,10 +293,18 @@
 }
 @media (max-width: 750px) {
   .words {
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .words button {
+    padding: 6px 2px;
+  }
+  .words code {
+    display: block;
+    margin: 3px 0 0;
   }
   .generation label {
     margin: 0;
+    flex-basis: 100%;
   }
 }
 

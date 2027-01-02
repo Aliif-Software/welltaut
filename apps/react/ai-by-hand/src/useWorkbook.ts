@@ -1,5 +1,5 @@
-import { useWtEngine } from '@welltaut/react';
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useEngineVersion, useWtEngine } from '@welltaut/react';
+import { useCallback, useMemo, useState, useSyncExternalStore } from 'react';
 import { canonicalDecimal, EngineHistory, EngineTransitions, type ChangeSet } from 'welltaut';
 
 import type { DemoProps } from '../../../site/src/demos/contract';
@@ -9,7 +9,7 @@ import { buildLesson, blockDependencies } from './engine/lessons';
 function changes(result: ChangeSet) {
   const error = Object.values(result.errors)[0];
   if (error) throw new Error(`${error.path} · ${error.message}`);
-  return Object.fromEntries(Object.entries(result.changes).map(([key, value]) => [key, String(value)]));
+  return Object.fromEntries(Object.entries(result.changes).map(([key, value]) => [key, String(value ?? '')]));
 }
 
 export function useWorkbook(index: number, onTrace?: DemoProps['onTrace']) {
@@ -32,21 +32,18 @@ export function useWorkbook(index: number, onTrace?: DemoProps['onTrace']) {
         : undefined,
     [validation, workbook],
   );
-  const [preview, stage] = useState<Record<string, string>>({});
-  const [error, warn] = useState('');
-  const [trialError, reportTrial] = useState('');
-  const clear = useCallback(() => {
-    reportTrial('');
-    stage((current) => (Object.keys(current).length ? {} : current));
-  }, []);
-  useEffect(
-    () =>
-      engine.subscribe(() => {
-        clear();
-        warn('');
-      }),
-    [engine, clear],
-  );
+  const version = useEngineVersion(engine);
+  const [trialState, setTrial] = useState<{
+    version: number;
+    engine: typeof engine;
+    preview?: Record<string, string>;
+    error?: string;
+  }>();
+  const [failure, setFailure] = useState<{ version: number; engine: typeof engine; error: string }>();
+  const currentTrial = trialState?.engine === engine && trialState.version === version ? trialState : undefined;
+  const preview = currentTrial?.preview ?? {};
+  const error = failure?.engine === engine && failure.version === version ? failure.error : '';
+  const clear = useCallback(() => setTrial(undefined), []);
   const board = engine.getBlackboard();
   function value(path: string) {
     const node = board.get(path);
@@ -57,7 +54,7 @@ export function useWorkbook(index: number, onTrace?: DemoProps['onTrace']) {
   const change = useCallback(
     (path: string, payload: number | string, trial = false) => {
       clear();
-      warn('');
+      setFailure(undefined);
       try {
         const normalized = canonicalDecimal(String(payload), engine.getDecimalOptions());
         if (engine.explain(path).value === normalized) return;
@@ -69,25 +66,25 @@ export function useWorkbook(index: number, onTrace?: DemoProps['onTrace']) {
           commands.push(set('edits', String(engine.explain('nextEdits').value)));
         }
         const pending = engine.withPreview(commands, (_, cs) => changes(cs));
-        if (trial) stage(pending);
+        if (trial) setTrial({ version, engine, preview: pending });
         else engine.execute(commands);
       } catch (cause) {
-        (trial ? reportTrial : warn)(String(cause));
+        (trial ? setTrial : setFailure)({ engine, version, error: String(cause) });
       }
     },
-    [clear, engine, validation, workbook],
+    [clear, engine, validation, workbook, version],
   );
   function advance(count: number, trial = false) {
     if (!transitions) return;
     clear();
-    warn('');
+    setFailure(undefined);
     try {
       if (trial) {
         const result = transitions.previewTransition('advance');
-        if (result) stage(changes(result));
+        if (result) setTrial({ version, engine, preview: changes(result) });
       } else transitions.repeat('advance', count);
     } catch (cause) {
-      (trial ? reportTrial : warn)(String(cause));
+      (trial ? setTrial : setFailure)({ engine, version, error: String(cause) });
     }
   }
   return {
@@ -104,6 +101,6 @@ export function useWorkbook(index: number, onTrace?: DemoProps['onTrace']) {
     advance,
     history,
     historyState,
-    error: trialError || error,
+    error: currentTrial?.error ?? error,
   };
 }

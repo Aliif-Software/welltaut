@@ -40,7 +40,7 @@ const definitions = {
   'tiny-llm': {
     build: tiny,
     focus: 'prob_2',
-    description: 'Choose a prompt, preview the temperature and generate up to four tokens with causal attention.',
+    description: 'Choose a prompt and predict the next word or finish the sentence with causal attention.',
   },
   recurrent: {
     build: recurrent,
@@ -110,7 +110,8 @@ export function blockDependencies(engine: WtEngine, blocks: Block[]) {
     const edges = new Map<string, [string, string][]>();
     for (const path of block.cells.flat()) {
       for (const dep of predecessors(path)) {
-        const name = owner.get(dep)!;
+        const name = owner.get(dep);
+        if (name === undefined) throw new Error('Missing block for ' + dep);
         const pairs = edges.get(name) ?? [];
         pairs.push([dep, path]);
         edges.set(name, pairs);
@@ -129,7 +130,7 @@ export function blockDependencies(engine: WtEngine, blocks: Block[]) {
     visited.delete(path);
     return visited;
   }
-  return { parents, upstream };
+  return { parents, upstream, owner };
 }
 
 export type WorkbookLinks = ReturnType<typeof blockDependencies>;

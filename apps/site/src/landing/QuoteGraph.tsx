@@ -2,6 +2,7 @@ import { PrecisionMode } from '@welltaut/core';
 import { type CSSProperties, useMemo, useState } from 'react';
 
 import {
+  BillingCycle,
   COMPUTED_NODE_COUNT,
   createQuoteSession,
   getNodeSpec,
@@ -90,10 +91,11 @@ export function QuoteGraph() {
     setSnapshot(session.edit('seats', parsed));
   }
 
-  function toggleAnnual(checked: boolean) {
+  function selectBillingCycle(cycle: BillingCycle) {
+    setSelectedId('billingCycle');
+    if (snapshot.inputs.billingCycle === cycle) return;
     setInputError(null);
-    setSelectedId('annual');
-    setSnapshot(session.edit('annual', checked));
+    setSnapshot(session.edit('billingCycle', cycle));
   }
 
   function handleReset() {
@@ -106,17 +108,35 @@ export function QuoteGraph() {
 
   function renderInputControl(spec: QuoteNodeSpec) {
     const id = spec.id as QuoteInputId;
-    if (id === 'annual') {
+    if (id === 'billingCycle') {
       return (
-        <label className="mt-1 flex cursor-pointer items-center justify-between gap-2 text-xs text-foreground">
-          <span>{snapshot.inputs.annual ? 'Annual (15% off)' : 'Monthly'}</span>
-          <input
-            type="checkbox"
-            aria-label="annual"
-            checked={snapshot.inputs.annual}
-            onChange={(event) => toggleAnnual(event.target.checked)}
-          />
-        </label>
+        <div
+          role="group"
+          aria-label="billingCycle"
+          className="mt-1 grid grid-cols-2 rounded border border-line bg-inset p-0.5 text-xs font-medium"
+        >
+          {(
+            [
+              [BillingCycle.Monthly, 'Monthly'],
+              [BillingCycle.Annual, 'Annual'],
+            ] as const
+          ).map(([cycle, label]) => {
+            const active = snapshot.inputs.billingCycle === cycle;
+            return (
+              <button
+                key={cycle}
+                type="button"
+                aria-pressed={active}
+                onClick={() => selectBillingCycle(cycle)}
+                className={`h-6 cursor-pointer rounded-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand-text ${
+                  active ? 'bg-brand text-on-brand' : 'text-dim hover:bg-surface-hover hover:text-foreground'
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
       );
     }
     if (id === 'seats') {
@@ -207,7 +227,11 @@ export function QuoteGraph() {
         >
           <div className="flex items-center justify-between gap-2">
             <span className="truncate font-mono text-[12px] font-medium text-code-key">{spec.label}</span>
-            {spec.precision === PrecisionMode.Decimal ? <span className="text-[12px] text-muted">dec</span> : null}
+            {spec.precision === PrecisionMode.Decimal ? (
+              <span className="text-[12px] text-muted">dec</span>
+            ) : spec.id === 'billingCycle' ? (
+              <span className="shrink-0 text-[12px] text-muted">yr −15%</span>
+            ) : null}
           </div>
           {renderInputControl(spec)}
         </div>

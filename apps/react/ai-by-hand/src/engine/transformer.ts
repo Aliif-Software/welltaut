@@ -51,11 +51,34 @@ export function transformer() {
   );
   return b;
 }
-export const vocab = ['the', 'cat', 'sat', 'on', 'mat', '.'];
-export const prompts = [[0, 1], [0], [0, 4], [1, 2]];
+
+// Each token supplies one editable embedding row and one vocabulary projection column.
+// The shared embedding for mat, home and fly makes punctuation likely after each.
+type Vector = [number, number, number, number];
+const tokens: [word: string, embedding: Vector, projection: Vector][] = [
+  ['the', [1, 0, 0, 0], [0, 0, 0, 4]],
+  ['cat', [0, 1, 0, 0], [2, 0, -2, 0]],
+  ['sat', [0, 0, 3, 0], [0, 2, 0, 0]],
+  ['on', [0, 0, 0, 1], [0, 0, 3, 0]],
+  ['mat', [0, -1, 0, 0], [1.5, 0, 1.5, 1]],
+  ['.', [0, 0, -1, 0], [0, -6, 0, 0]],
+  ['dog', [0, 0, 0, -1], [1, 0, 0, 0]],
+  ['ran', [-1, 0, 0, 0], [0, 0, 0, -4]],
+  ['home', [0, -1, 0, 0], [-4, 0, 0, 0.5]],
+  ['birds', [0, 0, -1, 0], [1, 0, 0, 0]],
+  ['can', [-1, 0, 0, -1], [0, 0, -5, 0]],
+  ['fly', [0, -1, 0, 0], [-2, 0, 0, -3]],
+];
+export const vocab = tokens.map(([word]) => word);
+export const contextSize = 7;
+export const prompts = ['the cat', 'the', 'the dog', 'birds', 'the birds', 'the dog sat', 'the cat ran'].map((prompt) =>
+  prompt.split(' ').map((word) => vocab.indexOf(word)),
+);
 
 function lookup(key: string, values: string[]) {
-  return values.slice(0, -1).reduceRight((rest, v, i) => `IF(${key} == ${i}, ${v}, ${rest})`, values.at(-1)!);
+  const last = values.at(-1);
+  if (last === undefined) throw new Error('Empty lookup for ' + key);
+  return values.slice(0, -1).reduceRight((rest, v, i) => `IF(${key} == ${i}, ${v}, ${rest})`, last);
 }
 
 export function tiny() {
@@ -65,13 +88,19 @@ export function tiny() {
   b.schema.temperature.validations = [
     { rule: 'value >= 0.25 && value <= 2', message: 'Temperature must be between 0.25 and 2.' },
   ];
-  b.input('length', 2);
-  const ids = list(4, (i) => b.input('token_' + i, prompts[0][i] ?? 0));
+  b.input('length', prompts[0].length);
+  const ids = list(contextSize, (i) => b.input('token_' + i, prompts[0][i] ?? 0));
   b.stage('Vocabulary');
-  const table = b.inputMatrix('E', 6, 4, [...identity(4), [0, -1, 0, 0], [0, 0, -1, 0]], 'Token embeddings');
+  const table = b.inputMatrix(
+    'E',
+    vocab.length,
+    4,
+    tokens.map(([, embedding]) => embedding),
+    'Token embeddings',
+  );
   const x = b.grid(
     'X',
-    4,
+    contextSize,
     4,
     (i, j) =>
       lookup(
@@ -96,18 +125,19 @@ export function tiny() {
   const projection = b.inputMatrix(
     'vocabW',
     4,
-    6,
-    [
-      [0, 2, 0, 0, 1, 0],
-      [0, 0, 2, 0, 0, -2],
-      [0, 0, 0, 2, 0, -1],
-      [2, 0, 0, 0, 0, 0],
-    ],
+    vocab.length,
+    list(4, (i) => tokens.map(([, , projection]) => projection[i])),
     'Vocabulary projection',
   );
   const logits = b.matmul('logits', last, projection, 'Logits');
   b.stage('Next token');
-  const scaled = b.grid('scaled', 1, 6, (_, j) => logits[0][j] + ' / MAX(temperature, 0.25)', 'Temperature scaling');
+  const scaled = b.grid(
+    'scaled',
+    1,
+    vocab.length,
+    (_, j) => logits[0][j] + ' / MAX(temperature, 0.25)',
+    'Temperature scaling',
+  );
   const probs = b.softmaxRow('prob', scaled[0]);
   b.show('maximum', [['max_prob']], 'Maximum');
   b.show('mass', [probs.map((_, j) => 'weight_prob_' + j)], 'Numerators');
@@ -124,21 +154,36 @@ export function tiny() {
   );
   b.show('argmax', [['argmax']], 'First match');
   b.rule('lastId', lookup('length - 1', ids));
-  b.rule('canGenerate', 'IF(length < 4 && lastId != 5 && temperature >= 0.25 && temperature <= 2, 1, 0)');
+  b.rule(
+    'canGenerate',
+    `IF(length < ${contextSize} && lastId != ${vocab.indexOf('.')} && temperature >= 0.25 && temperature <= 2, 1, 0)`,
+  );
   b.rule('nextLength', 'length + 1');
   return b;
 }
 
+function validToken(id: number) {
+  return Number.isInteger(id) && id >= 0 && id < vocab.length;
+}
+
 export function promptCommands(prompt: number[]) {
-  if (prompt.length < 1 || prompt.length > 4 || prompt.some((id) => !Number.isInteger(id) || !vocab[id]))
-    throw new Error('Choose one to four vocabulary tokens.');
-  return [set('length', prompt.length), ...list(4, (i) => set('token_' + i, prompt[i] ?? 0))];
+  if (prompt.length < 1 || prompt.length > contextSize || !Array.from(prompt).every(validToken))
+    throw new Error(`Choose 1 to ${contextSize} vocabulary tokens.`);
+  return [set('length', prompt.length), ...list(contextSize, (i) => set('token_' + i, prompt[i] ?? 0))];
 }
 
 export function append(engine: WtEngine, choice?: number) {
   const n = Number(engine.explain('length').value);
   if (Number(engine.explain('canGenerate').value) !== 1) return;
   const token = choice ?? Number(engine.explain('argmax').value);
-  if (!Number.isInteger(token) || !vocab[token]) throw new Error('Invalid token selection');
+  if (!validToken(token)) throw new Error('Invalid token selection');
   engine.execute([set('token_' + n, token), set('length', String(engine.explain('nextLength').value))]);
+}
+
+export function finishSentence(engine: WtEngine) {
+  // Recompute the distribution after every token, retaining one undo step per prediction.
+  for (let i = Number(engine.explain('length').value); i < contextSize; i++) {
+    if (Number(engine.explain('canGenerate').value) !== 1) break;
+    append(engine);
+  }
 }

@@ -70,6 +70,10 @@ The `main` branch builds SDK 0.0.2 as local packages. Its behavior includes the 
 - `@welltaut/angular`: Angular 22 Signal Forms runtime services, components, directives, and SSR-safe DI providers.
 - `@welltaut/react`: hooks, form context, headless fields, and recursive node renderer.
 - `apps/edge/rules-api`: Cloudflare Workers Hono reference API running the shared invoice schema with no `nodejs_compat`.
+- `apps/angular/invoice-demo`: Angular 22 invoice demo executing the shared invoice schema.
+- `apps/react/invoice-demo`: React 19 invoice demo executing the shared invoice schema.
+- `apps/react/ai-by-hand`: interactive LLM by Hand workbook with textbook diagrams, pseudocode steps, practice grading, and undo history. See [LLM by Hand README](apps/react/ai-by-hand/README.md).
+- `apps/site`: WellTaut landing page (`QuoteGraph`), demos gallery, docs shell, and playground.
 
 ## Verification
 

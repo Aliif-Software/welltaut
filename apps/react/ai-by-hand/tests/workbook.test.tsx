@@ -55,11 +55,11 @@ it('switches between full and immediate traces without changing selection or his
   expect(highlighted('K_0_1')).toBe(true);
   expect(highlighted('mask_2_1')).toBe(true);
   expect(document.querySelector('aside')?.textContent).toContain('score_2_1');
-  expect((screen.getByText('↶ Undo') as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByText('Undo') as HTMLButtonElement).disabled).toBe(true);
   fireEvent.click(screen.getByText('Linear layer'));
   expect(toggle().checked).toBe(false);
   fireEvent.click(screen.getByText('Self-attention'));
-  fireEvent.click(screen.getByText('↺ Reset lesson'));
+  fireEvent.click(screen.getByText('Reset lesson'));
   expect(toggle().checked).toBe(false);
   fireEvent.click(toggle());
   expect(highlighted('W_K_0_1')).toBe(true);
@@ -123,8 +123,16 @@ it('changes context dimensions and restores the prompt on undo', () => {
   fireEvent.click(screen.getByText('Next Token'));
   expect(screen.getByText('the cat sat')).toBeTruthy();
   expect(cell('a_A_2_2')).toBeTruthy();
-  fireEvent.click(screen.getByText('↶ Undo'));
+  fireEvent.click(screen.getByText('Undo'));
   expect(screen.queryByLabelText('a_A_2_2')).toBeNull();
+  fireEvent.click(screen.getByText('Finish sentence'));
+  expect(screen.getByText('The cat sat on the mat.')).toBeTruthy();
+  expect((screen.getByText('Next Token') as HTMLButtonElement).disabled).toBe(true);
+  expect(document.querySelector('button[disabled][aria-pressed=true]')).toBeNull();
+  fireEvent.click(screen.getByText('Undo'));
+  expect(screen.getByText('the cat sat on the mat')).toBeTruthy();
+  fireEvent.click(screen.getByText('Redo'));
+  expect(screen.getByText('The cat sat on the mat.')).toBeTruthy();
 });
 
 it('regrades stored answers when an upstream input changes and persists them across targets', () => {
@@ -154,10 +162,10 @@ it('previews training without advancing history, then reaches the goal and rewin
   expect(cell('loss_0_0').textContent).toBe('0.12');
   fireEvent.mouseLeave(button);
   expect(cell('loss_0_0').textContent).toBe('1');
-  expect((screen.getByText('↶ Undo') as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByText('Undo') as HTMLButtonElement).disabled).toBe(true);
   fireEvent.click(screen.getByText('Run up to 5 steps'));
   expect(screen.getByText('Solved within five steps.')).toBeTruthy();
-  fireEvent.click(screen.getByText('↶ Undo'));
+  fireEvent.click(screen.getByText('Undo'));
   expect(screen.getByText('Step 2')).toBeTruthy();
 });
 
@@ -170,7 +178,7 @@ it('counts XOR edits atomically and rejects invalid drafts without changing weig
   fireEvent.click(cell('W2_0_1'));
   fireEvent.click(cell('W2_0_1 +1'));
   expect(screen.getByText(/4 \/ 4 correct · 2 edits · Solved/)).toBeTruthy();
-  fireEvent.click(screen.getByText('↶ Undo'));
+  fireEvent.click(screen.getByText('Undo'));
   expect(screen.getByText(/3 \/ 4 correct · 1 edits/)).toBeTruthy();
   fireEvent.change(cell('W2_0_0'), { target: { value: '101' } });
   expect(screen.getByRole('alert').textContent).toContain('100');
@@ -190,7 +198,7 @@ it('counts only canonical changes to XOR weights', () => {
     fireEvent.change(weight, { target: { value } });
     expect(screen.getByText(/· 1 edits/)).toBeTruthy();
   }
-  fireEvent.click(screen.getByText('↶ Undo'));
+  fireEvent.click(screen.getByText('Undo'));
   expect(screen.getByText(/· 0 edits/)).toBeTruthy();
 });
 
@@ -213,7 +221,7 @@ it('treats focused typing as a single edit and keeps rejected prefixes out of hi
   fireEvent.keyDown(weight, { ctrlKey: true, key: 'z' });
   expect(weight.value).toBe('12');
   fireEvent.blur(weight);
-  fireEvent.click(screen.getByText('↶ Undo'));
+  fireEvent.click(screen.getByText('Undo'));
   expect(weight.value).toBe('0');
 });
 
@@ -231,7 +239,7 @@ it('keeps worksheet edits and focus and limits keyboard undo to the workbook', (
   expect(document.activeElement?.textContent).toContain('Self-attention');
   fireEvent.keyDown(cell('search'), { ctrlKey: true, key: 'z' });
   expect(cell('Q_0_0').textContent).toBe('2');
-  fireEvent.click(screen.getByText('↶ Undo'));
+  fireEvent.click(screen.getByText('Undo'));
   expect(cell('Q_0_0').textContent).toBe('1');
 });
 
@@ -256,9 +264,9 @@ it('previews grades, rejects oversized answers and restores the exercise on undo
   expect(screen.getByText(/0 \/ 6 correct/)).toBeTruthy();
   fireEvent.change(answer, { target: { value: '1' } });
   fireEvent.click(screen.getByText('Explore'));
-  fireEvent.click(screen.getByText('↶ Undo'));
+  fireEvent.click(screen.getByText('Undo'));
   expect((cell('Q_0_0') as HTMLInputElement).value).toBe('1');
-  fireEvent.click(screen.getByText('↷ Redo'));
+  fireEvent.click(screen.getByText('Redo'));
   expect(cell('Q_0_0').textContent).toBe('1');
 });
 
@@ -327,7 +335,7 @@ it('requires a real training step and invalidates improvement after changing the
   fireEvent.change(cell('target_0_0'), { target: { value: '1.34' } });
   expect(screen.queryByText('Solved within five steps.')).toBeNull();
   expect(screen.getByText(/Improvement —/)).toBeTruthy();
-  fireEvent.click(screen.getByText('↺ Reset lesson'));
+  fireEvent.click(screen.getByText('Reset lesson'));
   fireEvent.change(cell('target_0_0'), { target: { value: '1.90000000001' } });
   expect(screen.queryByText('Solved within five steps.')).toBeNull();
   expect(screen.getByText(/Loss 0.00999/)).toBeTruthy();
@@ -347,8 +355,8 @@ it('anchors attention traces to the selected Q row, transposed K column and scor
   );
   try {
     render(<App />);
-    const bar = document.querySelector('aside')!;
-    for (const action of ['↶ Undo', '↷ Redo', '↺ Reset lesson', 'Inspect']) {
+    const bar = screen.getByRole('group', { name: 'Worksheet controls' });
+    for (const action of ['Undo', 'Redo', 'Reset lesson', 'Inspect']) {
       expect(bar.contains(screen.getByText(action))).toBe(true);
     }
     function bounds(element: Element, x: number, y: number, w: number, h: number) {
@@ -392,6 +400,22 @@ it('anchors attention traces to the selected Q row, transposed K column and scor
       expect(x < 90 || x > 210 || y < 280 || y > 370).toBe(true);
       expect((x === tx && (ty === 310 || ty === 340)) || (y === ty && (tx === 130 || tx === 170))).toBe(true);
     }
+
+    // Q and K arrive on the same exposed edge that the masked score leaves.
+    const mask = document.querySelector('[data-block="mask"]')!;
+    bounds(mask, 500, 270, 120, 120);
+    bounds(mask.querySelector('[role=group]')!, 500, 300, 120, 90);
+    bounds(cell('mask_0_1').parentElement!, 540, 300, 40, 30);
+    bounds(cell('Q_0_0').parentElement!, 100, 100, 60, 30);
+    bounds(cell('Q_0_1').parentElement!, 160, 100, 60, 30);
+    bounds(cell('score_0_1').parentElement!, 140, 300, 40, 30);
+    fireEvent.focus(cell('score_0_1'));
+    const incoming = Array.from(svg.querySelectorAll(':scope > path[data-tone="up"]'), (el) =>
+      Number(el.getAttribute('d')!.match(/L([\d.]+) 280$/)?.[1]),
+    );
+    const outgoing = svg.querySelector(':scope > path[data-tone="down"]')!.getAttribute('d')!;
+    expect(incoming).toHaveLength(2);
+    expect(Number(outgoing.match(/^M([\d.]+) 280/)?.[1])).toBeGreaterThanOrEqual(Math.max(...incoming) + 14);
 
     // A is level with Output. V descends from above, so its arrow must
     // take the upper slot even though the formula lists A first.
@@ -441,7 +465,9 @@ it('inspects the targeted cell by mouse or keyboard and preserves Shift+right-cl
   const back = dialog.getByRole('button', { name: /Back/ }) as HTMLButtonElement;
   expect(back.disabled).toBe(true);
   expect(dialog.getByText('With values')).toBeTruthy();
-  const toggle = () => dialog.getByRole('button', { name: 'Expand Q_0_0' });
+  expect(dialog.getByText('Pseudocode')).toBeTruthy();
+  expect(dialog.getByText('product_1 ← X_0_0 * W_Q_0_0')).toBeTruthy();
+  const toggle = () => dialog.getByRole('button', { name: /^(Expand|Collapse) Q_0_0$/ });
   fireEvent.click(toggle());
   const input = () => dialog.getByRole('button', { name: 'X_0_0' });
   const steps = dialog.getByRole('list');
@@ -458,4 +484,272 @@ it('inspects the targeted cell by mouse or keyboard and preserves Shift+right-cl
   expect(debuggerDialog()).toBeNull();
   fireEvent.keyDown(cell('X_1_1'), { key: 'F10', shiftKey: true });
   expect(debuggerDialog()?.textContent).toContain('X_1_1');
+});
+
+it('steps through attention products, follows cells and masks practice answers in textbook view', () => {
+  render(<App />);
+  const toggle = screen.getByRole('button', { name: 'Textbook view' });
+  expect(screen.queryByRole('figure')).toBeNull();
+  fireEvent.click(toggle);
+  const figure = () => screen.getByRole('figure', { name: 'Textbook view' });
+  const next = () => fireEvent.click(within(figure()).getByLabelText('Next diagram step'));
+  next();
+  expect(figure().textContent).toContain('Multiply Q_2_0 × K_0_1');
+  expect(figure().querySelectorAll('[data-active]')).toHaveLength(4);
+  next();
+  expect(figure().textContent).toContain('Multiply Q_2_1 × K_1_1');
+  fireEvent.click(within(figure()).getAllByLabelText(/^Select Q_2_1,/)[0]);
+  expect(figure().textContent).toContain('Overview');
+  expect(figure().querySelector('[data-role="weight"]')).toBeTruthy();
+  fireEvent.click(screen.getByText('Solve by Hand'));
+  expect(figure().textContent).toContain('Answer hidden');
+  expect(figure().querySelector('[data-active]')).toBeNull();
+  expect(figure().querySelectorAll('button:not([title$="= ?"])')).toHaveLength(0);
+  fireEvent.click(toggle);
+  expect(screen.queryByRole('figure')).toBeNull();
+});
+
+it('returns from a softmax setting without recording hover or changing edits', () => {
+  render(<App />);
+  const panel = within(document.querySelector('aside')!);
+  const back = panel.getByLabelText('Back to previous field');
+  const forward = panel.getByLabelText('Forward to next field');
+  fireEvent.focus(cell('weight_A_1_1'));
+  fireEvent.click(panel.getByText('useExp'));
+  expect(panel.getByText(/Softmax setting · Integer/)).toBeTruthy();
+  fireEvent.mouseEnter(cell('Q_1_0'));
+  fireEvent.mouseLeave(cell('Q_1_0'));
+  fireEvent.click(back);
+  expect(panel.getByText('weight_A_1_1')).toBeTruthy();
+  fireEvent.click(forward);
+  expect(panel.getByText('useExp')).toBeTruthy();
+  fireEvent.click(back);
+  fireEvent.click(panel.getAllByText('max_A_1')[0]);
+  expect((forward as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByText('Undo') as HTMLButtonElement).disabled).toBe(true);
+});
+
+it('explains calculations inline, follows dependents and hides practice steps', () => {
+  render(<App />);
+  const panel = within(document.querySelector('aside')!);
+  expect(panel.getByText(/Measure how closely/)).toBeTruthy();
+  expect(panel.getByText('Calculation steps (5)')).toBeTruthy();
+  expect(panel.getByText('0.707106781187')).toBeTruthy();
+  fireEvent.click(panel.getByText('Used by (1)'));
+  fireEvent.click(panel.getByText('mask_2_1'));
+  expect(panel.getByText('mask_2_1').tagName).toBe('CODE');
+  fireEvent.click(panel.getByLabelText('Back to previous field'));
+  expect(panel.getByText('score_2_1').tagName).toBe('CODE');
+  fireEvent.click(screen.getByText('Solve by Hand'));
+  expect(panel.queryByText(/Calculation steps/)).toBeNull();
+  expect(panel.queryByText('0.707106781187')).toBeNull();
+});
+
+it('registers history shortcuts once when switching to earlier lessons', () => {
+  const warn = vi.spyOn(console, 'warn');
+  try {
+    render(<App />);
+    for (const lesson of ['Backpropagation', 'Linear layer', 'Self-attention', 'Linear layer']) {
+      fireEvent.click(screen.getByText(lesson));
+    }
+    expect(warn.mock.calls.flat().join(' ')).not.toContain('already registered');
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+it('keeps field history when undo temporarily hides a selected token', () => {
+  render(<App lesson={5} />);
+  fireEvent.click(screen.getByText('Next Token'));
+  fireEvent.click(cell('a_A_1_1'));
+  fireEvent.click(cell('a_A_2_2'));
+  fireEvent.click(screen.getByText('Undo'));
+  const selection = () => document.querySelector('aside code')?.textContent;
+  expect(selection()).toBe('a_A_0_0');
+  fireEvent.click(screen.getByLabelText('Back to previous field'));
+  expect(selection()).toBe('a_A_1_1');
+  fireEvent.click(screen.getByText('Redo'));
+  fireEvent.click(screen.getByLabelText('Forward to next field'));
+  expect(selection()).toBe('a_A_2_2');
+});
+
+it('accepts scientific notation and leaves incomplete exponents uncommitted', () => {
+  render(<App lesson={2} />);
+  const rate = cell('lr_0_0');
+  for (const value of ['1e-5', '1e-']) {
+    fireEvent.focus(rate);
+    fireEvent.change(rate, { target: { value } });
+    expect(rate.getAttribute('aria-invalid')).toBe(String(value === '1e-'));
+    fireEvent.blur(rate);
+    expect(rate.closest('[data-path]')?.getAttribute('title')).toBe('0.00001');
+  }
+});
+
+it('tracks viewport changes until the user chooses how to display a field', async () => {
+  const query = Object.assign(new EventTarget(), { matches: false });
+  vi.stubGlobal('matchMedia', () => query);
+  try {
+    render(<App />);
+    const details = () => screen.getByText(/Calculation steps/).closest('details');
+    expect(details()?.open).toBe(false);
+    act(() => {
+      query.matches = true;
+      query.dispatchEvent(new Event('change'));
+    });
+    expect(details()?.open).toBe(true);
+    await act(async () => {
+      fireEvent.click(screen.getByText(/Calculation steps/));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    fireEvent.mouseEnter(cell('X_0_0'));
+    fireEvent.mouseLeave(cell('X_0_0'));
+    expect(details()?.open).toBe(false);
+    fireEvent.click(cell('weight_A_1_1'));
+    const before = details()?.querySelector('summary')?.textContent;
+    expect(details()?.open).toBe(false);
+    fireEvent.change(screen.getByLabelText('Softmax'), { target: { value: '1' } });
+    expect(details()?.querySelector('summary')?.textContent).not.toBe(before);
+    expect(details()?.open).toBe(false);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+function placeMatrix(name: string, field: string, x: number, bottom: number, width: number) {
+  function bounds(element: Element | null, x: number, width: number, height: number) {
+    if (!element) throw new Error('Missing matrix element');
+    element.getBoundingClientRect = () => new DOMRect(x - width / 2, bottom - height, width, height);
+  }
+  const block = document.querySelector('[data-block="' + name + '"]');
+  if (!block) throw new Error('Missing block ' + name);
+  bounds(block, x, width, 120);
+  bounds(block.querySelector('[role=group]'), x, width, 90);
+  bounds(document.querySelector('[data-path="' + field + '"]'), x, 40, 30);
+}
+function connectorCoordinates(el: Element) {
+  const coordinates = el
+    .getAttribute('d')
+    ?.match(/-?[\d.]+/g)
+    ?.map(Number);
+  if (!coordinates) throw new Error('Missing path');
+  return coordinates;
+}
+
+it.each([-1, 1])('nests softmax inputs without crossing when both approach from direction %i', (direction) => {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  try {
+    render(<App />);
+    const center = 500;
+    const bottom = 300;
+    // The numerator comes first in the formula but sits beyond the row sum.
+    for (const [name, field, distance, width] of [
+      ['weights', 'weight_A_2_1', 360, 120],
+      ['den', 'den_A_2', 180, 40],
+      ['A', 'A_2_1', 0, 120],
+    ] as const) {
+      const x = center + direction * distance;
+      placeMatrix(name, field, x, bottom, width);
+    }
+    fireEvent.focus(cell('A_2_1'));
+    const paths = Array.from(document.querySelectorAll('svg > path[data-tone="up"]'), (el) => {
+      const coordinates = connectorCoordinates(el);
+      return {
+        distance: Math.abs(coordinates[0] - center),
+        lane: Math.max(...coordinates.filter((_, i) => i % 2 === 1)),
+        tip: coordinates[coordinates.length - 2],
+      };
+    }).sort((a, b) => a.distance - b.distance);
+    expect(paths).toHaveLength(2);
+    const [near, far] = paths;
+    expect(near.lane).toBeLessThan(far.lane);
+    expect(direction * (near.tip - far.tip)).toBeGreaterThan(0);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('routes the masked score around the shared numerator output without crossing either branch', () => {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  try {
+    render(<App />);
+
+    const bottom = 300;
+    placeMatrix('max', 'max_A_2', 100, bottom, 40);
+    placeMatrix('weights', 'weight_A_2_1', 300, bottom, 120);
+    placeMatrix('den', 'den_A_2', 500, bottom, 40);
+    placeMatrix('A', 'A_2_1', 700, bottom, 120);
+    placeMatrix('mask', 'mask_2_1', 760, 140, 120);
+    fireEvent.focus(cell('weight_A_2_1'));
+    const outputs = Array.from(document.querySelectorAll('svg > path[data-tone="down"]'), connectorCoordinates);
+    expect(outputs).toHaveLength(3);
+    const incoming = Array.from(document.querySelectorAll('svg > path[data-tone="up"]'), connectorCoordinates).find(
+      (points) => points[1] < 200,
+    );
+    if (!incoming) throw new Error('Missing masked score path');
+    const xs = outputs.flatMap((points) => points.filter((_, i) => i % 2 === 0));
+    const lane = Math.max(...outputs.flatMap((points) => points.filter((_, i) => i % 2 === 1)));
+    // A vertical segment through the output lane must clear both ends.
+    for (let i = 2; i < incoming.length; i += 2) {
+      if (incoming[i - 1] < lane && incoming[i + 1] >= lane) {
+        expect(incoming[i] < Math.min(...xs) || incoming[i] > Math.max(...xs)).toBe(true);
+      }
+    }
+    expect(Math.max(...incoming.filter((_, i) => i % 2 === 1))).toBeGreaterThan(lane);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([0, 2])('keeps both incoming arrows clear of the side exit in attention column %i', (column) => {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  try {
+    render(<App />);
+    const field = 'A_1_' + column;
+    const center = 500;
+    const side = column === 0 ? -1 : 1;
+    const middle = 255;
+    placeMatrix('weights', 'weight_A_1_' + column, 100, 300, 120);
+    placeMatrix('den', 'den_A_1', 300, 300, 40);
+    placeMatrix('A', field, center, 300, 120);
+    placeMatrix('out', 'out_1_0', 700, 300, 80);
+    const selected = document.querySelector('[data-path="' + field + '"]');
+    if (!selected) throw new Error('Missing attention cell');
+    selected.getBoundingClientRect = () => new DOMRect(center + side * 40 - 20, middle - 12, 40, 24);
+    fireEvent.focus(cell(field));
+    const output = document.querySelector('svg > path[data-tone="down"]');
+    if (!output) throw new Error('Missing output');
+    const [x, y] = connectorCoordinates(output);
+    expect(x).toBe(center + side * 60);
+    expect(Math.abs(y - middle)).toBe(10);
+    const tips = Array.from(document.querySelectorAll('svg > path[data-tone="up"]'), (el) =>
+      connectorCoordinates(el).slice(-2),
+    );
+    expect(tips).toHaveLength(2);
+    for (const [tx, ty] of tips) {
+      expect(tx).toBe(x);
+      expect(Math.abs(ty - y)).toBeGreaterThanOrEqual(10);
+      expect(Math.abs(ty - middle)).toBeLessThanOrEqual(8);
+    }
+    expect(Math.abs(tips[0][1] - tips[1][1])).toBeGreaterThanOrEqual(8);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

@@ -1,0 +1,166 @@
+.figure {
+  background: var(--color-surface);
+  color: var(--figure-ink);
+  margin: 0;
+  padding: 18px clamp(12px, 2vw, 32px);
+  border-inline: 1px solid var(--color-line);
+  border-bottom: 1px solid var(--color-line);
+}
+.figure figcaption,
+.controls,
+.flow,
+.sources {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+.figure figcaption {
+  justify-content: flex-start;
+  line-height: 1.4;
+}
+.figure figcaption strong {
+  font: bold 16px var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.controls {
+  margin-left: auto;
+  gap: 4px;
+}
+.controls span {
+  text-align: center;
+  width: 72px;
+  font-size: 13px;
+}
+.figure .controls button {
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--workbook-boundary);
+  border-radius: 50%;
+  font-size: 18px;
+}
+.flow,
+.sources {
+  gap: clamp(16px, 3vw, 48px);
+}
+.flow {
+  margin: 16px 0;
+}
+.sources {
+  max-width: 72%;
+}
+.flow svg {
+  width: 58px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+}
+.matrix {
+  max-width: 100%;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.times {
+  font-size: 24px;
+}
+.matrix strong {
+  font:
+    italic bold 19px Georgia,
+    serif;
+}
+.frame {
+  border-inline: 2px solid;
+  padding: 3px;
+  margin: 5px auto;
+  width: fit-content;
+  max-width: 100%;
+  background:
+    linear-gradient(currentColor, currentColor) left top / 6px 2px,
+    linear-gradient(currentColor, currentColor) right top / 6px 2px,
+    linear-gradient(currentColor, currentColor) left bottom / 6px 2px,
+    linear-gradient(currentColor, currentColor) right bottom / 6px 2px;
+  background-repeat: no-repeat;
+}
+.frame > div {
+  display: flex;
+}
+.figure .frame button {
+  width: 4.5em;
+  min-width: 0;
+  min-height: 30px;
+  border: 1px solid var(--color-surface);
+  font: 550 14px var(--font-mono);
+  overflow-wrap: anywhere;
+  background: var(--color-inset);
+  color: var(--color-dim);
+}
+.equation {
+  font: 550 14px/2.25 var(--font-mono);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.figure .equation [data-role] {
+  font: inherit;
+  line-height: 1.55;
+  padding: 1px 6px;
+  border-radius: 4px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.figure .frame [data-role],
+.figure .equation [data-role] {
+  background: color-mix(in srgb, currentColor 12%, var(--color-surface));
+  box-shadow: inset 0 0 0 1px currentColor;
+  font-weight: 600;
+}
+.figure :is(.frame, .equation) [data-role='input'] {
+  color: var(--figure-input);
+}
+.figure :is(.frame, .equation) [data-role='weight'] {
+  color: var(--figure-weight);
+}
+.figure :is(.frame, .equation) [data-role='intermediate'] {
+  color: var(--figure-intermediate);
+}
+.figure :is(.frame, .equation) [data-role='key'] {
+  color: var(--figure-key);
+}
+.figure :is(.frame, .equation) [data-role='result'] {
+  color: var(--figure-result);
+}
+.figure [data-active],
+.figure button:hover,
+.figure button:focus-visible {
+  outline: 2px solid var(--figure-ink);
+  outline-offset: -3px;
+}
+@media (max-width: 850px) {
+  .flow {
+    flex-direction: column;
+    gap: 8px;
+  }
+  .flow svg {
+    width: 34px;
+    transform: rotate(90deg);
+    margin: 10px;
+  }
+  .sources {
+    max-width: 100%;
+    gap: 6px;
+  }
+  .matrix strong {
+    font-size: 15px;
+  }
+  .figure figcaption {
+    gap: 8px;
+  }
+  .figure figcaption > span {
+    order: 3;
+    width: 100%;
+  }
+  .figure .frame button {
+    width: 3.6em;
+    font-size: 12px;
+  }
+}

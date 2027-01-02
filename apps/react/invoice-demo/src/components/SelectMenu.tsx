@@ -74,7 +74,7 @@ export function SelectMenu({
         aria-haspopup="listbox"
         aria-expanded={open}
         onClick={() => setOpen((prev) => !prev)}
-        className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded border border-line bg-surface px-2.5 py-1.5 text-left text-xs font-medium text-foreground transition-colors hover:border-line-hover hover:bg-surface-hover focus:border-brand ${fontClass}`}
+        className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded border border-line bg-surface px-2.5 py-1.5 text-left text-xs font-medium text-foreground transition-colors hover:border-line-hover hover:bg-surface-hover focus:border-brand-text ${fontClass}`}
       >
         <span id={valueId} className="truncate">
           {selected?.label ?? value}

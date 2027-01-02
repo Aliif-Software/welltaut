@@ -65,7 +65,8 @@ export function Training({ model, hidden }: { model: Model; hidden: Set<string> 
   const formattedLoss = format(loss, true);
   const training = !!workbook.schema.optimizer;
   const optimizer = optimizers[Number(value('optimizer'))];
-  const stopped = value(workbook.condition!) !== '1';
+  if (!workbook.condition) throw new Error('Missing transition condition');
+  const stopped = value(workbook.condition) !== '1';
   const paths = Object.keys(workbook.updates).filter((p) => workbook.schema['plus_' + p]);
   return (
     <section className={s.training}>

@@ -80,6 +80,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `CodeEditor` (`useLayoutEffect` sync), `enhance-article`, `SelectMenu`,
   invoice formatting and finalized inspector state, and duplicate `invoiceDate`
   and empty `timeZone` validation in `apps/edge/rules-api`.
+- Updated `apps/react/ai-by-hand` with Textbook view, inline calculation
+  pseudocode and field navigation history, a 12-word and 7-token Tiny LLM,
+  scientific-notation input drafts, contrast checks in `apps/docs`, and
+  theme-token cleanup.
+- Improved `apps/react/ai-by-hand` connector routing with shared downstream
+  trunks, diagonal barriers, multi-plan conflict retries, compact row
+  clearance, outer cell focus rings, and a rendered-geometry check in
+  `apps/docs/tests/workbook-routing.mjs`.
+- Fixed resting, hover, and focused border highlighting for inline-styled
+  inputs in `apps/shared/theme.css` and `SelectMenu` in the React invoice demo,
+  and moved `Finalize Invoice` into a top-bordered right-aligned footer.
+- Renamed the `QuoteGraph` landing input from `annual` to `billingCycle` with
+  a `Monthly` and `Annual` segmented toggle.
 - Raised tight gzip consumer bundle limits in `scripts/consumer-bundles.mjs` by
   0.25 to 0.75 KiB to cover the correctness fixes.
 

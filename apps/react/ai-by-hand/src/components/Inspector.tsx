@@ -1,7 +1,11 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { WtEngine } from 'welltaut';
 
-import s from './matrix.module.css';
+import { pseudocode, purpose } from '../engine/pseudocode';
+import { substitute } from '../format';
+import { CalculationSteps } from './CalculationSteps';
+
+import s from './inspector.module.css';
 
 type Props = {
   path: string;
@@ -66,7 +70,7 @@ export function Inspector({ path, engine, hidden, select, read, close }: Props) 
         {hidden.has(path)
           ? 'This answer is hidden during practice.'
           : root.dependencies.length
-            ? 'Expand a step to see its formula. Select a field name to inspect its inputs.'
+            ? 'Expand a calculation to follow each operation. The arrow (←) stores a result. Select a field to trace its inputs.'
             : root.rule
               ? 'This formula uses no other fields.'
               : 'This field supplies an input value directly.'}
@@ -78,14 +82,9 @@ export function Inspector({ path, engine, hidden, select, read, close }: Props) 
           const masked = hidden.has(field);
           const open = expanded.includes(field);
           const formula = masked ? undefined : rule?.replaceAll('*', '×');
-          const numeric =
-            open &&
-            formula?.replace(/\b[A-Za-z_]\w*\b/g, (token) => {
-              if (!dependencies.includes(token)) return token;
-              if (hidden.has(token)) return '?';
-              const value = read(token);
-              return value.startsWith('-') ? '(' + value + ')' : value;
-            });
+          const numeric = open && formula && substitute(formula, dependencies, hidden, read);
+          const steps = open && formula ? pseudocode(engine, field, hidden) : [];
+          const summary = open && !masked && rule && purpose(field, rule);
           return (
             <li key={field} className={s.step} data-result={final || undefined}>
               <span>{index + 1}</span>
@@ -94,7 +93,7 @@ export function Inspector({ path, engine, hidden, select, read, close }: Props) 
               <code>{masked ? '?' : (error?.message ?? read(field))}</code>
               {formula && (
                 <button
-                  aria-label={'Expand ' + field}
+                  aria-label={(open ? 'Collapse ' : 'Expand ') + field}
                   aria-expanded={open}
                   onClick={() => setExpanded(open ? expanded.filter((item) => item !== field) : [...expanded, field])}
                 >
@@ -103,6 +102,20 @@ export function Inspector({ path, engine, hidden, select, read, close }: Props) 
               )}
               {open && formula && (
                 <dl>
+                  {summary && (
+                    <>
+                      <dt>Purpose</dt>
+                      <dd>{summary}</dd>
+                    </>
+                  )}
+                  {steps.length > 0 && (
+                    <>
+                      <dt>Pseudocode</dt>
+                      <dd>
+                        <CalculationSteps steps={steps} />
+                      </dd>
+                    </>
+                  )}
                   <dt>Formula</dt>
                   <dd>
                     <code>{formula}</code>

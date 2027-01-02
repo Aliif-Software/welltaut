@@ -1,12 +1,13 @@
 import { formatForDisplay, useHotkeys } from '@tanstack/react-hotkeys';
-import { useCallback, useEffect, useState, useRef } from 'react';
+import { useCallback, useState, useRef } from 'react';
 
 import type { DemoProps } from '../../../site/src/demos/contract';
-import { FormulaBar } from './components/FormulaBar';
+import { ActionIcon, FormulaBar } from './components/FormulaBar';
 import { Generation } from './components/Generation';
 import { Inspector } from './components/Inspector';
 import { MatrixCanvas, visibleCells } from './components/MatrixCanvas';
 import { Practice } from './components/Practice';
+import { Textbook } from './components/Textbook';
 import { Training } from './components/Training';
 import { lessons } from './engine/lessons';
 import { startXor } from './engine/networks';
@@ -15,9 +16,12 @@ import { useWorkbook } from './useWorkbook';
 
 import s from './workbook.module.css';
 
+const fieldHistoryLimit = 100;
+
 export function App({ themeControl, ...host }: DemoProps & { themeControl?: React.ReactNode }) {
   // Open the attention worksheet first.
   const [localIndex, choose] = useState(3);
+  const [textbook, setTextbook] = useState(false);
   const [fullTrace, setFullTrace] = useState(true);
   const index = host.lesson ?? localIndex;
   const [sessions, remember] = useState<Record<number, number>>(() => ({ [index]: 0 }));
@@ -26,7 +30,7 @@ export function App({ themeControl, ...host }: DemoProps & { themeControl?: Reac
   return Object.entries(sessions).map(([key, revision]) => (
     <Workbook
       themeControl={themeControl}
-      {...{ fullTrace, setFullTrace }}
+      {...{ fullTrace, setFullTrace, textbook, setTextbook }}
       key={key + '-' + revision}
       index={Number(key)}
       current={Number(key) === index}
@@ -42,6 +46,20 @@ export function App({ themeControl, ...host }: DemoProps & { themeControl?: Reac
   ));
 }
 
+function HistoryShortcuts({ historyShortcut }: { historyShortcut: (event: KeyboardEvent) => void }) {
+  useHotkeys(
+    [
+      { hotkey: 'Control+Z', callback: historyShortcut },
+      { hotkey: 'Meta+Z', callback: historyShortcut },
+      { hotkey: 'Control+Shift+Z', callback: historyShortcut },
+      { hotkey: 'Shift+Meta+Z', callback: historyShortcut },
+      { hotkey: 'Control+Y', callback: historyShortcut },
+    ],
+    { preventDefault: false, stopPropagation: false },
+  );
+  return null;
+}
+
 function Workbook({
   index,
   current,
@@ -51,8 +69,12 @@ function Workbook({
   themeControl,
   fullTrace,
   setFullTrace,
+  textbook,
+  setTextbook,
   host,
 }: {
+  textbook: boolean;
+  setTextbook: (value: boolean) => void;
   fullTrace: boolean;
   setFullTrace: (value: boolean) => void;
   host: DemoProps;
@@ -67,48 +89,71 @@ function Workbook({
   const { workbook, targets, engine, validation, links, read, value, preview, clear, change, error } = model;
   const { history, historyState } = model;
   const root = useRef<HTMLDivElement>(null);
-  const nav = useRef<HTMLElement>(null);
+  const enabled = current && host.active !== false;
   const lesson = lessons[index];
-  const [selected, setSelected] = useState(lesson.focus);
+  // Field navigation is independent of undo/redo and excludes hover previews.
+  const [trail, setTrail] = useState({ fields: [lesson.focus], index: 0 });
+
   const [hover, point] = useState('');
   const [inspecting, setInspecting] = useState(false);
 
   const [target, solve] = useState('');
   const [reveal, show] = useState(false);
   const [hint, help] = useState(0);
-  useEffect(() => {
-    if (!current || host.active === false) {
+  const [wasEnabled, setWasEnabled] = useState(enabled);
+  if (enabled !== wasEnabled) {
+    setWasEnabled(enabled);
+    if (!enabled) {
       setInspecting(false);
       clear();
       point('');
-      return;
     }
-    const el = nav.current;
-    const tab = el?.children[index] as HTMLElement;
-    if (el && tab) el.scrollLeft = tab.offsetLeft - (el.clientWidth - tab.offsetWidth) / 2;
-    if (tab && focusLesson.current) {
-      focusLesson.current = false;
-      tab.focus({ preventScroll: true });
-    }
-  }, [index, current, host.active, clear, focusLesson]);
+  }
+  const nav = useCallback(
+    (el: HTMLElement | null) => {
+      if (!el || !enabled) return;
+      const tab = el.children[index];
+      if (!(tab instanceof HTMLElement)) return;
+      el.scrollLeft = tab.offsetLeft - (el.clientWidth - tab.offsetWidth) / 2;
+      if (focusLesson.current) {
+        focusLesson.current = false;
+        tab.focus({ preventScroll: true });
+      }
+    },
+    [index, enabled, focusLesson],
+  );
   const select = useCallback((p: string) => {
     point('');
-    setSelected(p);
+    setTrail((previous) => {
+      if (previous.fields[previous.index] === p) return previous;
+      const fields = [...previous.fields.slice(0, previous.index + 1), p].slice(-fieldHistoryLimit);
+      return { fields, index: fields.length - 1 };
+    });
   }, []);
+  function navigate(index: number) {
+    point('');
+    clear();
+    setTrail({ ...trail, index });
+  }
   function inspect(field: string) {
     clear();
     select(field);
     setInspecting(true);
   }
   const length = Number(value('length'));
-  const candidate = hover || selected;
-  const owner = length
-    ? workbook.blocks.find((block) => block.tokenAxis && block.cells.flat().includes(candidate))
-    : undefined;
-  const path = owner && !visibleCells(owner, length).flat().includes(candidate) ? owner.cells[0][0] : candidate;
-  useEffect(() => {
-    if (path !== candidate) select(path);
-  }, [path, candidate, select]);
+  function visibleField(field: string) {
+    if (!length) return field;
+    const owner = workbook.blocks.find((block) => block.tokenAxis && block.cells.some((row) => row.includes(field)));
+    return owner && !visibleCells(owner, length).some((row) => row.includes(field)) ? owner.cells[0][0] : field;
+  }
+  const selected = visibleField(trail.fields[trail.index]);
+  const path = hover ? visibleField(hover) : selected;
+  function neighbor(direction: -1 | 1) {
+    for (let i = trail.index + direction; i >= 0 && i < trail.fields.length; i += direction) {
+      const field = trail.fields[i];
+      if (field !== selected && visibleField(field) === field) return { field, visit: () => navigate(i) };
+    }
+  }
   const info = engine.explain(path);
   const active = targets.find((m) => m.name === target);
   const hidden = new Set(reveal ? [] : active?.cells.flat());
@@ -147,22 +192,11 @@ function Workbook({
     event.preventDefault();
     replay(event.shiftKey || event.key.toLowerCase() === 'y');
   }
-  useHotkeys(
-    current && host.active !== false && !inspecting
-      ? [
-          { hotkey: 'Control+Z', callback: historyShortcut },
-          { hotkey: 'Meta+Z', callback: historyShortcut },
-          { hotkey: 'Control+Shift+Z', callback: historyShortcut },
-          { hotkey: 'Shift+Meta+Z', callback: historyShortcut },
-          { hotkey: 'Control+Y', callback: historyShortcut },
-        ]
-      : [],
-    { preventDefault: false, stopPropagation: false },
-  );
   if (!current) return null;
   const initial = targets.find((m) => m.cells.flat().includes(lesson.focus)) ?? targets[0];
   return (
     <>
+      {enabled && !inspecting && <HistoryShortcuts historyShortcut={historyShortcut} />}
       {hidden.size === 0 && host.renderTools?.(engine, validation)}
       <div
         ref={root}
@@ -204,6 +238,9 @@ function Workbook({
               <p>{lesson.description}</p>
             </div>
             <div className={s.controls}>
+              <button aria-pressed={textbook} onClick={() => setTextbook(!textbook)}>
+                Textbook view
+              </button>
               {workbook.schema.causal && !workbook.schema.temperature && (
                 <button
                   role="switch"
@@ -248,29 +285,66 @@ function Workbook({
             <Generation {...{ engine, read, value, change, hidden, select, point }} clear={clear} />
           )}
           {active && <Practice {...{ active, targets, switchTarget, hint, help, reveal, show, path }} value={read} />}
-          <FormulaBar {...{ info, read, hidden, hint, select, inspect }} trial={!!Object.keys(preview).length}>
-            <button title={formatForDisplay('Mod+Z')} disabled={!historyState.canUndo} onClick={() => replay(false)}>
-              ↶ Undo
-            </button>
-            <button
-              title={formatForDisplay('Mod+Shift+Z')}
-              disabled={!historyState.canRedo}
-              onClick={() => replay(true)}
-            >
-              ↷ Redo
-            </button>
-            <button onClick={reset}>↺ Reset lesson</button>
+          <FormulaBar
+            back={neighbor(-1)}
+            forward={neighbor(1)}
+            canvas={
+              <>
+                {/* Keep the diagram on the selection while the formula follows hover. */}
+                {textbook && (
+                  <Textbook
+                    key={selected}
+                    {...{ workbook, read, hidden, length, select }}
+                    info={engine.explain(selected)}
+                  />
+                )}
+                <MatrixCanvas
+                  inspect={inspect}
+                  workbook={workbook}
+                  {...{
+                    links,
+                    validation,
+                    info,
+                    selected,
+                    fullTrace,
+                    hidden,
+                    value,
+                    read,
+                    point,
+                    select,
+                    change,
+                    preview,
+                  }}
+                  clear={clear}
+                />
+              </>
+            }
+            {...{ info, read, hidden, hint, select, inspect, engine }}
+            dependents={info.dependents.filter((field) => links.owner.has(field) && visibleField(field) === field)}
+            trial={!!Object.keys(preview).length}
+          >
             <label className={s.trace} title="Trace all upstream inputs. Uncheck for immediate connections only.">
               <input type="checkbox" checked={fullTrace} onChange={(event) => setFullTrace(event.target.checked)} />
               Full trace
             </label>
+            <button
+              title={'Undo · ' + formatForDisplay('Mod+Z')}
+              disabled={!historyState.canUndo}
+              onClick={() => replay(false)}
+            >
+              <ActionIcon name="undo" /> Undo
+            </button>
+            <button
+              title={'Redo · ' + formatForDisplay('Mod+Shift+Z')}
+              disabled={!historyState.canRedo}
+              onClick={() => replay(true)}
+            >
+              <ActionIcon name="redo" /> Redo
+            </button>
+            <button title="Reset lesson" onClick={reset}>
+              <ActionIcon name="reset" /> Reset lesson
+            </button>
           </FormulaBar>
-          <MatrixCanvas
-            inspect={inspect}
-            workbook={workbook}
-            {...{ links, validation, info, selected, fullTrace, hidden, value, read, point, select, change, preview }}
-            clear={clear}
-          />
           {inspecting && host.active !== false && (
             <Inspector {...{ engine, hidden, read, select }} path={selected} close={() => setInspecting(false)} />
           )}

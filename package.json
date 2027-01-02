@@ -37,7 +37,7 @@
     "docs:test:sdk": "node conformance/documentation.mjs",
     "docs:generate": "node scripts/generate-llms.mjs",
     "docs:check": "node scripts/generate-llms.mjs --check",
-    "lint": "pnpm -r run lint && pnpm run lint:lines",
+    "lint": "pnpm -r run lint && pnpm run lint:blood",
     "lint:lines": "node scripts/check-file-length.mjs",
     "lint:fix": "pnpm -r run lint:fix",
     "format": "pnpm -r run format && pnpm run format:shared --write",
