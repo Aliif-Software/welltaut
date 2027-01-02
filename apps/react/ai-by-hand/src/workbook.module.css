@@ -1,0 +1,311 @@
+/* Navigation and lesson controls */
+.app {
+  font: 14px/1.25 var(--font-sans);
+  color: var(--color-foreground);
+  background: var(--color-page);
+  min-height: 100vh;
+}
+.app * {
+  box-sizing: border-box;
+}
+.app :is(button, input, select) {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+}
+.app :is(button, select) {
+  cursor: pointer;
+}
+.app :disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+.app :where(button:hover:enabled:not([aria-pressed='true'])) {
+  color: var(--workbook-accent);
+}
+.app :focus-visible {
+  outline: 2px solid var(--workbook-accent);
+  outline-offset: 1px;
+}
+.app header,
+.app nav,
+.intro,
+.app footer,
+.controls,
+.history,
+.brand,
+.tabs {
+  display: flex;
+  align-items: center;
+}
+.app header,
+.app nav {
+  background: var(--color-surface);
+  padding: 0 5vw;
+  border-bottom: 1px solid var(--color-line);
+  gap: 24px;
+}
+.app header {
+  min-height: 74px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.brand {
+  gap: 12px;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.8px;
+}
+.brand i {
+  display: grid;
+  grid-template-columns: repeat(3, 9px);
+  gap: 2px;
+  transform: skewY(-9deg);
+}
+.brand b {
+  height: 9px;
+  background: var(--color-brand);
+}
+.brand b:nth-child(3),
+.brand b:nth-child(2),
+.brand b:nth-child(6) {
+  background: var(--color-line-hover);
+}
+.tabs {
+  background: var(--color-inset);
+  padding: 4px;
+  border-radius: 9px;
+  margin-left: auto;
+}
+.tabs button,
+.controls :is(button, select) {
+  padding: 9px 15px;
+  font-weight: 500;
+  border-radius: 6px;
+}
+.tabs [aria-pressed='true'],
+.controls button[aria-pressed='true'],
+.controls .primary {
+  background: var(--color-brand);
+  color: var(--color-on-brand);
+}
+.history {
+  gap: 18px;
+}
+.history button:last-child {
+  border-left: 1px solid var(--color-line);
+  padding-left: 18px;
+}
+.app nav {
+  justify-content: space-between;
+  overflow: auto;
+  white-space: nowrap;
+  gap: 20px;
+}
+.app nav button {
+  padding: 17px 3px;
+  color: var(--color-muted);
+  font-weight: 500;
+  border-bottom: 3px solid transparent;
+}
+.app nav span {
+  font: 12px var(--font-mono);
+  margin-right: 9px;
+  color: var(--color-muted);
+}
+.app nav [aria-current='true'] {
+  color: var(--workbook-accent);
+  border-color: currentColor;
+}
+.app nav [aria-current='true'] span {
+  color: inherit;
+}
+.sheet {
+  width: 90%;
+  max-width: 1500px;
+  margin: auto;
+}
+.intro,
+.app footer {
+  justify-content: space-between;
+  gap: 12px;
+}
+.intro {
+  padding: 29px 0 22px;
+  flex-wrap: wrap;
+}
+
+/* Lesson heading and controls */
+.intro h1 {
+  font-size: 34px;
+  font-weight: 700;
+  letter-spacing: -1.3px;
+  margin: 0;
+}
+.intro p {
+  margin: 7px 0 0;
+  color: var(--color-muted);
+  line-height: 1.45;
+}
+.controls {
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 6px 0;
+}
+.controls :is(button, select) {
+  border: 1px solid var(--color-line);
+  background: var(--color-surface);
+}
+.controls i {
+  display: inline-block;
+  width: 28px;
+  padding: 3px;
+  border-radius: 12px;
+  vertical-align: middle;
+  margin-right: 4px;
+  background: var(--color-line-hover);
+}
+.controls i:before {
+  content: '';
+  display: block;
+  background: var(--color-surface);
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+}
+.controls .on {
+  background: var(--color-brand);
+}
+.controls .on:before {
+  margin-left: auto;
+}
+.app footer {
+  padding: 16px 0 30px;
+  color: var(--color-muted);
+  font-size: 12px;
+}
+
+/* Practice, training and validation */
+.training {
+  margin: 0 0 20px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.training p {
+  color: var(--color-muted);
+}
+.training .controls {
+  margin-bottom: 10px;
+}
+.check {
+  padding: 14px 18px;
+  margin-top: 12px;
+  background: var(--color-surface);
+  border-left: 3px solid var(--workbook-accent);
+}
+.check select {
+  background: var(--color-inset);
+  padding: 5px 10px;
+}
+.error {
+  color: var(--color-danger);
+  background: var(--color-danger-soft);
+  padding: 12px 16px;
+  margin-bottom: 14px;
+}
+.controls :is(button, select):hover:enabled {
+  border-color: var(--workbook-accent);
+}
+.controls select {
+  max-width: 100%;
+}
+.controls label {
+  max-width: 100%;
+}
+
+/* Token generation */
+.generation {
+  padding: 10px 0 18px;
+}
+.generation strong {
+  font-size: 19px;
+}
+.generation label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-left: auto;
+}
+.generation input {
+  accent-color: var(--workbook-accent);
+}
+.words {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 6px;
+  margin: 14px 0 8px;
+}
+.words button {
+  border: 1px solid var(--color-line);
+  padding: 10px;
+  background: var(--color-surface);
+  border-radius: 5px;
+}
+.words code {
+  margin-left: 8px;
+}
+.words [aria-pressed='true'] {
+  color: var(--workbook-accent);
+  border-color: currentColor;
+  background: var(--color-brand-soft);
+}
+.words button.changed {
+  background: var(--workbook-preview);
+  color: var(--color-code-literal);
+}
+@media (max-width: 750px) {
+  .words {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .generation label {
+    margin: 0;
+  }
+}
+
+@media (max-width: 1180px) {
+  .sheet {
+    width: 95%;
+  }
+}
+@media (max-width: 850px) {
+  .app header {
+    padding: 14px 3%;
+    gap: 14px;
+  }
+  .history {
+    width: 100%;
+    gap: 12px;
+    flex-wrap: wrap;
+    font-size: 13px;
+    justify-content: center;
+  }
+  .intro {
+    padding: 16px 0;
+  }
+  .app footer {
+    flex-wrap: wrap;
+  }
+  .brand {
+    font-size: 18px;
+  }
+  .tabs button,
+  .controls :is(button, select) {
+    padding: 8px;
+    font-size: 13px;
+  }
+  .intro h1 {
+    font-size: 27px;
+  }
+}

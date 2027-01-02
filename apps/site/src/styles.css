@@ -1,5 +1,6 @@
 @import 'tailwindcss';
 @import '../../shared/theme.css';
+@import '../../react/ai-by-hand/src/styles.css';
 @import '../../docs/styles/search.css';
 
 @source "../../../packages/react/src/**/*.tsx";

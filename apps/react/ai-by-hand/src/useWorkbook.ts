@@ -1,0 +1,71 @@
+import { useWtEngine } from '@welltaut/react';
+import { useCallback, useMemo, useState } from 'react';
+import { canonicalDecimal, EngineTransitions, type ChangeSet } from 'welltaut';
+
+import { set } from './engine/commands';
+import { buildLesson, blockDependencies } from './engine/lessons';
+
+function changes(result: ChangeSet) {
+  const error = Object.values(result.errors)[0];
+  if (error) throw new Error(`${error.path} · ${error.message}`);
+  return Object.fromEntries(Object.entries(result.changes).map(([key, value]) => [key, String(value)]));
+}
+
+export function useWorkbook(index: number) {
+  const [{ workbook, targets, options }] = useState(() => buildLesson(index));
+  const { engine, validation } = useWtEngine(workbook.schema, options);
+  const links = useMemo(() => blockDependencies(engine, workbook.blocks), [engine, workbook]);
+  const transitions = useMemo(
+    () =>
+      workbook.condition
+        ? new EngineTransitions(validation, { advance: { condition: workbook.condition, updates: workbook.updates } })
+        : undefined,
+    [validation, workbook],
+  );
+  const [preview, stage] = useState<Record<string, string>>({});
+  const [error, warn] = useState('');
+  const clear = useCallback(() => stage((current) => (Object.keys(current).length ? {} : current)), []);
+  const board = engine.getBlackboard();
+  function value(path: string) {
+    const node = board.get(path);
+    if (node?.kind === 'error') return 'Error';
+    return String(node?.value ?? '');
+  }
+  const read = (path: string) => preview[path] ?? value(path);
+  const change = useCallback(
+    (path: string, payload: number | string, trial = false) => {
+      clear();
+      warn('');
+      try {
+        const normalized = canonicalDecimal(String(payload), engine.getDecimalOptions());
+        if (engine.explain(path).value === normalized) return;
+        const result = validation.validateFieldValue(path, normalized);
+        if (!result.valid) throw new Error(result.errors[0]?.message ?? 'Invalid input');
+        const commands = [set(path, normalized)];
+        if (workbook.challengeParameters.has(path) && engine.explain('challenge').value === '1') {
+          commands.push(set('edits', String(engine.explain('nextEdits').value)));
+        }
+        const pending = engine.withPreview(commands, (_, cs) => changes(cs));
+        if (trial) stage(pending);
+        else engine.execute(commands);
+      } catch (cause) {
+        warn(String(cause));
+      }
+    },
+    [clear, engine, validation, workbook],
+  );
+  function advance(count: number, trial = false) {
+    if (!transitions) return;
+    clear();
+    warn('');
+    try {
+      if (trial) {
+        const result = transitions.previewTransition('advance');
+        if (result) stage(changes(result));
+      } else transitions.repeat('advance', count);
+    } catch (cause) {
+      warn(String(cause));
+    }
+  }
+  return { workbook, targets, engine, validation, links, read, value, preview, clear, change, advance, error };
+}

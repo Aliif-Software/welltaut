@@ -1,0 +1,46 @@
+{
+  "name": "@welltaut/ai-by-hand",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/workspace.d.ts",
+      "default": "./src/AiByHandWorkspace.tsx"
+    }
+  },
+  "scripts": {
+    "start": "vite --port 4203",
+    "dev": "vite --port 4203",
+    "build": "vite build",
+    "preview": "vite preview --port 4203",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "oxlint src tests --import-plugin --node-plugin",
+    "lint:fix": "oxlint src tests --import-plugin --node-plugin --fix",
+    "format": "oxfmt --write src tests",
+    "format:check": "oxfmt --check src tests",
+    "check": "pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm run test && pnpm run build"
+  },
+  "dependencies": {
+    "@welltaut/core": "workspace:*",
+    "@welltaut/react": "workspace:*",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "welltaut": "workspace:*"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.3.5",
+    "@testing-library/react": "^16.3.3",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "jsdom": "^31.0.1",
+    "oxfmt": "^0.80.0",
+    "oxlint": "^1.95.0",
+    "postcss": "^8.5.34",
+    "tailwindcss": "^4.3.5",
+    "typescript": "~6.0.3",
+    "vite": "^8.3.8",
+    "vitest": "^5.1.2"
+  }
+}

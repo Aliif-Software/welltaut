@@ -6024,6 +6024,75 @@ Additional graph and core exports from `@welltaut/core`:
 - `allBuiltins`: readonly list of built-in `FunctionDefinition` entries registered by `FunctionRegistry.createWithBuiltins()`.
 - `EngineErrorCode`: alias for the canonical `ErrorCode` union.
 
+### `EngineTransitions` (TypeScript)
+
+Use named transitions to feed computed values into inputs between evaluations. All methods are synchronous.
+Each `StateTransition` maps destination input paths to source field paths in `updates`.
+
+```ts
+import { EngineTransitions, TransitionRepeatError, WtEngine } from '@welltaut/core';
+
+const engine = new WtEngine();
+engine.compile({
+  count: { value: 0 },
+  next: { rule: 'count + 1' },
+  running: { rule: 'count < 5' },
+});
+const steps = new EngineTransitions(engine, {
+  advance: { updates: { count: 'next' }, condition: 'running' },
+});
+try {
+  steps.previewTransition('advance'); // Staged ChangeSet, count is still 0.
+  steps.transition('advance'); // Commits one ChangeSet.
+  steps.repeat('advance', 10); // Returns 4. The guard stops the loop at 5.
+} catch (error) {
+  if (error instanceof TransitionRepeatError) {
+    console.error(error.executedCount, error.cause);
+  }
+  throw error;
+} finally {
+  steps.destroy();
+}
+```
+
+**Construction and ownership.** Pass a compiled, idle `WtEngine` or a `WtValidation` for that engine.
+Passing the engine creates an internal validation runtime. Pass your existing validation instance to
+use its registered validators, drafts and async status. `steps.destroy()` disposes the transition runner
+and releases only an internally created runtime. It leaves a supplied validator and the engine intact.
+
+The constructor snapshots all definitions and throws for an empty update map, unknown source, destination,
+condition or validation paths, and computed or container destinations. A successful recompile or schema edit
+causes all definitions to be checked again before the next step or preview, even if its guard is false.
+An incompatible schema blocks the runner until a compatible schema is restored or you create a new runner.
+
+**Conditions.** Omit `condition` to run unconditionally. Otherwise it names a field read before every step.
+Only Booleans and numeric 0 or 1 are valid, including canonical Decimal inputs and results. Ordinary strings,
+absent values, null, non-finite values, other numbers and evaluation errors throw. Only false or numeric zero
+stops the loop normally.
+
+**Returns and failures.**
+
+- `previewTransition(name)` returns the staged `ChangeSet`. `transition(name)` returns the committed `ChangeSet`.
+  Both return `undefined` for a false guard. Invalid guards, evaluation errors and validation failures throw
+  synchronously before committing that step.
+- `repeat(name, limit)` returns the number of completed iterations when the guard stops the loop or the limit
+  is reached. Zero performs no work. An invalid limit throws `WtProtocolError` before the loop starts.
+  The limit must be a nonnegative safe integer.
+- A failure during an iteration throws `TransitionRepeatError`, a `WtProtocolError` with `executedCount`
+  and the original `cause`. If validation fails on step four, `executedCount` is 3 and those three commits
+  remain in the engine. The count covers only the current call.
+
+Use deterministic rules and pure callbacks. All source values are read before any write. Each commit runs a
+validation preview and then executes the same commands. The preview checks all destinations and the additional
+paths in `validate` for readiness and validity. Include dependent paths there when their validations must gate
+the transition.
+
+**History and subscribers.** Each iteration is its own transaction. Automatic history records changing steps
+separately. To undo a whole run at once, attach `new EngineHistory(engine, { autoCheckpoint: false })` before
+the run and call `history.checkpoint()` once after it, including after a partial failure with a positive count.
+Manual checkpoints apply to all edits on that history instance. They do not combine engine notifications.
+For example, 50 changing iterations still notify engine subscribers 50 times.
+
 ### `EngineHistory` & Migrations
 
 Automatic history records value edits and moves as compact deltas. It stores the

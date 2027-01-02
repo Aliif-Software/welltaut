@@ -49,6 +49,12 @@ const ROUTE_FALLBACKS = {
       'Interactive invoice form with nested collections, exact-decimal line totals, discounts, tax rules, live validation, and undo and redo powered by WellTaut.',
     sourcePaths: ['apps/react/invoice-demo/src/InvoiceWorkspace.tsx'],
   },
+  '/ai-by-hand': {
+    heading: 'AI by Hand',
+    summary:
+      'Explore interactive AI worksheets, trace attention scores and gradients, and solve matrix calculations by hand with WellTaut.',
+    sourcePaths: ['apps/react/ai-by-hand/src/App.tsx', 'apps/react/ai-by-hand/src/engine/lessons.ts'],
+  },
   '/playground': {
     heading: 'WellTaut Playground',
     summary:
@@ -196,7 +202,7 @@ export function renderFallbackShell(heading, summary, styled = false) {
       `<p>${escapeHtml(summary)}</p>`,
       '<nav aria-label="Primary navigation">',
       '<a href="/">Home</a> ',
-      '<a href="/demo">Invoice Demo</a> ',
+      '<details><summary>Demos</summary><a href="/demo">Invoice</a> <a href="/ai-by-hand">AI by Hand</a></details>',
       '<a href="/playground">Playground</a> ',
       '<a href="/docs">Docs</a>',
       '</nav>',
@@ -214,7 +220,11 @@ export function renderFallbackShell(heading, summary, styled = false) {
     '</a>',
     '<nav aria-label="Primary navigation" class="flex items-center gap-1 sm:ml-2">',
     '<a href="/" class="inline-flex h-7 items-center border-b-2 border-transparent px-2 text-xs font-medium text-muted">Home</a>',
-    '<a href="/demo" class="inline-flex h-7 items-center border-b-2 border-transparent px-2 text-xs font-medium text-muted">Demo</a>',
+    '<details class="relative"><summary class="h-7 px-2 text-xs font-medium text-muted">Demos</summary>',
+    '<div class="absolute left-0 top-full z-10 mt-1 w-40 rounded-lg border border-line bg-surface p-1 shadow-lg">',
+    '<a href="/demo" class="block px-3 py-2.5 text-sm text-foreground">Invoice</a>',
+    '<a href="/ai-by-hand" class="block px-3 py-2.5 text-sm text-foreground">AI by Hand</a>',
+    '</div></details>',
     '<a href="/playground" class="inline-flex h-7 items-center border-b-2 border-transparent px-2 text-xs font-medium text-muted">Playground</a>',
     '<a href="/docs" class="inline-flex h-7 items-center border-b-2 border-transparent px-2 text-xs font-medium text-muted">Docs</a>',
     '</nav>',
@@ -409,7 +419,13 @@ function collectRoutePreloads(resolvedOut) {
     importsByFile.set(file, deps);
   }
   const byPrefix = new Map();
-  for (const prefix of ['QuoteGraph-', 'InvoiceWorkspace-', 'PlaygroundWorkspace-', 'DocsPage-']) {
+  for (const prefix of [
+    'QuoteGraph-',
+    'InvoiceWorkspace-',
+    'AiByHandWorkspace-',
+    'PlaygroundWorkspace-',
+    'DocsPage-',
+  ]) {
     const entry = files.find((f) => f.startsWith(prefix) && f.endsWith('.js'));
     if (!entry) continue;
     const seen = new Set();
@@ -454,6 +470,7 @@ async function main() {
   const routePrefix = {
     '/': 'QuoteGraph-',
     '/demo': 'InvoiceWorkspace-',
+    '/ai-by-hand': 'AiByHandWorkspace-',
     '/playground': 'PlaygroundWorkspace-',
   };
   const today = new Date().toISOString().slice(0, 10);
@@ -465,7 +482,7 @@ async function main() {
       templateHtml,
       {
         ...route,
-        breadcrumbName: route.path === '/demo' ? 'Invoice Demo' : 'Playground',
+        breadcrumbName: fallback.heading.replace(/^WellTaut /, ''),
         imageAlt: fallback ? `${fallback.heading} WellTaut` : undefined,
       },
       fallback ? renderFallbackShell(fallback.heading, fallback.summary, true) : '',

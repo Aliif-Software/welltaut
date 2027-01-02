@@ -19,6 +19,7 @@
     "@codemirror/commands": "^6.11.2",
     "@codemirror/lang-json": "^6.0.2",
     "@codemirror/state": "^6.7.6",
+    "@welltaut/ai-by-hand": "workspace:*",
     "@welltaut/core": "workspace:*",
     "@welltaut/json-schema": "workspace:*",
     "@welltaut/react": "workspace:*",

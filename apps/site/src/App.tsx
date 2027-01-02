@@ -1,6 +1,6 @@
 import { version as coreVersion } from '@welltaut/core/package.json';
 import { Component, type ReactNode, lazy, Suspense, useCallback, useMemo, useState } from 'react';
-import { Link, Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom';
+import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 
 import {
   FOOTER_SECTIONS,
@@ -12,6 +12,7 @@ import {
 } from '../../shared/site-meta';
 import { DocsSearchDialog, getSearchShortcutLabel } from './docs/DocsSearchDialog';
 import { LandingPage } from './landing/LandingPage';
+import { PrimaryNavigation } from './PrimaryNavigation';
 
 const HOME_TITLE = 'WellTaut: Exact Rules for Complex Forms and Pricing';
 const HOME_DESCRIPTION =
@@ -22,6 +23,7 @@ const DEMO_META = {
     'Interactive React demo of the WellTaut rule engine with nested collections, exact-decimal computed fields, validation, and undo and redo.',
 };
 
+const AiByHandWorkspace = lazy(() => import('@welltaut/ai-by-hand'));
 const InvoiceWorkspace = lazy(async () => ({
   default: (await import('../../react/invoice-demo/src/InvoiceWorkspace')).InvoiceWorkspace,
 }));
@@ -73,6 +75,7 @@ class DocsBoundary extends Component<{ children: ReactNode }> {
 
 export function App() {
   const location = useLocation();
+  const isWorkbook = location.pathname.replace(/\/+$/, '') === '/ai-by-hand';
   const isDocsRoute = location.pathname === '/docs' || location.pathname.startsWith('/docs/');
   const routeMeta = useMemo(
     () => resolveRouteMeta(location.pathname, HOME_TITLE, HOME_DESCRIPTION, DEMO_META),
@@ -132,7 +135,9 @@ export function App() {
 
   return (
     <div ref={shortcutRef} className="min-h-screen flex flex-col bg-page">
-      <header className="masthead sticky top-0 z-50 bg-surface/95 backdrop-blur border-b border-line print:hidden">
+      <header
+        className={`masthead ${isWorkbook ? '' : 'sticky top-0'} z-50 bg-surface/95 backdrop-blur border-b border-line print:hidden`}
+      >
         <div className="mx-auto px-4 sm:px-6 lg:px-10 xl:px-16 2xl:px-24 min-h-14 py-2 sm:py-0 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 min-w-0">
             <Link
@@ -160,57 +165,7 @@ export function App() {
               </div>
               <span className="text-sm font-semibold text-foreground whitespace-nowrap">WellTaut</span>
             </Link>
-            <nav aria-label="Primary navigation" className="flex items-center gap-1 sm:ml-2">
-              <NavLink
-                to="/"
-                end
-                onClick={scrollToTop}
-                data-cy="view-home"
-                className={({ isActive }) =>
-                  `inline-flex h-7 items-center border-b-2 px-2 text-xs font-medium transition-colors ${
-                    isActive ? 'border-brand text-foreground' : 'border-transparent text-muted hover:text-foreground'
-                  }`
-                }
-              >
-                Home
-              </NavLink>
-              <NavLink
-                to="/demo"
-                onClick={scrollToTop}
-                data-cy="view-demo"
-                className={({ isActive }) =>
-                  `inline-flex h-7 items-center border-b-2 px-2 text-xs font-medium transition-colors ${
-                    isActive ? 'border-brand text-foreground' : 'border-transparent text-muted hover:text-foreground'
-                  }`
-                }
-              >
-                Demo
-              </NavLink>
-              <NavLink
-                to="/playground"
-                onClick={scrollToTop}
-                data-cy="view-playground"
-                className={({ isActive }) =>
-                  `inline-flex h-7 items-center border-b-2 px-2 text-xs font-medium transition-colors ${
-                    isActive ? 'border-brand text-foreground' : 'border-transparent text-muted hover:text-foreground'
-                  }`
-                }
-              >
-                Playground
-              </NavLink>
-              <NavLink
-                to="/docs"
-                onClick={scrollToTop}
-                data-cy="view-docs"
-                className={({ isActive }) =>
-                  `inline-flex h-7 items-center border-b-2 px-2 text-xs font-medium transition-colors ${
-                    isActive ? 'border-brand text-foreground' : 'border-transparent text-muted hover:text-foreground'
-                  }`
-                }
-              >
-                Docs
-              </NavLink>
-            </nav>
+            <PrimaryNavigation onNavigate={scrollToTop} />
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
             <button
@@ -308,12 +263,17 @@ export function App() {
       </header>
 
       <main
-        className={`flex-1 min-h-[100dvh] mx-auto w-full px-4 sm:px-6 lg:px-10 xl:px-16 2xl:px-24 ${isDocsRoute ? 'py-0' : 'py-8'}`}
+        className={
+          isWorkbook
+            ? 'flex-1 min-w-0'
+            : `flex-1 min-h-[100dvh] mx-auto w-full px-4 sm:px-6 lg:px-10 xl:px-16 2xl:px-24 ${isDocsRoute ? 'py-0' : 'py-8'}`
+        }
       >
         <Suspense fallback={<p role="status">Loading page</p>}>
           <Routes>
             <Route path="/" element={<LandingPage />} />
             <Route path="/demo" element={<InvoiceWorkspace playgroundUrl="/playground" />} />
+            <Route path="/ai-by-hand" element={<AiByHandWorkspace />} />
             <Route path="/playground" element={<PlaygroundWorkspace />} />
             <Route
               path="/docs"

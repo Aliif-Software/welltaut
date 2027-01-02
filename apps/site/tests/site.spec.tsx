@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it } from 'vitest';
 
@@ -24,7 +24,18 @@ describe('Site shell', () => {
     expect(githubLink.getAttribute('href')).toBe(GITHUB_URL);
     const nav = screen.getByRole('navigation', { name: 'Primary navigation' });
     expect(within(nav).getByRole('link', { name: 'Home' }).getAttribute('href')).toBe('/');
-    expect(within(nav).getByRole('link', { name: 'Demo' }).getAttribute('href')).toBe('/demo');
+    const demos = within(nav).getByRole('button', { name: 'Demos' });
+    expect(demos.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(demos);
+    expect(within(nav).getByRole('link', { name: 'Invoice' }).getAttribute('href')).toBe('/demo');
+    expect(within(nav).getByRole('link', { name: 'AI by Hand' }).getAttribute('href')).toBe('/ai-by-hand');
+    fireEvent.keyDown(within(nav).getByRole('link', { name: 'Invoice' }), { key: 'Escape' });
+    expect(document.activeElement).toBe(demos);
+    expect(demos.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(demos);
+    fireEvent.pointerDown(document.body);
+    expect(demos.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.getByRole('link', { name: 'Try AI by Hand' }).getAttribute('href')).toBe('/ai-by-hand');
     expect(within(nav).getByRole('link', { name: 'Playground' }).getAttribute('href')).toBe('/playground');
     expect(within(nav).getByRole('link', { name: 'Docs' }).getAttribute('href')).toBe('/docs');
   });
@@ -36,6 +47,18 @@ describe('Site shell', () => {
       </MemoryRouter>,
     );
     expect(await screen.findByText('Line Items (10)')).toBeTruthy();
+  });
+
+  it('opens the attention worksheet with the shell theme and metadata', async () => {
+    render(
+      <MemoryRouter initialEntries={['/ai-by-hand']}>
+        <App />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole('heading', { name: 'Self-attention' })).toBeTruthy();
+    expect(screen.getByRole('main')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Dark mode' })).toBeNull();
+    expect(document.title).toBe('AI by Hand | WellTaut');
   });
 
   it('redirects unknown routes back to the landing page', async () => {

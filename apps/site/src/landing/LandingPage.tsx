@@ -78,6 +78,12 @@ export function LandingPage() {
             Try the invoice demo
           </Link>
           <Link
+            to="/ai-by-hand"
+            className="inline-flex h-10 items-center rounded-md border border-line bg-surface px-4 text-sm font-medium text-foreground transition-colors hover:border-line-hover hover:bg-surface-hover"
+          >
+            Try AI by Hand
+          </Link>
+          <Link
             to="/playground"
             className="inline-flex h-10 items-center rounded-md border border-line bg-surface px-4 text-sm font-medium text-foreground transition-colors hover:border-line-hover hover:bg-surface-hover"
           >

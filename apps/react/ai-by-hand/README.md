@@ -1,0 +1,56 @@
+# LLM by Hand
+
+Run `pnpm demo:ai-by-hand` from the repository root and open http://localhost:4203.
+Run `pnpm --filter @welltaut/ai-by-hand run check` for type checking, lint, formatting, tests and the production build.
+
+## Try the workbook
+
+- Open Self-attention and select a score. Inspect its query row and transposed key column.
+  Use **Inspect** to expand the actual field dependencies and see their full decimal values.
+- Hover a stepper, mask switch, temperature preset or training step to preview a change.
+  Click to commit. Use Ctrl or Command with Z to undo and add Shift to redo.
+- In **Solve by Hand**, choose a matrix, enter answers and cycle through hints.
+  WellTaut checks exact integers and allows an absolute difference of 0.05 otherwise.
+  Switching targets retains answers. Returning to Explore clears the practice session.
+- Start the XOR challenge to zero the output weights. Match the four targets with as few edits as possible.
+  Each changed weight or bias counts as an edit. Undo restores both the parameter and count.
+- In Backpropagation, choose SGD, momentum or Adam and try to reach a loss below 0.01 in five steps.
+  **Check gradient** compares the analytical derivative to two speculative loss measurements.
+- In Tiny LLM, choose a starter prompt and append the most probable token or choose a word.
+  The hand-set model stops at a period or four tokens. The first maximum wins ties.
+- The recurrent-state and Q-learning labs use the same transition API. Try changing a recurrent input
+  between steps or alternating actions in the one-state environment.
+
+## Calculation conventions
+
+All input, forward, backward, optimizer, challenge and grading equations live in `src/engine`.
+WellTaut runs in Decimal mode with 12-place division by default. Backpropagation uses 36 decimal places for
+division and optimizer state, then rounds parameter updates to 12 places.
+The grid shows two decimal places at most. The debugger retains engine precision.
+Matrix inputs default to the range −100 to 100. Learning rate, discount, action and temperature
+have their own validation rules. Rejected changes leave committed values intact.
+
+Integer softmax subtracts the rounded row maximum from each rounded logit before exponentiation.
+True softmax uses a pure registered `EXP` backed by `Math.exp`. Both exclude future positions from
+the maximum and assign them zero mass under causal masking. Gaps above 64 have negligible mass
+at this precision and return zero before exponentiation. RMSNorm adds 0.00001 before the square root.
+
+`differentiate.ts` uses WellTaut's parser to generate reverse-mode derivative fields for the training graph.
+It supports numeric literals, field references, negation, addition, subtraction, multiplication, division,
+squares and ReLU written as `MAX(0, x)`. Unsupported expressions fail during generation.
+The derivative convention at ReLU zero is 0. A central difference can disagree at that corner.
+Gradient verification uses an epsilon of 0.0001 and never commits the samples.
+
+Each training step updates the parameters, previous loss, step number, velocity and Adam moments together.
+All three optimizer histories track the same gradients when switching algorithms.
+Momentum uses 0.9 and Adam uses 0.9, 0.999 and epsilon 0.00000001.
+Training stops at convergence or 100 steps. Each optional feedback lab stops at 20 steps.
+Every step in a bounded run is independently undoable.
+
+## Structure
+
+The framework-independent builders create typed matrices, flat schema fields and metadata.
+The TypeScript core exports `EngineTransitions` for synchronous, validated feedback.
+React uses `useWtEngine`, `useWtHistory` and memoized `useWtField` consumers.
+The global entry point `src/styles.css` imports the shared demo theme and defines workbook tokens.
+The CSS modules cover the lesson shell and matrix canvas. The theme test checks token use and inline styles.

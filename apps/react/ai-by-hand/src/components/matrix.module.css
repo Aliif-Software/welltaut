@@ -1,0 +1,406 @@
+/* Formula and provenance */
+.formula {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+  height: var(--workbook-formula-height);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 22px;
+  border-radius: 10px 10px 0 0;
+  box-shadow: var(--workbook-shadow);
+}
+.formula > div {
+  display: flex;
+  align-items: center;
+  gap: 17px;
+  min-width: 0;
+}
+.formula strong {
+  color: var(--workbook-accent);
+  font: italic bold 21px Georgia;
+}
+.formula code,
+.math {
+  font: 14px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.formula code {
+  color: var(--workbook-accent);
+  font-weight: 700;
+  white-space: nowrap;
+}
+.math {
+  line-height: 1.55;
+  overflow: auto;
+  max-height: 74px;
+  overflow-wrap: anywhere;
+}
+.math small {
+  color: var(--color-muted);
+  font-size: 12px;
+}
+.legend span {
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.formula > div:first-child {
+  flex: 1;
+}
+.math button {
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.math button:hover {
+  text-decoration: underline;
+}
+@media (max-width: 1180px) {
+  .formula .legend {
+    display: none;
+  }
+}
+@media (max-width: 850px) {
+  .formula {
+    padding: 10px;
+  }
+  .formula > div {
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .formula strong {
+    font-size: 16px;
+  }
+  .formula code,
+  .math {
+    font-size: 12px;
+  }
+  .math {
+    order: 3;
+    width: 100%;
+    max-height: 62px;
+  }
+}
+
+/* Expandable provenance */
+.formula .inspect,
+.tree button {
+  color: var(--workbook-accent);
+  padding: 6px 10px;
+  border: 1px solid var(--color-line);
+  border-radius: 5px;
+}
+.tree {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(700px, 94vw);
+  padding: 22px;
+  max-height: 80vh;
+  background: var(--color-surface);
+  color: var(--color-foreground);
+  border: 1px solid var(--color-line);
+  border-radius: 10px;
+  overflow: auto;
+}
+.tree::backdrop {
+  background: var(--workbook-overlay);
+}
+.tree > div,
+.tree li > div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.tree > div {
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+.tree ul {
+  margin: 8px 0 0 9px;
+  padding-left: 10px;
+  border-left: 1px solid var(--color-line);
+}
+.tree li {
+  margin: 8px 0;
+  font: 13px/1.6 var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.tree small {
+  color: var(--color-muted);
+}
+.tree code {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.tree li code {
+  margin-left: auto;
+}
+@media (max-width: 850px) {
+  .formula .inspect {
+    position: absolute;
+    right: 8px;
+    top: 6px;
+    font-size: 12px;
+  }
+  .formula > div:first-child > code {
+    max-width: 35%;
+    overflow: auto;
+  }
+}
+
+/* Matrix layout and connectors */
+.paper {
+  position: relative;
+  background:
+    radial-gradient(var(--workbook-dot) 0.75px, transparent 0.9px) 0 0/16px 16px,
+    var(--color-surface);
+  border: 1px solid var(--color-line);
+  border-top: none;
+  border-radius: 0 0 10px 10px;
+}
+.row {
+  display: flex;
+  align-items: center;
+  padding: 24px 2.3%;
+  gap: 20px;
+}
+.row + .row {
+  border-top: 1px solid var(--color-line);
+}
+.row h2 {
+  font-size: 16px;
+  font-weight: 600;
+  min-width: 125px;
+  max-width: 135px;
+  letter-spacing: -0.4px;
+}
+.row h2 span {
+  font: 12px var(--font-mono);
+  margin-right: 9px;
+  display: block;
+  margin-bottom: 7px;
+  color: var(--workbook-accent);
+}
+.flow {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  justify-content: space-around;
+  gap: 30px 36px;
+  align-items: flex-start;
+}
+.block {
+  position: relative;
+  width: max-content;
+  text-align: center;
+}
+.caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 10px;
+  white-space: nowrap;
+}
+.caption small {
+  color: var(--color-muted);
+  font: 11px var(--font-mono);
+}
+.matrix {
+  display: grid;
+  font: var(--workbook-cell-font) var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  margin: auto;
+  width: max-content;
+  background: var(--color-line-hover);
+  gap: 1px;
+  padding: 1px;
+}
+
+.axes {
+  display: flex;
+  justify-content: center;
+  gap: 1px;
+  margin: 0 auto 5px;
+  color: var(--color-muted);
+  font: 11px var(--font-mono);
+}
+.axes span {
+  width: var(--workbook-cell-width);
+  text-align: center;
+}
+.matrixRow {
+  position: relative;
+  display: flex;
+  gap: 1px;
+}
+.matrixRow:before {
+  content: attr(data-axis);
+  position: absolute;
+  right: calc(100% + 5px);
+  top: 50%;
+  transform: translateY(-50%);
+  font: 11px var(--font-mono);
+  color: var(--color-muted);
+}
+.block:has(.axes) {
+  margin-left: 18px;
+}
+.connections {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  stroke: var(--workbook-connector);
+}
+@media (max-width: 1180px) {
+  .row {
+    display: block;
+    padding: 16px 20px 26px;
+  }
+  .row h2 span {
+    display: inline;
+  }
+  .row h2 {
+    max-width: none;
+  }
+}
+@media (max-width: 850px) {
+  .flow {
+    gap: 32px 24px;
+  }
+}
+
+/* Cell states and practice feedback */
+.cell {
+  position: relative;
+  background: var(--workbook-computed);
+  width: var(--workbook-cell-width);
+  height: var(--workbook-cell-height);
+  outline: 1px solid var(--color-line-hover);
+}
+.cell:where([data-heat='1']) {
+  background: var(--workbook-heat-low);
+}
+.cell:where([data-heat='2']) {
+  background: var(--workbook-heat-medium);
+}
+.cell:where([data-heat='3']) {
+  background: var(--workbook-heat-high);
+}
+.cell:where([data-heat='4']) {
+  background: var(--workbook-heat-full);
+}
+.cell input[aria-invalid='true'] {
+  outline: 2px solid var(--color-danger);
+}
+.cell :is(input, button) {
+  width: 100%;
+  height: 100%;
+  text-align: center;
+  min-width: 0;
+  font: inherit;
+}
+
+.cell button {
+  overflow: hidden;
+}
+.cell.input,
+.legend .input::before {
+  background: var(--workbook-editable);
+  outline-color: var(--workbook-editable-line);
+}
+.cell.input {
+  color: var(--color-code-key);
+}
+.cell.up,
+.legend .up::before {
+  background: var(--workbook-upstream);
+  outline-color: var(--workbook-upstream-line);
+}
+.cell.down,
+.legend .down::before {
+  background: var(--workbook-downstream);
+  outline-color: var(--workbook-downstream-line);
+}
+.legend span::before {
+  content: '';
+  width: 11px;
+  height: 11px;
+  outline-width: 1px;
+  outline-style: solid;
+  border-radius: 2px;
+}
+.cell.focus,
+.cell:focus-within {
+  outline: 2px solid var(--workbook-accent);
+  outline-offset: 0;
+  z-index: 2;
+}
+.cell.focus {
+  background: var(--color-brand);
+  color: var(--color-on-brand);
+}
+.cell.focus button:hover:enabled {
+  color: var(--color-on-brand);
+}
+.cell.changed {
+  background: var(--workbook-preview);
+  color: var(--color-code-literal);
+}
+.cell .steps {
+  display: none;
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 64px;
+  background: var(--color-brand-hover);
+  border-radius: 5px 5px 0 0;
+  color: var(--color-on-brand);
+  z-index: 4;
+}
+.steps button {
+  font-size: 12px;
+  height: 26px;
+}
+.cell .steps button:hover:enabled {
+  background: var(--color-brand);
+  color: var(--color-on-brand);
+}
+.cell:hover .steps,
+.cell:focus-within .steps {
+  display: flex;
+}
+.cell:hover {
+  z-index: 3;
+}
+.cell.wrong {
+  outline: 2px solid var(--color-danger);
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+  z-index: 2;
+}
+.cell.correct {
+  background: var(--workbook-correct-surface);
+  color: var(--workbook-correct);
+}
+.correct:after {
+  content: '✓';
+  position: absolute;
+  right: 0;
+  top: 0;
+  font-size: 11px;
+}

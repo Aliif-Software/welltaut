@@ -35,6 +35,7 @@ export const FOOTER_SECTIONS: readonly FooterSection[] = [
     links: [
       { label: 'Home', href: '/' },
       { label: 'Invoice Demo', href: '/demo' },
+      { label: 'AI by Hand', href: '/ai-by-hand' },
       { label: 'Playground', href: '/playground' },
       { label: 'Docs', href: '/docs' },
       { label: 'TautQuote CPQ', href: TAUTQUOTE_URL, external: true },
@@ -90,6 +91,16 @@ export function buildAllRouteMeta(homeTitle: string, homeDescription: string, de
       changefreq: 'weekly',
     });
   }
+  routes.push({
+    path: '/ai-by-hand',
+    title: 'AI by Hand | WellTaut',
+    description:
+      'Explore attention, backpropagation and token generation in interactive WellTaut worksheets. Edit weights, trace formulas and check your answers.',
+    canonicalUrl: `${SITE_URL}/ai-by-hand`,
+    ogType: 'website',
+    priority: '0.9',
+    changefreq: 'weekly',
+  });
   routes.push({
     path: '/playground',
     title: 'WellTaut Playground: Schema and Rule Sandbox',

@@ -23,6 +23,7 @@ obj/
 *.js.map
 *.d.ts
 *.d.ts.map
+!apps/react/ai-by-hand/src/workspace.d.ts
 !apps/react/invoice-demo/src/vite-env.d.ts
 !apps/site/src/vite-env.d.ts
 !packages/angular/styles.css.d.ts

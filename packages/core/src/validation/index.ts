@@ -16,3 +16,4 @@ export { AsyncValidationService, createRemoteValidator, createUniqueValidator } 
 export type { AsyncValidator, AsyncValidationRequest, AsyncValidationResponse } from './async-validation';
 export { lintSchema } from './schema-linter';
 export type { SchemaLintIssue, SchemaLintOptions, SchemaLintResult, SchemaLintSeverity } from './schema-linter';
+export { EngineTransitions, TransitionRepeatError, type StateTransition } from './engine-transitions';

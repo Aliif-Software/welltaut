@@ -19,7 +19,8 @@ function readLanguage(): string | null {
 }
 
 function isClientRoute(href: string): boolean {
-  if (href === '/' || href === '/demo' || href === '/playground' || href === '/docs') return true;
+  if (href === '/' || href === '/demo' || href === '/ai-by-hand' || href === '/playground' || href === '/docs')
+    return true;
   if (href.startsWith('/docs/')) {
     return !/\/(assets|source|examples|markdown|data)\//.test(href);
   }
