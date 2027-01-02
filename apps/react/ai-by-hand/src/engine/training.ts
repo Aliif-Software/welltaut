@@ -17,6 +17,7 @@ export const trainingOptions = {
     decimal: {
       ...workbookOptions.engineOptions.decimal,
       divisionScale: momentScale,
+      maxInputDigits: 512,
       // The final committed graph still evaluates the next bias corrections.
       maxExponent: trainingLimit + 1,
     },
@@ -48,10 +49,12 @@ export function backward(b: Workbook, parameters: Record<string, Matrix>) {
   b.input('iteration', 0);
   b.input('previousLoss', 0);
   b.rule('nextIteration', 'iteration + 1');
-  b.rule('improvement', `IF(iteration == 0, 0, previousLoss - ${loss})`);
+  b.input('trained', 0);
+  b.updates.trained = b.rule('trainingStep', '1');
+  b.rule('improvement', `IF(trained == 0, 0, previousLoss - ${loss})`);
   b.rule('converged', `IF(${loss} < 0.01, 1, 0)`);
-  b.rule('challengeWon', 'IF(converged == 1 && iteration <= 5, 1, 0)');
-  b.rule('canTrain', `IF(converged == 0 && iteration < ${trainingLimit} && lr_0_0 > 0 && lr_0_0 <= 1, 1, 0)`);
+  b.rule('challengeWon', 'IF(trained == 1 && target_0_0 == 1 && converged == 1 && iteration <= 5, 1, 0)');
+
   b.schema.lr_0_0.validations = [
     { rule: 'value > 0 && value <= 1', message: 'Use a learning rate above zero and at most one.' },
   ];
@@ -80,6 +83,12 @@ export function backward(b: Workbook, parameters: Record<string, Matrix>) {
     });
     m.forEach((row, i) => row.forEach((path, j) => (b.updates[path] = next[i][j])));
   }
+  const changed = paths.map((p) => `${p} != ${b.updates[p]}`).join(' || ');
+  b.rule('stalled', `IF(converged == 0 && !(${changed}), 1, 0)`);
+  b.rule(
+    'canTrain',
+    `IF(converged == 0 && stalled == 0 && iteration < ${trainingLimit} && lr_0_0 > 0 && lr_0_0 <= 1, 1, 0)`,
+  );
   b.input('epsilon', 0.0001);
   b.input('lossPlus', 0);
   b.input('lossMinus', 0);

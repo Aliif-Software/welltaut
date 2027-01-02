@@ -1,5 +1,7 @@
 import type { NavigateFunction } from 'react-router-dom';
 
+import { demos, matchDemo } from '../demos/registry';
+
 const LANG_STORAGE_KEY = 'welltaut-docs-lang';
 
 function saveLanguage(id: string): void {
@@ -19,7 +21,14 @@ function readLanguage(): string | null {
 }
 
 function isClientRoute(href: string): boolean {
-  if (href === '/' || href === '/demo' || href === '/ai-by-hand' || href === '/playground' || href === '/docs')
+  if (
+    href === '/' ||
+    href === '/demos' ||
+    matchDemo(href) ||
+    demos.some((demo) => demo.legacy === href) ||
+    href === '/playground' ||
+    href === '/docs'
+  )
     return true;
   if (href.startsWith('/docs/')) {
     return !/\/(assets|source|examples|markdown|data)\//.test(href);

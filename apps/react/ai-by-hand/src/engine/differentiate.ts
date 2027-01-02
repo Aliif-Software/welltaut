@@ -4,9 +4,9 @@ type Objective = { loss: string; parameters: readonly string[] };
 type Pullback = (name: string, term: string) => void;
 
 // Propagate a symbolic adjoint through one expression. Unsupported syntax fails closed.
-function propagate(node: ASTNode, seed: string, add: Pullback): string {
-  const visit = (child: ASTNode, term: string) => propagate(child, term, add);
-  const print = (child: ASTNode) => propagate(child, '', () => {});
+function propagate(node: ASTNode, seed: string, add: Pullback, compact: (rule: string) => string): string {
+  const visit = (child: ASTNode, term: string) => propagate(child, compact(term), add, compact);
+  const print = (child: ASTNode) => compact(propagate(child, '', () => {}, compact));
   switch (node.type) {
     case 'Identifier':
       if (seed) add(node.name, seed);
@@ -56,9 +56,29 @@ function propagate(node: ASTNode, seed: string, add: Pullback): string {
   throw new Error('Unsupported derivative for ' + (node.type === 'CallExpression' ? node.callee : node.type));
 }
 
+// Keep repeated uses of a parameter from adding a linear chain of nested additions.
+function sum(terms: string[]): string {
+  if (terms.length === 1) return terms[0];
+  const middle = Math.floor(terms.length / 2);
+  return '(' + sum(terms.slice(0, middle)) + ' + ' + sum(terms.slice(middle)) + ')';
+}
+
 // Reverse topological traversal keeps shared subexpressions as individual WellTaut fields.
 export function differentiate(schema: WtSchema, { loss, parameters }: Objective): WtSchema {
   const parser = new Parser();
+  const gradients: WtSchema = {};
+  const intermediates = new Map<string, string>();
+  function compact(rule: string): string {
+    // Printed subexpressions and adjoints can nest much deeper than the source.
+    if (rule.split('(').length <= 13) return rule;
+    const stored = intermediates.get(rule);
+    if (stored) return stored;
+    const key = 'partial_' + intermediates.size;
+    if (Object.hasOwn(schema, key)) throw new Error('Intermediate field already exists ' + key);
+    gradients[key] = { rule };
+    intermediates.set(rule, key);
+    return key;
+  }
   const order: string[] = [];
   const visiting = new Set<string>();
   const edges = new Map<string, [string, string][]>();
@@ -72,7 +92,7 @@ export function differentiate(schema: WtSchema, { loss, parameters }: Objective)
     if (rule) {
       const parsed = parser.parse(rule);
       if (!parsed.ok) throw new Error(path + ' ' + parsed.error.message);
-      propagate(parsed.node, 'd_' + path, (name, term) => terms.push([name, term]));
+      propagate(parsed.node, 'd_' + path, (name, term) => terms.push([name, term]), compact);
       for (const [name] of terms) visit(name);
     }
     edges.set(path, terms);
@@ -81,11 +101,13 @@ export function differentiate(schema: WtSchema, { loss, parameters }: Objective)
   }
   visit(loss);
   const contributions = new Map<string, string[]>([[loss, ['1']]]);
-  const gradients: WtSchema = {};
   for (const path of order.reverse()) {
     const name = 'd_' + path;
     if (Object.hasOwn(schema, name)) throw new Error('Gradient field already exists ' + name);
-    gradients[name] = { rule: contributions.get(path)!.join(' + ') };
+    const rule = sum(contributions.get(path)!);
+    const checked = parser.parse(rule);
+    if (!checked.ok) throw new Error('Cannot generate gradient ' + name + ': ' + checked.error.message);
+    gradients[name] = { rule };
     for (const [dep, term] of edges.get(path)!) {
       const terms = contributions.get(dep) ?? [];
       terms.push(term);

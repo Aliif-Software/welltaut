@@ -18,7 +18,7 @@ import {
   type UseWtEngineOptions,
   type UseWtEngineResult,
 } from '@welltaut/react';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 
 import {
   getInvoiceScenario,
@@ -31,6 +31,7 @@ import { deriveValidationBannerError, invoiceCalculationPaths } from '../../../s
 import { focusIssueTarget } from '../../../shared/issue-focus';
 import { SHARE_PAYLOAD_VERSION, SchemaFormat, ShareMode } from '../../../shared/playground/constants';
 import { encodeSharePayload } from '../../../shared/playground/share';
+import type { DemoProps } from '../../../site/src/demos/contract';
 import { EngineStatePanel } from './components/EngineStatePanel';
 import { InvoiceHistoryTable } from './components/InvoiceHistoryTable';
 import { InvoiceSummaryPanel } from './components/InvoiceSummaryPanel';
@@ -156,6 +157,7 @@ function clearEngineItems(wt: UseWtEngineResult): void {
 
 function InvoiceWorkspaceBody({
   wt,
+  renderTools,
   isFinalized,
   showValidationBanner,
   finalizedInvoices,
@@ -167,6 +169,7 @@ function InvoiceWorkspaceBody({
   onResetInvoice,
 }: {
   wt: UseWtEngineResult;
+  renderTools?: DemoProps['renderTools'];
   isFinalized: boolean;
   showValidationBanner: boolean;
   finalizedInvoices: FinalizedInvoice[];
@@ -228,6 +231,7 @@ function InvoiceWorkspaceBody({
 
   return (
     <div ref={seedOnMountRef}>
+      {wt.compiled && renderTools?.(wt.engine, wt.validation)}
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold text-foreground tracking-tight">Invoice</h1>
@@ -392,11 +396,20 @@ function InvoiceWorkspaceBody({
   );
 }
 
-export interface InvoiceWorkspaceProps {
-  readonly playgroundUrl?: string;
-}
+export type InvoiceWorkspaceProps = Pick<DemoProps, 'playgroundUrl' | 'renderTools' | 'onTrace'>;
 
-export function InvoiceWorkspace({ playgroundUrl = DEFAULT_PLAYGROUND_URL }: InvoiceWorkspaceProps = {}) {
+export function InvoiceWorkspace({
+  playgroundUrl = DEFAULT_PLAYGROUND_URL,
+  renderTools,
+  onTrace,
+}: InvoiceWorkspaceProps = {}) {
+  const options = useMemo(
+    () =>
+      onTrace
+        ? { ...INVOICE_FORM_OPTIONS, engineOptions: { ...INVOICE_FORM_OPTIONS.engineOptions, onTrace } }
+        : INVOICE_FORM_OPTIONS,
+    [onTrace],
+  );
   const nextIdRef = useRef(1);
   const [isFinalized, setIsFinalized] = useState(false);
   const [showValidationBanner, setShowValidationBanner] = useState(false);
@@ -470,7 +483,7 @@ export function InvoiceWorkspace({ playgroundUrl = DEFAULT_PLAYGROUND_URL }: Inv
   return (
     <WtForm
       schema={invoiceSchema}
-      options={INVOICE_FORM_OPTIONS}
+      options={options}
       textResolver={INVOICE_TEXT_RESOLVER}
       onValidSubmit={handleValidSubmit}
       onInvalidSubmit={handleInvalidSubmit}
@@ -478,6 +491,7 @@ export function InvoiceWorkspace({ playgroundUrl = DEFAULT_PLAYGROUND_URL }: Inv
       {(wt) => (
         <InvoiceWorkspaceBody
           wt={wt}
+          renderTools={renderTools}
           isFinalized={isFinalized}
           showValidationBanner={showValidationBanner}
           finalizedInvoices={finalizedInvoices}

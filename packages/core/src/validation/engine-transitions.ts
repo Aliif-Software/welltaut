@@ -47,7 +47,7 @@ function snapshot(name: string, definition: StateTransition): Plan {
   const copies = Object.entries(updates);
   if (!copies.length) invalid(`Transition "${name}" requires at least one update.`);
   if (!Array.isArray(validate)) invalid(`Invalid validation paths for "${name}".`);
-  return { condition, copies, paths: [...Object.keys(updates), ...validate] };
+  return { condition, copies, paths: [...copies.map(([path]) => path), ...validate] };
 }
 
 function checkPath(schema: WtSchema, path: string) {
@@ -66,7 +66,7 @@ function checkPlan(schema: WtSchema, { condition, copies, paths }: Plan): void {
 
 function enabled(engine: WtEngine, path: string): boolean {
   const { value, error } = engine.explain(path);
-  if (!error) {
+  if (!error && !getEngineInternalHost(engine).getVisibilityError(path)) {
     if (typeof value === 'boolean') return value;
     if (value === 0 || value === 1) return value === 1;
     if ((value === '0' || value === '1') && (engine.isDecimalResult(path) || engine.isDecimalInput(path))) {
@@ -133,8 +133,11 @@ export class EngineTransitions<Name extends string> {
       commands.push({ type: CommandType.SetValue, path, payload });
     }
     const preview = this.validation.withPreview(commands, (view, changes) => {
-      const error = Object.values(changes.errors)[0];
+      const error =
+        Object.values(changes.errors)[0] ?? Object.values(changes.visibilityErrorChanges ?? {}).find(Boolean);
       if (error) invalid(`Transition failed at ${error.path}: ${error.message}`);
+      // A plugin can change the schema while deriving commands.
+      checkPlan(getEngineInternalHost(engine).getReadonlySchema(), plan);
       for (const path of plan.paths) if (!view.explain(path).exists) invalid(`Unknown validation path "${path}".`);
       const status = view.getValidationStatus(plan.paths);
       if (!status.ready || !status.valid) invalid(`Transition validation failed at ${status.issues[0]?.path ?? name}.`);

@@ -29,11 +29,6 @@ const SITE_META = {
   title: 'WellTaut: Exact Rules for Complex Forms and Pricing',
   description:
     'Deterministic rule and exact-decimal computation engine across TypeScript, Python, .NET, C, and WebAssembly with interactive quote graph, invoice demo, playground, and docs.',
-  demo: {
-    title: 'WellTaut Invoice Demo: Exact-Decimal Form Engine',
-    description:
-      'Interactive React demo of the WellTaut rule engine with nested collections, exact-decimal computed fields, validation, and undo and redo.',
-  },
 };
 
 const ROUTE_FALLBACKS = {
@@ -42,18 +37,6 @@ const ROUTE_FALLBACKS = {
     summary:
       'Define formulas once, edit any input, and recompute only the fields that depend on it. Exact decimal math runs identically across TypeScript, Python, .NET, C, and WebAssembly.',
     sourcePaths: ['apps/site/src/landing/LandingPage.tsx', 'apps/site/src/landing/QuoteGraph.tsx'],
-  },
-  '/demo': {
-    heading: 'WellTaut Invoice Demo',
-    summary:
-      'Interactive invoice form with nested collections, exact-decimal line totals, discounts, tax rules, live validation, and undo and redo powered by WellTaut.',
-    sourcePaths: ['apps/react/invoice-demo/src/InvoiceWorkspace.tsx'],
-  },
-  '/ai-by-hand': {
-    heading: 'AI by Hand',
-    summary:
-      'Explore interactive AI worksheets, trace attention scores and gradients, and solve matrix calculations by hand with WellTaut.',
-    sourcePaths: ['apps/react/ai-by-hand/src/App.tsx', 'apps/react/ai-by-hand/src/engine/lessons.ts'],
   },
   '/playground': {
     heading: 'WellTaut Playground',
@@ -194,7 +177,13 @@ export function buildStructuredData(route) {
   };
 }
 
-export function renderFallbackShell(heading, summary, styled = false) {
+export function renderFallbackShell(heading, summary, styled = false, demos = []) {
+  const links = [...demos, { path: '/demos', label: 'All demos' }]
+    .map(
+      ({ path, label }) =>
+        `<a href="${escapeHtml(path)}" class="block px-3 py-2.5 text-sm text-foreground">${escapeHtml(label)}</a>`,
+    )
+    .join('');
   if (!styled) {
     return [
       '<main>',
@@ -202,7 +191,7 @@ export function renderFallbackShell(heading, summary, styled = false) {
       `<p>${escapeHtml(summary)}</p>`,
       '<nav aria-label="Primary navigation">',
       '<a href="/">Home</a> ',
-      '<details><summary>Demos</summary><a href="/demo">Invoice</a> <a href="/ai-by-hand">AI by Hand</a></details>',
+      `<details><summary>Demos</summary>${links}</details>`,
       '<a href="/playground">Playground</a> ',
       '<a href="/docs">Docs</a>',
       '</nav>',
@@ -222,8 +211,7 @@ export function renderFallbackShell(heading, summary, styled = false) {
     '<a href="/" class="inline-flex h-7 items-center border-b-2 border-transparent px-2 text-xs font-medium text-muted">Home</a>',
     '<details class="relative"><summary class="h-7 px-2 text-xs font-medium text-muted">Demos</summary>',
     '<div class="absolute left-0 top-full z-10 mt-1 w-40 rounded-lg border border-line bg-surface p-1 shadow-lg">',
-    '<a href="/demo" class="block px-3 py-2.5 text-sm text-foreground">Invoice</a>',
-    '<a href="/ai-by-hand" class="block px-3 py-2.5 text-sm text-foreground">AI by Hand</a>',
+    links,
     '</div></details>',
     '<a href="/playground" class="inline-flex h-7 items-center border-b-2 border-transparent px-2 text-xs font-medium text-muted">Playground</a>',
     '<a href="/docs" class="inline-flex h-7 items-center border-b-2 border-transparent px-2 text-xs font-medium text-muted">Docs</a>',
@@ -368,9 +356,19 @@ function getGitLastmod(sourcePaths, fallback) {
 }
 
 async function loadSiteMeta() {
-  const entry = path.join(root, 'apps/shared/site-meta.ts');
+  const entry = path.join(root, 'apps/site/src/routes.ts');
   const bundled = await build({
     entryPoints: [entry],
+    plugins: [
+      {
+        name: 'metadata-only',
+        setup(builder) {
+          builder.onResolve({ filter: /.*/ }, (args) =>
+            args.kind === 'dynamic-import' ? { path: args.path, external: true } : undefined,
+          );
+        },
+      },
+    ],
     bundle: true,
     format: 'esm',
     platform: 'node',
@@ -404,7 +402,7 @@ function inlineStylesheet(html, resolvedOut) {
   );
 }
 
-function collectRoutePreloads(resolvedOut) {
+function collectRoutePreloads(resolvedOut, demos) {
   const assetsDir = path.join(resolvedOut, 'assets');
   if (!fs.existsSync(assetsDir)) return { byPrefix: new Map(), docsCss: '' };
   const files = fs.readdirSync(assetsDir);
@@ -419,13 +417,7 @@ function collectRoutePreloads(resolvedOut) {
     importsByFile.set(file, deps);
   }
   const byPrefix = new Map();
-  for (const prefix of [
-    'QuoteGraph-',
-    'InvoiceWorkspace-',
-    'AiByHandWorkspace-',
-    'PlaygroundWorkspace-',
-    'DocsPage-',
-  ]) {
+  for (const prefix of ['QuoteGraph-', ...demos.map((demo) => demo.chunk), 'PlaygroundWorkspace-', 'DocsPage-']) {
     const entry = files.find((f) => f.startsWith(prefix) && f.endsWith('.js'));
     if (!entry) continue;
     const seen = new Set();
@@ -463,31 +455,33 @@ async function main() {
     throw new Error(`[generate-demo-seo] Missing built index.html at ${indexPath}`);
   }
 
-  const { SITE_URL, buildAllRouteMeta } = await loadSiteMeta();
-  const routes = buildAllRouteMeta(SITE_META.title, SITE_META.description, SITE_META.demo);
+  const { SITE_URL, routes, demos } = await loadSiteMeta();
   const templateHtml = inlineStylesheet(fs.readFileSync(indexPath, 'utf8'), resolvedOut);
-  const { byPrefix, docsCss } = collectRoutePreloads(resolvedOut);
+  const { byPrefix, docsCss } = collectRoutePreloads(resolvedOut, demos);
   const routePrefix = {
     '/': 'QuoteGraph-',
-    '/demo': 'InvoiceWorkspace-',
-    '/ai-by-hand': 'AiByHandWorkspace-',
     '/playground': 'PlaygroundWorkspace-',
   };
   const today = new Date().toISOString().slice(0, 10);
 
   const sitemapRoutes = [];
   for (const route of routes) {
-    const fallback = ROUTE_FALLBACKS[route.path];
+    const demo = demos.find((item) => route.path === item.path || route.path.startsWith(item.path + '/'));
+    const fallback = ROUTE_FALLBACKS[route.path] ?? {
+      heading: route.title.split(' | ')[0],
+      summary: route.description,
+      sourcePaths: [demo?.source ?? 'apps/site/src/demos/Gallery.tsx', 'apps/site/src/demos/registry.ts'],
+    };
     const htmlWithMeta = renderRouteHtml(
       templateHtml,
       {
         ...route,
         breadcrumbName: fallback.heading.replace(/^WellTaut /, ''),
-        imageAlt: fallback ? `${fallback.heading} WellTaut` : undefined,
+        imageAlt: `${fallback.heading} WellTaut`,
       },
-      fallback ? renderFallbackShell(fallback.heading, fallback.summary, true) : '',
+      renderFallbackShell(fallback.heading, fallback.summary, true, demos),
     );
-    const html = injectHeadExtras(htmlWithMeta, byPrefix.get(routePrefix[route.path]) ?? []);
+    const html = injectHeadExtras(htmlWithMeta, byPrefix.get(demo?.chunk ?? routePrefix[route.path]) ?? []);
     if (route.path === '/') {
       fs.writeFileSync(indexPath, html, 'utf8');
     } else {
@@ -496,9 +490,14 @@ async function main() {
       fs.mkdirSync(targetDir, { recursive: true });
       fs.writeFileSync(path.join(targetDir, 'index.html'), html, 'utf8');
     }
+    if (demo?.legacy && demo.path === route.path) {
+      const aliasDir = path.join(resolvedOut, demo.legacy.slice(1));
+      fs.mkdirSync(aliasDir, { recursive: true });
+      fs.writeFileSync(path.join(aliasDir, 'index.html'), html, 'utf8');
+    }
     sitemapRoutes.push({
       ...route,
-      lastmod: fallback ? getGitLastmod(fallback.sourcePaths, today) : today,
+      lastmod: getGitLastmod(fallback.sourcePaths, today),
     });
   }
 

@@ -50,7 +50,7 @@ describe('QuoteGraph', () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByRole('link', { name: 'Try the invoice demo' }).getAttribute('href')).toBe('/demo');
+    expect(screen.getByRole('link', { name: /Invoice/ }).getAttribute('href')).toBe('/demos/invoice');
     expect(screen.getByRole('link', { name: 'Open the playground' }).getAttribute('href')).toBe('/playground');
     expect(screen.getByText('npm install @welltaut/core@blood')).toBeTruthy();
     fireEvent.click(screen.getByRole('tab', { name: 'Python' }));

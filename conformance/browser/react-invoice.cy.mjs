@@ -47,3 +47,32 @@ describe('WellTaut site production flows with the Blood core', () => {
     cy.get('[data-testid="wt-validation-panel"]').should('exist');
   });
 });
+
+describe('Demo gallery on mobile', () => {
+  it('opens every registered workspace and keeps the page within the viewport in both themes', () => {
+    cy.viewport(375, 812);
+    cy.visit('/demos', { onBeforeLoad: (win) => win.localStorage.setItem('theme', 'light') });
+    cy.get('main a[href^="/demos/"]').then((links) => {
+      const routes = [...links].map((link) => link.pathname).filter((path) => path.split('/').length === 3);
+      expect(routes).not.to.be.empty;
+      for (const route of routes) {
+        cy.get('main a[href="' + route + '"]').click();
+        cy.location('pathname').should('equal', route);
+        cy.contains('button', 'Inspect engine').should('be.visible').click();
+        cy.get('select[aria-label="Inspect field"]:visible').should('exist');
+        cy.get('link[rel="canonical"]')
+          .should('have.attr', 'href')
+          .and('match', new RegExp(route + '$'));
+        for (const theme of ['dark', 'light']) {
+          cy.get('button[aria-label="Switch to ' + theme + ' mode"]').click();
+          cy.get('html').should('have.attr', 'data-theme', theme);
+          cy.document().should((doc) =>
+            expect(doc.documentElement.scrollWidth).to.equal(doc.documentElement.clientWidth),
+          );
+        }
+        cy.get('nav[aria-label="Primary navigation"]').contains('button', 'Demos').click();
+        cy.get('#demo-links a[href="/demos"]').click();
+      }
+    });
+  });
+});

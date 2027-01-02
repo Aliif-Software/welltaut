@@ -10,6 +10,7 @@ import {
   PrecisionMode,
   ArityKind,
   CommandType,
+  HiddenValueBehavior,
 } from '../src';
 
 it('stages simultaneous writes and validates before committing each guarded iteration', () => {
@@ -202,4 +203,60 @@ it('accepts numeric Decimal conditions and borrows validation without destroying
   steps.destroy();
   expect(() => steps.transition('stop')).toThrow(/disposed/);
   expect(validation.getValidationStatus().ready).toBe(true);
+});
+
+it('validates the exact captured updates even when a getter removes itself', () => {
+  const e = new WtEngine();
+  e.compile({ a: { value: 1, validations: [{ rule: 'value > 0', message: 'positive' }] }, b: { value: 0 } });
+  const updates = Object.defineProperty({}, 'a', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      Reflect.deleteProperty(this, 'a');
+      return 'b';
+    },
+  });
+  const t = new EngineTransitions(e, { copy: { updates } });
+  expect(() => t.transition('copy')).toThrow(/validation/);
+  expect(e.explain('a').value).toBe(1);
+});
+
+it('rejects visibility errors in guards and newly failing visibility expressions', () => {
+  const e = new WtEngine();
+  e.compile({
+    a: { value: 1 },
+    zero: { value: 0 },
+    guard: { value: true, visibility: { rule: '1 / zero > 0', onHide: HiddenValueBehavior.Preserve } },
+    other: { value: true, visibility: { rule: '1 / a > 0', onHide: HiddenValueBehavior.Preserve } },
+  });
+  const t = new EngineTransitions(e, {
+    guarded: { condition: 'guard', updates: { a: 'a' } },
+    fail: { updates: { a: 'zero' } },
+  });
+  expect(() => t.transition('guarded')).toThrow(/condition/);
+  expect(() => t.transition('fail')).toThrow(/other/);
+  expect(e.explain('a').value).toBe(1);
+});
+
+it.each([true, false])('checks plugin effects before committing (metadata %s)', (metadata) => {
+  const e = new WtEngine();
+  e.registerPlugin({
+    name: 'derive',
+    init() {},
+    onDestroy() {},
+    deriveCommands(command) {
+      if (command.path !== 'a' || command.type !== CommandType.SetValue || !(command instanceof Object)) return [];
+      return metadata
+        ? [{ type: CommandType.PatchMetadata, path: 'a', payload: { rule: '123' } }]
+        : [{ type: CommandType.SetValue, path: 'z', payload: 0 }];
+    },
+  });
+  e.compile({
+    a: { value: 1 },
+    b: { value: 2 },
+    z: { value: 1, validations: [{ rule: 'value > 0', message: 'positive' }] },
+  });
+  const t = new EngineTransitions(e, { copy: { updates: { a: 'b' }, validate: ['z'] } });
+  expect(() => t.transition('copy')).toThrow(metadata ? /target/ : /validation/);
+  expect(e.explain('a').value).toBe(1);
 });

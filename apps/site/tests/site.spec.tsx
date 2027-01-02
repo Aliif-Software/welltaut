@@ -27,15 +27,19 @@ describe('Site shell', () => {
     const demos = within(nav).getByRole('button', { name: 'Demos' });
     expect(demos.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(demos);
-    expect(within(nav).getByRole('link', { name: 'Invoice' }).getAttribute('href')).toBe('/demo');
-    expect(within(nav).getByRole('link', { name: 'AI by Hand' }).getAttribute('href')).toBe('/ai-by-hand');
+    expect(within(nav).getByRole('link', { name: 'Invoice' }).getAttribute('href')).toBe('/demos/invoice');
+    expect(within(nav).getByRole('link', { name: 'AI by Hand' }).getAttribute('href')).toBe('/demos/ai-by-hand');
     fireEvent.keyDown(within(nav).getByRole('link', { name: 'Invoice' }), { key: 'Escape' });
     expect(document.activeElement).toBe(demos);
     expect(demos.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(demos);
     fireEvent.pointerDown(document.body);
     expect(demos.getAttribute('aria-expanded')).toBe('false');
-    expect(screen.getByRole('link', { name: 'Try AI by Hand' }).getAttribute('href')).toBe('/ai-by-hand');
+    expect(
+      within(screen.getByRole('main'))
+        .getByRole('link', { name: /AI by Hand/ })
+        .getAttribute('href'),
+    ).toBe('/demos/ai-by-hand');
     expect(within(nav).getByRole('link', { name: 'Playground' }).getAttribute('href')).toBe('/playground');
     expect(within(nav).getByRole('link', { name: 'Docs' }).getAttribute('href')).toBe('/docs');
   });

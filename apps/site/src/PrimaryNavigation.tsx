@@ -1,13 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
-import { NavLink, useLocation, useMatch } from 'react-router-dom';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { NavLink, useLocation } from 'react-router-dom';
 
-const demos = [
-  { to: '/demo', label: 'Invoice', id: 'demo' },
-  { to: '/ai-by-hand', label: 'AI by Hand', id: 'ai-by-hand' },
-];
+import { DemoIcon, intent } from './demos/Gallery';
+import { demos } from './demos/registry';
 
 function navStyle({ isActive }: { isActive: boolean }) {
-  return `inline-flex h-7 items-center gap-1 border-b-2 px-2 text-xs font-medium transition-colors ${
+  return `inline-flex min-h-11 sm:min-h-8 items-center gap-1 border-b-2 px-2 text-xs font-medium transition-colors ${
     isActive ? 'border-brand text-foreground' : 'border-transparent text-muted hover:text-foreground'
   }`;
 }
@@ -16,8 +14,14 @@ function Demos({ onNavigate }: { onNavigate: () => void }) {
   const [open, setOpen] = useState(false);
   const group = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
-  const invoice = useMatch('/demo');
-  const workbook = useMatch('/ai-by-hand');
+  const pathname = useLocation().pathname.toLowerCase();
+  const firstFocus = useRef<'first' | 'last' | null>(null);
+  useLayoutEffect(() => {
+    if (!open || !firstFocus.current) return;
+    const links = group.current?.querySelectorAll('a');
+    links?.[firstFocus.current === 'first' ? 0 : links.length - 1]?.focus();
+    firstFocus.current = null;
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -36,6 +40,24 @@ function Demos({ onNavigate }: { onNavigate: () => void }) {
         if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
       }}
       onKeyDown={(event) => {
+        if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+          event.preventDefault();
+          const last = event.key === 'ArrowUp' || event.key === 'End';
+          if (!open) {
+            firstFocus.current = last ? 'last' : 'first';
+            setOpen(true);
+            return;
+          }
+          const links = Array.from(event.currentTarget.querySelectorAll('a'));
+          const index = links.indexOf(document.activeElement as HTMLAnchorElement);
+          const next =
+            index < 0 || event.key === 'Home' || event.key === 'End'
+              ? last
+                ? links.length - 1
+                : 0
+              : (index + (last ? -1 : 1) + links.length) % links.length;
+          links[next]?.focus();
+        }
         if (open && event.key === 'Escape') {
           setOpen(false);
           trigger.current?.focus();
@@ -45,7 +67,7 @@ function Demos({ onNavigate }: { onNavigate: () => void }) {
       <button
         ref={trigger}
         type="button"
-        className={navStyle({ isActive: !!(invoice || workbook) })}
+        className={navStyle({ isActive: pathname === '/demos' || pathname.startsWith('/demos/') })}
         aria-expanded={open}
         aria-controls="demo-links"
         onClick={() => setOpen(!open)}
@@ -65,22 +87,49 @@ function Demos({ onNavigate }: { onNavigate: () => void }) {
       <div
         id="demo-links"
         hidden={!open}
-        className="absolute left-0 top-full z-10 mt-1 w-40 rounded-lg border border-line bg-surface p-1 shadow-lg"
+        className="absolute -left-12 top-full z-10 mt-1 w-72 max-w-[calc(100vw-3rem)] rounded-lg border border-line bg-surface p-1 shadow-lg"
       >
-        {demos.map(({ to, label, id }) => (
+        {demos.map((demo) => (
           <NavLink
-            key={to}
-            to={to}
-            data-cy={`view-${id}`}
+            key={demo.path}
+            to={demo.path}
+            {...intent(demo)}
+            data-cy={`view-${demo.legacy?.slice(1) ?? demo.path.split('/').at(-1)}`}
             onClick={() => {
               setOpen(false);
               onNavigate();
             }}
-            className="block rounded-md px-3 py-2.5 text-sm font-medium text-foreground hover:bg-surface-hover focus-visible:bg-surface-hover aria-[current=page]:bg-brand-soft aria-[current=page]:text-brand-text"
+            className="flex items-center gap-3 rounded-md px-3 py-3 text-sm text-foreground hover:bg-surface-hover focus-visible:bg-surface-hover aria-[current=page]:bg-brand-soft"
           >
-            {label}
+            {({ isActive }) => (
+              <>
+                <DemoIcon demo={demo} />
+                <span>
+                  <strong className="block font-semibold">{demo.label}</strong>
+                  <span aria-hidden="true" className="block text-xs leading-4 text-muted">
+                    {demo.description}
+                  </span>
+                </span>
+                {isActive && (
+                  <span aria-hidden="true" className="ml-auto text-brand-text">
+                    ✓
+                  </span>
+                )}
+              </>
+            )}
           </NavLink>
         ))}
+        <NavLink
+          to="/demos"
+          end
+          onClick={() => {
+            setOpen(false);
+            onNavigate();
+          }}
+          className="block border-t border-line px-3 py-3 text-sm font-medium text-brand-text hover:bg-surface-hover"
+        >
+          All demos →
+        </NavLink>
       </div>
     </div>
   );
@@ -89,7 +138,10 @@ function Demos({ onNavigate }: { onNavigate: () => void }) {
 export function PrimaryNavigation({ onNavigate }: { onNavigate: () => void }) {
   const location = useLocation();
   return (
-    <nav aria-label="Primary navigation" className="flex flex-wrap items-center gap-1 sm:ml-2">
+    <nav
+      aria-label="Primary navigation"
+      className="order-last flex w-full flex-wrap items-center gap-1 sm:order-none sm:ml-2 sm:w-auto"
+    >
       <NavLink to="/" end onClick={onNavigate} data-cy="view-home" className={navStyle}>
         Home
       </NavLink>

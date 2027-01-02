@@ -22,6 +22,7 @@
     "check": "pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm run test && pnpm run build"
   },
   "dependencies": {
+    "@tanstack/react-hotkeys": "^1.1.0",
     "@welltaut/core": "workspace:*",
     "@welltaut/react": "workspace:*",
     "react": "^19.3.1",

@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import { EngineHistory, lintSchema, WtValidation } from 'welltaut';
 
 import { set } from '../src/engine/commands';
+import { blockDependencies } from '../src/engine/lessons';
 import { Workbook, attachPracticeCells } from '../src/engine/matrixBuilder';
 import { precision } from '../src/engine/softmaxMode';
 import { createEngine } from './engine';
@@ -34,4 +35,37 @@ it('evaluates, explains, previews, grades and rewinds decimal fields', () => {
   expect(e.explain('A_0').value).toBe('0.5');
   h.redo();
   expect(e.explain('useExp').value).toBe('1');
+});
+
+it('rejects invalid shapes, missing values and practice collisions before insertion', () => {
+  const b = new Workbook();
+  b.stage('inputs');
+  expect(() => b.relu('h', [['a'], ['a', 'b']])).toThrow(/rectangular/);
+  expect(() => b.inputMatrix('x', 1, 2, [Array<number>(2)])).toThrow();
+  expect(b.schema.x_0_0).toBeUndefined();
+  b.rule('z_0', '1');
+  b.rule('z_1', '2');
+  b.input('grade_z_1', 7);
+  expect(() => attachPracticeCells(b.schema, 'z')).toThrow(/Duplicate/);
+  expect(b.schema.grade_z_1.value).toBe('7');
+  expect(b.schema.practice_z_0).toBeUndefined();
+});
+
+it('traces shared inputs through non-grid formulas without including unrelated cells', () => {
+  const b = new Workbook();
+  b.stage('Example');
+  b.inputVector('x', 2, [1, 2]);
+  b.rule('helper', 'x_0_0 * 2');
+  b.grid('middle', 1, 2, (_, j) => (j ? 'helper + 1' : 'helper'));
+  b.grid('result', 1, 1, () => 'middle_0_0 + middle_0_1');
+  const engine = createEngine();
+  engine.compile(b.schema);
+  const graph = blockDependencies(engine, b.blocks);
+  const visible = new Set(b.blocks.flatMap((block) => block.cells.flat()));
+  expect(graph.upstream('result_0_0', visible)).toEqual(new Set(['middle_0_0', 'middle_0_1', 'x_0_0']));
+  expect(graph.parents.get('middle')?.get('x')).toEqual([
+    ['x_0_0', 'middle_0_0'],
+    ['x_0_0', 'middle_0_1'],
+  ]);
+  expect(graph.upstream('x_0_0', visible).size).toBe(0);
 });

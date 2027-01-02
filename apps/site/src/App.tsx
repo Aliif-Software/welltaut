@@ -1,32 +1,16 @@
 import { version as coreVersion } from '@welltaut/core/package.json';
-import { Component, type ReactNode, lazy, Suspense, useCallback, useMemo, useState } from 'react';
+import { Component, type ReactNode, lazy, Suspense, useCallback, useState } from 'react';
 import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 
-import {
-  FOOTER_SECTIONS,
-  GITHUB_URL,
-  TAUTQUOTE_URL,
-  applyDocumentMeta,
-  resolveRouteMeta,
-  syncThemeColorMeta,
-} from '../../shared/site-meta';
+import { GITHUB_URL, TAUTQUOTE_URL, applyDocumentMeta, syncThemeColorMeta } from '../../shared/site-meta';
+import { Gallery } from './demos/Gallery';
+import { demos, matchDemo } from './demos/registry';
+import { Workspaces } from './demos/Workspaces';
 import { DocsSearchDialog, getSearchShortcutLabel } from './docs/DocsSearchDialog';
 import { LandingPage } from './landing/LandingPage';
 import { PrimaryNavigation } from './PrimaryNavigation';
+import { FOOTER_SECTIONS, resolveRouteMeta } from './routes';
 
-const HOME_TITLE = 'WellTaut: Exact Rules for Complex Forms and Pricing';
-const HOME_DESCRIPTION =
-  'Deterministic rule and exact-decimal computation engine across TypeScript, Python, .NET, C, and WebAssembly with interactive quote graph, invoice demo, playground, and docs.';
-const DEMO_META = {
-  title: 'WellTaut Invoice Demo: Exact-Decimal Form Engine',
-  description:
-    'Interactive React demo of the WellTaut rule engine with nested collections, exact-decimal computed fields, validation, and undo and redo.',
-};
-
-const AiByHandWorkspace = lazy(() => import('@welltaut/ai-by-hand'));
-const InvoiceWorkspace = lazy(async () => ({
-  default: (await import('../../react/invoice-demo/src/InvoiceWorkspace')).InvoiceWorkspace,
-}));
 const PlaygroundWorkspace = lazy(async () => ({
   default: (await import('./playground/PlaygroundWorkspace')).PlaygroundWorkspace,
 }));
@@ -75,12 +59,9 @@ class DocsBoundary extends Component<{ children: ReactNode }> {
 
 export function App() {
   const location = useLocation();
-  const isWorkbook = location.pathname.replace(/\/+$/, '') === '/ai-by-hand';
+  const isWorkspace = !!matchDemo(location.pathname);
   const isDocsRoute = location.pathname === '/docs' || location.pathname.startsWith('/docs/');
-  const routeMeta = useMemo(
-    () => resolveRouteMeta(location.pathname, HOME_TITLE, HOME_DESCRIPTION, DEMO_META),
-    [location.pathname],
-  );
+  const routeMeta = resolveRouteMeta(location.pathname);
   const [searchOpenSignal, setSearchOpenSignal] = useState(0);
   const [docsDrawerOpen, setDocsDrawerOpen] = useState(false);
   const [isDark, setIsDark] = useState(() =>
@@ -136,10 +117,10 @@ export function App() {
   return (
     <div ref={shortcutRef} className="min-h-screen flex flex-col bg-page">
       <header
-        className={`masthead ${isWorkbook ? '' : 'sticky top-0'} z-50 bg-surface/95 backdrop-blur border-b border-line print:hidden`}
+        className={`masthead ${isWorkspace ? '' : 'sticky top-0'} z-50 bg-surface/95 backdrop-blur border-b border-line print:hidden`}
       >
         <div className="mx-auto px-4 sm:px-6 lg:px-10 xl:px-16 2xl:px-24 min-h-14 py-2 sm:py-0 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 min-w-0">
+          <div className="contents sm:flex sm:flex-wrap items-center gap-x-3 gap-y-1.5 min-w-0">
             <Link
               to="/"
               onClick={scrollToTop}
@@ -264,16 +245,29 @@ export function App() {
 
       <main
         className={
-          isWorkbook
+          isWorkspace
             ? 'flex-1 min-w-0'
             : `flex-1 min-h-[100dvh] mx-auto w-full px-4 sm:px-6 lg:px-10 xl:px-16 2xl:px-24 ${isDocsRoute ? 'py-0' : 'py-8'}`
         }
       >
+        <Workspaces />
         <Suspense fallback={<p role="status">Loading page</p>}>
           <Routes>
             <Route path="/" element={<LandingPage />} />
-            <Route path="/demo" element={<InvoiceWorkspace playgroundUrl="/playground" />} />
-            <Route path="/ai-by-hand" element={<AiByHandWorkspace />} />
+            <Route path="/demos" element={<Gallery />} />
+            {demos.map(
+              (demo) =>
+                demo.legacy && (
+                  <Route
+                    key={demo.legacy}
+                    path={demo.legacy}
+                    element={
+                      <Navigate replace to={{ pathname: demo.path, search: location.search, hash: location.hash }} />
+                    }
+                  />
+                ),
+            )}
+            <Route path="/demos/*" element={isWorkspace ? <></> : <Navigate replace to="/demos" />} />
             <Route path="/playground" element={<PlaygroundWorkspace />} />
             <Route
               path="/docs"

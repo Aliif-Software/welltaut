@@ -28,7 +28,7 @@ export function recurrent() {
   b.stage('One time step');
   const projected = b.matmul('projection', recurrent, memory, 'R × memory');
   const next = b.relu('nextHidden', b.elemAdd('sum', projected, x, 'Add input'), 'ReLU');
-  memory.forEach(([path], i) => (b.updates[path] = next[i][0]));
+  memory.forEach(([path], i) => (b.updates[path] = b.rule('store_' + path, `ROUND(${next[i][0]}, 12)`)));
   return b;
 }
 

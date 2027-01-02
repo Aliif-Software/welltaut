@@ -70,11 +70,16 @@ export class Workbook {
 
   inputMatrix<R extends number, C extends number>(name: string, r: R, c: C, defaults: number[][], label?: string) {
     dimensions(defaults, r, c);
+    for (const row of defaults)
+      for (const value of row) {
+        if (!Number.isFinite(value)) throw new Error('Invalid matrix entry for ' + name);
+      }
     return this.grid(name, r, c, (i, j) => defaults[i][j], label);
   }
 
   inputVector<R extends number>(name: string, len: R, defaults: number[], label?: string) {
-    if (defaults.length !== len) throw new Error('Invalid vector length for ' + name);
+    if (defaults.length !== len || !Array.from(defaults).every(Number.isFinite))
+      throw new Error('Invalid vector length for ' + name);
     return this.grid(name, len, 1, (i) => defaults[i], label);
   }
 
@@ -108,6 +113,7 @@ export class Workbook {
   }
 
   relu<R extends number, C extends number>(name: string, z: Matrix<R, C>, label?: string) {
+    dimensions(z);
     return this.grid(name, z.length, z[0].length, (i, j) => `MAX(0, ${z[i][j]})`, label);
   }
 

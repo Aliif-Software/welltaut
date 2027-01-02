@@ -60,6 +60,9 @@ function GradientCheck({ engine, paths }: { engine: WtEngine; paths: string[] })
 export function Training({ model, hidden }: { model: Model; hidden: Set<string> }) {
   const { workbook, advance, clear, read, value, engine, change } = model;
   const [checking, toggle] = useState(false);
+  const trial = Object.keys(model.preview).length > 0;
+  const loss = read('loss_0_0');
+  const formattedLoss = format(loss, true);
   const training = !!workbook.schema.optimizer;
   const optimizer = optimizers[Number(value('optimizer'))];
   const stopped = value(workbook.condition!) !== '1';
@@ -95,7 +98,8 @@ export function Training({ model, hidden }: { model: Model; hidden: Set<string> 
         <span aria-live="polite">Step {read('iteration')}</span>
         {training && !hidden.has('loss_0_0') && (
           <span>
-            Loss {format(read('loss_0_0'), true)} · Improvement {format(read('improvement'), true)}
+            Loss {formattedLoss === '0.01' && loss !== formattedLoss ? loss : formattedLoss} · Improvement{' '}
+            {read('trained') === '1' ? format(read('improvement'), true) : '—'}
           </span>
         )}
         {training && !hidden.size && (
@@ -106,18 +110,26 @@ export function Training({ model, hidden }: { model: Model; hidden: Set<string> 
       </div>
       {training ? (
         <p>
-          {value('challengeWon') === '1'
+          {read('challengeWon') === '1'
             ? 'Solved within five steps.'
-            : value('converged') === '1'
+            : read('converged') === '1'
               ? 'Converged.'
-              : stopped
-                ? 'Training limit reached. Reset to retry.'
-                : 'Challenge · Reduce squared loss below 0.01 within five steps.'}
+              : read('stalled') === '1'
+                ? 'Parameters would not change at this precision. Adjust the learning rate or inputs.'
+                : read('iteration') === '100'
+                  ? 'Training limit reached. Reset to retry.'
+                  : read('target_0_0') !== '1'
+                    ? 'Custom target. Restore the target to 1 to play the challenge.'
+                    : 'Challenge · Reduce squared loss below 0.01 within five steps.'}
         </p>
       ) : (
         stopped && <p>Twenty steps complete. Undo or reset to continue.</p>
       )}
-      {checking && !hidden.size && <GradientCheck engine={engine} paths={paths} />}
+      {checking && !hidden.size && (
+        <div hidden={trial}>
+          <GradientCheck engine={engine} paths={paths} />
+        </div>
+      )}
     </section>
   );
 }

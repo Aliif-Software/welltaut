@@ -194,6 +194,15 @@ const sharedTransactionExports = new Map([
 ]);
 const forbidden =
   /^packages\/core\/src\/(?:graph\/|parser\/|core\/(?:engine(?:-commands|-compiler|-evaluation|-precision|-schema|-transactions)?|hidden-resets|visibility-runtime|collection-runtime|transaction(?:-frame|-session|-values)?|builtins|numeric-builtins|pattern-engine|pattern-machine|pattern-parser)\.ts)/;
+// The shared transition runner creates its own validation instance for the engine-only overload.
+const transitionValidation = {
+  name: 'transition-validation',
+  resolveId(id, importer) {
+    if (id === './wt-validation' && importer === join(core, 'src/validation/engine-transitions.ts')) {
+      return join(root, 'bindings/typescript/validation-client.ts');
+    }
+  },
+};
 async function emit(name, format) {
   const worker = name === 'worker';
   const node = name === 'index';
@@ -216,7 +225,10 @@ async function emit(name, format) {
     // client barrel produces a spurious bare import of the validation chunk.
     treeshake: { moduleSideEffects: false },
     platform: node ? 'node' : 'neutral',
-    plugins: node ? [nodeModule(format)] : worker ? [workerModule] : external || browserEsm ? [externalModule] : [],
+    plugins: [
+      transitionValidation,
+      node ? nodeModule(format) : worker ? workerModule : external || browserEsm ? externalModule : null,
+    ],
     transform: {
       target: 'es2022',
       define: {

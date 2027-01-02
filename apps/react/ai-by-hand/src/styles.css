@@ -3,7 +3,7 @@
   --workbook-cell-width: clamp(42px, 3.7vw, 56px);
   --workbook-cell-height: 35px;
   --workbook-cell-font: 14px;
-  --workbook-formula-height: 90px;
+  --workbook-formula-height: 128px;
   --workbook-heat-low: color-mix(in srgb, var(--docs-wire) 12%, var(--color-surface));
   --workbook-heat-medium: color-mix(in srgb, var(--docs-wire) 23%, var(--color-surface));
   --workbook-heat-high: color-mix(in srgb, var(--docs-wire) 34%, var(--color-surface));
@@ -29,6 +29,15 @@
   :root {
     --workbook-cell-width: 40px;
     --workbook-cell-font: 12px;
-    --workbook-formula-height: 114px;
+    --workbook-formula-height: 146px;
+  }
+}
+
+@media (min-width: 1181px) and (max-height: 1419px) {
+  [data-large-workbook] {
+    --workbook-cell-height: clamp(24px, 4vh - 12px, 35px);
+    --workbook-cell-width: clamp(42px, 5vh - 3px, 56px);
+    --workbook-cell-font: clamp(12px, 1.4vh, 14px);
+    --workbook-formula-height: clamp(54px, 8vh - 18px, 86px);
   }
 }

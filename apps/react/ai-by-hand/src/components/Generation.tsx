@@ -22,7 +22,7 @@ export function Generation({ engine, read, value, change, clear, hidden, select,
   const temp = Number(read('temperature'));
   const ids = Array.from({ length: n }, (_, i) => Number(value('token_' + i)));
   const best = Number(read('argmax'));
-  const masked = hidden.has('prob_0');
+  const masked = ['prob_0', 'best', 'argmax', 'ties_0_0'].some((key) => hidden.has(key));
   return (
     <section className={s.generation}>
       <div className={s.controls}>
@@ -53,11 +53,7 @@ export function Generation({ engine, read, value, change, clear, hidden, select,
             max="2"
             step=".25"
             value={temp}
-            onChange={(e) => change('temperature', +e.target.value, true)}
-            onPointerUp={(e) => change('temperature', +e.currentTarget.value)}
-            onKeyUp={(e) => change('temperature', +e.currentTarget.value)}
-            onPointerCancel={clear}
-            onBlur={clear}
+            onChange={(e) => change('temperature', +e.target.value)}
           />
         </label>
         {[0.5, 1, 2].map((t) => (

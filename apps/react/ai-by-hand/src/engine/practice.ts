@@ -8,10 +8,14 @@ const matches = (answer: string, path: string) =>
 export function attachPracticeCells(schema: WtSchema, prefix: string | Matrix) {
   const paths =
     typeof prefix === 'string' ? Object.keys(schema).filter((p) => p.startsWith(prefix + '_')) : prefix.flat();
+  const additions: WtSchema = Object.create(null);
   for (const path of paths) {
     if (!schema[path].rule) continue;
     const answer = 'practice_' + path;
-    schema[answer] = {
+    for (const key of [answer, 'grade_' + path]) {
+      if (Object.hasOwn(schema, key) || Object.hasOwn(additions, key)) throw new Error('Duplicate field ' + key);
+    }
+    additions[answer] = {
       value: null,
       numericInput: true,
       validations: [
@@ -21,10 +25,11 @@ export function attachPracticeCells(schema: WtSchema, prefix: string | Matrix) {
         },
       ],
     };
-    schema['grade_' + path] = {
+    additions['grade_' + path] = {
       rule: `IF(IS_NULL(${answer}), 0, IF(${matches(answer, path)}, 1, IF(${answer} < ${path}, -1, -2)))`,
     };
   }
+  Object.assign(schema, additions);
 }
 
 export function progress(b: Workbook, block: Block) {
@@ -54,7 +59,7 @@ export function progress(b: Workbook, block: Block) {
   b.rule('complete_' + key, `IF(correct_${key} == total_${key}, 1, 0)`);
 }
 
-export function clearAnswers(engine: WtEngine, targets: Block[]) {
+export function clearAnswers(engine: WtEngine, targets: Block[], target: string) {
   const board = engine.getBlackboard();
   const commands = targets
     .flatMap((m) => m.cells.flat())
@@ -64,5 +69,9 @@ export function clearAnswers(engine: WtEngine, targets: Block[]) {
       return node?.kind === 'value' && node.value !== null;
     })
     .map((path) => ({ type: CommandType.SetValue, path, payload: null }));
-  if (commands.length) engine.execute(commands);
+  if (commands.length) {
+    const previous = String(engine.explain('practiceExit').value);
+    const count = Number(previous.split(':')[0]) + 1;
+    engine.execute([...commands, { type: CommandType.SetValue, path: 'practiceExit', payload: count + ':' + target }]);
+  }
 }

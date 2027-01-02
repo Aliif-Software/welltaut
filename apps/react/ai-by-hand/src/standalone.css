@@ -1,3 +1,7 @@
 @import 'tailwindcss' source(none);
 @import '../../../shared/theme.css' layer(base);
 @import './styles.css';
+
+main {
+  padding-inline: clamp(16px, 2vw, 24px);
+}

@@ -41,9 +41,11 @@ function staticFiles(directory, demo, options = {}) {
     const file =
       docs && !isDocsAsset
         ? path + '/index.html'
-        : !path || path === '/demo' || path === '/playground'
+        : !path || path === '/playground'
           ? '/index.html'
-          : path;
+          : /^\/(?:demo|ai-by-hand|demos(?:\/[a-z0-9-]+)*)$/i.test(path)
+            ? path.toLowerCase() + '/index.html'
+            : path;
     try {
       const bytes = await readFile(join(folder, file));
       const type = types[extname(file)] ?? 'text/plain';

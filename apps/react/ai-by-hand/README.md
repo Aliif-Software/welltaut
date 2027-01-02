@@ -6,15 +6,21 @@ Run `pnpm --filter @welltaut/ai-by-hand run check` for type checking, lint, form
 ## Try the workbook
 
 - Open Self-attention and select a score. Inspect its query row and transposed key column.
-  Use **Inspect** to expand the actual field dependencies and see their full decimal values.
+  Clear **Full trace** to show only the selected cell’s immediate inputs and outputs. Check it to follow the inputs through every upstream grid.
+  Right-click a cell, press **Shift+F10** on a focused cell, or use **Inspect** to expand the actual field dependencies and see their full decimal values. Shift+right-click keeps the browser menu.
+  Expand a numbered step to compare its formula with the substituted values. Select a field to see its own steps, then use **Back** to return to the previous calculation.
 - Hover a stepper, mask switch, temperature preset or training step to preview a change.
-  Click to commit. Use Ctrl or Command with Z to undo and add Shift to redo.
+  Click to commit. Typed matrix edits preview while you type. Press Enter or leave the field to commit
+  once, or press Escape to discard the draft. Use Ctrl or Command with Z to undo and add Shift to redo. Ctrl+Y also redoes an edit.
+  Each lesson retains its edits and history while the workbook stays mounted.
 - In **Solve by Hand**, choose a matrix, enter answers and cycle through hints.
   WellTaut checks exact integers and allows an absolute difference of 0.05 otherwise.
-  Switching targets retains answers. Returning to Explore clears the practice session.
+  Switching targets retains answers. Returning to Explore clears the practice session. Undo reopens it.
 - Start the XOR challenge to zero the output weights. Match the four targets with as few edits as possible.
   Each changed weight or bias counts as an edit. Undo restores both the parameter and count.
 - In Backpropagation, choose SGD, momentum or Adam and try to reach a loss below 0.01 in five steps.
+  A win requires a training step with the original target of 1. Manual parameter or data changes
+  invalidate the previous improvement. Training pauses if rounding leaves every parameter unchanged.
   **Check gradient** compares the analytical derivative to two speculative loss measurements.
 - In Tiny LLM, choose a starter prompt and append the most probable token or choose a word.
   The hand-set model stops at a period or four tokens. The first maximum wins ties.
@@ -45,12 +51,12 @@ Each training step updates the parameters, previous loss, step number, velocity 
 All three optimizer histories track the same gradients when switching algorithms.
 Momentum uses 0.9 and Adam uses 0.9, 0.999 and epsilon 0.00000001.
 Training stops at convergence or 100 steps. Each optional feedback lab stops at 20 steps.
-Every step in a bounded run is independently undoable.
+Recurrent memory rounds to 12 places between steps. Each lesson retains the last 200 undo entries.
 
 ## Structure
 
 The framework-independent builders create typed matrices, flat schema fields and metadata.
 The TypeScript core exports `EngineTransitions` for synchronous, validated feedback.
-React uses `useWtEngine`, `useWtHistory` and memoized `useWtField` consumers.
-The global entry point `src/styles.css` imports the shared demo theme and defines workbook tokens.
+React uses `useWtEngine`, a per-lesson `EngineHistory` and memoized `useWtField` consumers.
+The standalone entry point imports the shared demo theme and the workbook tokens from `src/styles.css`.
 The CSS modules cover the lesson shell and matrix canvas. The theme test checks token use and inline styles.

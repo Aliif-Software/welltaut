@@ -1,6 +1,8 @@
 import { lazy, Suspense, useState } from 'react';
 import { Link } from 'react-router-dom';
 
+import { DemoCards } from '../demos/Gallery';
+
 const QuoteGraph = lazy(async () => ({
   default: (await import('./QuoteGraph')).QuoteGraph,
 }));
@@ -72,16 +74,10 @@ export function LandingPage() {
         </p>
         <div className="flex flex-wrap items-center gap-3 pt-1">
           <Link
-            to="/demo"
+            to="/demos"
             className="inline-flex h-10 items-center rounded-md bg-brand px-4 text-sm font-medium text-on-brand transition-colors hover:bg-brand-hover"
           >
-            Try the invoice demo
-          </Link>
-          <Link
-            to="/ai-by-hand"
-            className="inline-flex h-10 items-center rounded-md border border-line bg-surface px-4 text-sm font-medium text-foreground transition-colors hover:border-line-hover hover:bg-surface-hover"
-          >
-            Try AI by Hand
+            Explore demos
           </Link>
           <Link
             to="/playground"
@@ -116,6 +112,7 @@ export function LandingPage() {
       >
         <QuoteGraph />
       </Suspense>
+      <DemoCards compact />
 
       <section aria-label="Install SDK preview" className="border-t border-line pt-8">
         <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">

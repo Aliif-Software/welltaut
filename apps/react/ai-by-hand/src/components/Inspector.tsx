@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { WtEngine } from 'welltaut';
 
 import s from './matrix.module.css';
@@ -9,59 +9,118 @@ type Props = {
   hidden: Set<string>;
   select: (path: string) => void;
   read: (path: string) => string;
+  close: () => void;
 };
 
-function Dependency({ path, engine, hidden, select, read, root = false }: Props & { root?: boolean }) {
-  const [expanded, toggle] = useState(root);
-  const { dependencies, rule, error } = engine.explain(path);
-  const masked = hidden.has(path);
-  return (
-    <li>
-      <div>
-        {dependencies.length > 0 && !masked && (
-          <button aria-expanded={expanded} aria-label={'Expand ' + path} onClick={() => toggle(!expanded)}>
-            {expanded ? '−' : '+'}
-          </button>
-        )}
-        <button onClick={() => select(path)}>{path}</button>
-        <code>{masked ? '?' : (error?.message ?? read(path))}</code>
-      </div>
-      {expanded && !masked && rule && (
-        <>
-          <small>{rule}</small>
-          <ul>
-            {dependencies.map((dep) => (
-              <Dependency key={dep} path={dep} {...{ engine, hidden, select, read }} />
-            ))}
-          </ul>
-        </>
-      )}
-    </li>
-  );
-}
+type View = { path: string; expanded: string[]; scroll: number; step: number };
 
-export function Inspector(props: Props) {
-  const [open, setOpen] = useState(false);
+export function Inspector({ path, engine, hidden, select, read, close }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
+  const list = useRef<HTMLOListElement>(null);
+  const back = useRef<HTMLButtonElement>(null);
+  const [history, setHistory] = useState<View[]>([]);
+  const previous = history.at(-1);
+  const restore = useRef<View | null>(null);
+  const [expanded, setExpanded] = useState([path]);
+  useLayoutEffect(() => {
+    ref.current?.showModal();
+  }, []);
+  useLayoutEffect(() => {
+    const view = restore.current;
+    if (!list.current) return;
+    list.current.scrollTop = view?.scroll ?? 0;
+    if (view) {
+      list.current.children[view.step]?.querySelector('button')?.focus({ preventScroll: true });
+      restore.current = null;
+    } else if (previous) back.current?.focus();
+  }, [path, previous]);
+
+  function navigate(field: string, step: number) {
+    setHistory([...history, { path, expanded, scroll: list.current?.scrollTop ?? 0, step }]);
+    setExpanded([field]);
+    select(field);
+  }
+  function goBack() {
+    setHistory(history.slice(0, -1));
+    if (!previous) return;
+    restore.current = previous;
+    setExpanded(previous.expanded);
+    select(previous.path);
+  }
+  const root = engine.explain(path);
+  const fields = hidden.has(path) ? [path] : [...root.dependencies, path];
+
   return (
-    <>
-      <button
-        className={s.inspect}
-        onClick={() => {
-          setOpen(true);
-          ref.current?.showModal();
-        }}
-      >
-        Inspect
-      </button>
-      <dialog onClose={() => setOpen(false)} ref={ref} className={s.tree} aria-label="Calculation debugger">
-        <div>
-          <strong>Calculation debugger</strong>
-          <button onClick={() => ref.current?.close()}>Close</button>
-        </div>
-        <p>Expand a path to trace its inputs. Select a field name to make it the root.</p>
-        <ul>{open && <Dependency {...props} key={props.path} root />}</ul>
-      </dialog>
-    </>
+    <dialog onClose={close} ref={ref} className={s.tree} aria-label="Calculation debugger">
+      <div className={s.debugHeader}>
+        <strong>Calculation debugger</strong>
+        <button onClick={() => ref.current?.close()}>Close</button>
+      </div>
+      <div className={s.debugTarget}>
+        <button ref={back} disabled={!previous} onClick={goBack} title={previous && 'Back to ' + previous.path}>
+          ← Back
+        </button>
+        <code aria-live="polite">{path}</code>
+      </div>
+      <p>
+        {hidden.has(path)
+          ? 'This answer is hidden during practice.'
+          : root.dependencies.length
+            ? 'Expand a step to see its formula. Select a field name to inspect its inputs.'
+            : root.rule
+              ? 'This formula uses no other fields.'
+              : 'This field supplies an input value directly.'}
+      </p>
+      <ol ref={list} className={s.debugSteps}>
+        {fields.map((field, index) => {
+          const final = field === path;
+          const { dependencies, rule, error } = final ? root : engine.explain(field);
+          const masked = hidden.has(field);
+          const open = expanded.includes(field);
+          const formula = masked ? undefined : rule?.replaceAll('*', '×');
+          const numeric =
+            open &&
+            formula?.replace(/\b[A-Za-z_]\w*\b/g, (token) => {
+              if (!dependencies.includes(token)) return token;
+              if (hidden.has(token)) return '?';
+              const value = read(token);
+              return value.startsWith('-') ? '(' + value + ')' : value;
+            });
+          return (
+            <li key={field} className={s.step} data-result={final || undefined}>
+              <span>{index + 1}</span>
+              <span>{masked ? 'Hidden' : !rule ? 'Read input' : final ? 'Result' : 'Calculate'}</span>
+              {final || masked ? <code>{field}</code> : <button onClick={() => navigate(field, index)}>{field}</button>}
+              <code>{masked ? '?' : (error?.message ?? read(field))}</code>
+              {formula && (
+                <button
+                  aria-label={'Expand ' + field}
+                  aria-expanded={open}
+                  onClick={() => setExpanded(open ? expanded.filter((item) => item !== field) : [...expanded, field])}
+                >
+                  {open ? '−' : '+'}
+                </button>
+              )}
+              {open && formula && (
+                <dl>
+                  <dt>Formula</dt>
+                  <dd>
+                    <code>{formula}</code>
+                  </dd>
+                  {dependencies.length > 0 && (
+                    <>
+                      <dt>With values</dt>
+                      <dd>
+                        <code>{numeric}</code>
+                      </dd>
+                    </>
+                  )}
+                </dl>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+    </dialog>
   );
 }

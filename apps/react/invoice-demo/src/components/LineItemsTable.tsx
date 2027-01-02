@@ -43,7 +43,7 @@ export function LineItemsTable({ engine, onClearAll }: { engine: WtEngine; onCle
       </div>
 
       {count > 0 ? (
-        <div className="overflow-x-auto border border-line rounded-lg">
+        <div className="relative overflow-x-auto border border-line rounded-lg">
           <table className="w-full text-sm">
             <thead className="bg-inset border-b border-line">
               <tr>

@@ -177,8 +177,9 @@ async function interactive(page) {
   await page.getByText('37.47', { exact: false }).first().waitFor();
   await page.locator('[data-cy=view-docs]').click();
   await page.waitForURL('**/docs');
+  await page.getByRole('button', { name: 'Demos', exact: true }).click();
   await page.locator('[data-cy=view-demo]').click();
-  await page.waitForURL('**/demo');
+  await page.waitForURL('**/demos/invoice');
   await page.getByRole('heading', { name: 'Invoice', exact: true }).first().waitFor();
 }
 

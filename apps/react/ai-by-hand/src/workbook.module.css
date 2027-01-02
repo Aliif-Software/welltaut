@@ -8,7 +8,7 @@
 .app * {
   box-sizing: border-box;
 }
-.app :is(button, input, select) {
+.app :is(button, input, select):where(:not([type='checkbox'])) {
   font: inherit;
   color: inherit;
   background: none;
@@ -34,7 +34,6 @@
 .intro,
 .app footer,
 .controls,
-.history,
 .brand,
 .tabs {
   display: flex;
@@ -42,8 +41,8 @@
 }
 .app header,
 .app nav {
+  padding-block: 0;
   background: var(--color-surface);
-  padding: 0 5vw;
   border-bottom: 1px solid var(--color-line);
   gap: 24px;
 }
@@ -91,12 +90,16 @@
   background: var(--color-brand);
   color: var(--color-on-brand);
 }
-.history {
-  gap: 18px;
+.trace {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+  white-space: nowrap;
+  cursor: pointer;
 }
-.history button:last-child {
-  border-left: 1px solid var(--color-line);
-  padding-left: 18px;
+.trace input {
+  margin: 0;
 }
 .app nav {
   justify-content: space-between;
@@ -123,9 +126,7 @@
   color: inherit;
 }
 .sheet {
-  width: 90%;
-  max-width: 1500px;
-  margin: auto;
+  width: 100%;
 }
 .intro,
 .app footer {
@@ -274,22 +275,10 @@
   }
 }
 
-@media (max-width: 1180px) {
-  .sheet {
-    width: 95%;
-  }
-}
 @media (max-width: 850px) {
   .app header {
-    padding: 14px 3%;
+    padding-block: 14px;
     gap: 14px;
-  }
-  .history {
-    width: 100%;
-    gap: 12px;
-    flex-wrap: wrap;
-    font-size: 13px;
-    justify-content: center;
   }
   .intro {
     padding: 16px 0;
@@ -307,5 +296,31 @@
   }
   .intro h1 {
     font-size: 27px;
+  }
+}
+
+@media (min-width: 1181px) and (max-height: 1419px) {
+  .app[data-large-workbook] header {
+    min-height: clamp(48px, 5.5vh, 74px);
+  }
+  .app[data-large-workbook] nav button {
+    padding-block: clamp(7px, 2vh - 11px, 17px);
+  }
+  [data-large-workbook] .intro {
+    padding-block: clamp(4px, 3vh - 23px, 22px);
+  }
+  [data-large-workbook] .intro > div:first-child {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+  [data-large-workbook] .intro h1 {
+    font-size: 24px;
+    letter-spacing: -0.7px;
+    white-space: nowrap;
+  }
+  [data-large-workbook] .intro p,
+  [data-large-workbook] .intro .controls {
+    margin: 0;
   }
 }

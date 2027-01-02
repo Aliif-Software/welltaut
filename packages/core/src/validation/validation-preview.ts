@@ -122,7 +122,9 @@ export function previewCommands(commands: ActionCommand[]): ActionCommand[] {
       }
     }
   }
-  return copy;
+  // Derivation plugins receive ordinary command records during execute().
+  // Copy only the validated top level. Nested payloads retain their isolated representation.
+  return copy.map((command) => ({ ...command }));
 }
 
 /** Release both the engine view and validation overlay even if a method escapes. */

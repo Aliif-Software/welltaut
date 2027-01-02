@@ -1,6 +1,6 @@
 import { useWtField } from '@welltaut/react';
-import { useState, memo } from 'react';
-import { CommandType, type WtValidation } from 'welltaut';
+import { useLayoutEffect, useRef, useState, memo } from 'react';
+import { canonicalDecimal, CommandType, type WtValidation } from 'welltaut';
 
 import { format } from '../format';
 
@@ -20,6 +20,8 @@ type Props = {
   heat?: string;
   grade?: string;
   tone: string;
+  edges: string;
+  selected: boolean;
   editable: boolean;
   practice: boolean;
   validation: WtValidation;
@@ -35,6 +37,8 @@ export const Cell = memo(function Cell({
   heat,
   grade,
   tone,
+  edges,
+  selected,
   editable,
   practice,
   point,
@@ -45,6 +49,10 @@ export const Cell = memo(function Cell({
 }: Props) {
   const [draft, write] = useState('');
   const [editing, edit] = useState(false);
+  const control = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    if (editing) control.current?.select();
+  }, [editing]);
   const input = practice ? 'practice_' + path : path;
   const field = useWtField(validation, input);
   const raw = String(field.value ?? '');
@@ -52,7 +60,7 @@ export const Cell = memo(function Cell({
   const text = editing ? draft : raw;
   const result =
     practice && text !== ''
-      ? grade === '1' && decimalDraft(text) !== undefined && validation.validateFieldValue(input, raw).valid
+      ? grade === '1' && decimalDraft(text) !== undefined && raw !== ''
         ? s.correct
         : s.wrong
       : '';
@@ -63,8 +71,12 @@ export const Cell = memo(function Cell({
     text !== '' &&
     (normalized === undefined || !validation.validateFieldValue(path, normalized).valid);
   const changed = raw !== displayed && !practice;
+  const label = field.evaluationError ? 'Error' : format(displayed);
   return (
     <div
+      data-path={path}
+      data-edges={edges || undefined}
+      data-selected={selected || undefined}
       data-heat={practice ? undefined : heat}
       title={field.evaluationError?.message ?? (practice ? undefined : displayed)}
       className={[s.cell, editable ? s.input : '', tone, changed ? s.changed : '', result].join(' ')}
@@ -77,54 +89,60 @@ export const Cell = memo(function Cell({
     >
       {practice || editable ? (
         <input
+          ref={control}
           aria-invalid={result ? result === s.wrong : invalid}
           aria-label={path}
-          maxLength={practice ? 96 : 30}
+          maxLength={practice ? 96 : Math.max(30, raw.length + 1)}
           inputMode="decimal"
           placeholder="?"
-          value={editing ? draft : practice ? raw : format(displayed)}
-          onFocus={(e) => {
+          value={practice ? text : editing && (!changed || draft !== raw) ? draft : label}
+          onFocus={() => {
             select(path);
             edit(true);
             write(raw);
-            e.target.select();
           }}
           onChange={(e) => {
             const str = e.target.value;
             write(str);
             const normalized = decimalDraft(str);
-            if (editable && normalized !== undefined) change(path, normalized);
-            if (practice)
-              validation.engine.dispatch({ type: CommandType.SetValue, path: input, payload: normalized ?? null });
+            if (editable) {
+              if (normalized !== undefined) change(path, normalized, editing);
+              else clear();
+            }
+            if (practice) {
+              let payload: string | null = null;
+              try {
+                if (normalized !== undefined)
+                  payload = canonicalDecimal(normalized, validation.engine.getDecimalOptions());
+              } catch {
+                // A rejected draft must also remove any previously correct answer.
+              }
+              validation.engine.dispatch({ type: CommandType.SetValue, path: input, payload });
+            }
           }}
           onKeyDown={(e) => {
-            if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') e.currentTarget.blur();
+            if (editable && (e.key === 'Escape' || ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z'))) {
+              e.preventDefault();
+              write(raw);
+              clear();
+            }
             if (e.key === 'Enter') e.currentTarget.blur();
           }}
-          onBlur={() => edit(false)}
+          onBlur={() => {
+            edit(false);
+            if (editable && normalized !== undefined && draft !== raw) change(path, normalized);
+            else clear();
+          }}
         />
       ) : (
-        <button aria-label={path} onFocus={() => select(path)}>
-          {field.evaluationError ? 'Error' : format(displayed)}
+        <button
+          data-computed
+          aria-label={path + ' ' + label}
+          data-long={label.length > 5 || undefined}
+          onFocus={() => select(path)}
+        >
+          {label}
         </button>
-      )}
-      {editable && (
-        <div className={s.steps}>
-          {[-1, 1].map((n) => {
-            const next = () => String(validation.engine.explain((n === 1 ? 'inc_' : 'dec_') + path).value);
-            return (
-              <button
-                key={n}
-                aria-label={path + (n === 1 ? ' +1' : ' -1')}
-                onMouseEnter={() => change(path, next(), true)}
-                onMouseLeave={clear}
-                onClick={() => change(path, next())}
-              >
-                {n === 1 ? '+1' : '−1'}
-              </button>
-            );
-          })}
-        </div>
       )}
     </div>
   );
